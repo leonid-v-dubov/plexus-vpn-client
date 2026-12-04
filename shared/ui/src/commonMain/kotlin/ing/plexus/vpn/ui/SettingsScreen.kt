@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -269,21 +271,21 @@ private fun KillSwitchSettingsScreen(
         if (!capabilities.hardKillSwitch) {
             SettingsSection(title = strings.hardKillSwitchTitle) {
                 SettingsCaption(text = strings.hardKillSwitchDescription)
+                Text(
+                    text = when (state.hardLockdownEnabled) {
+                        true -> strings.hardKillSwitchEnabled
+                        false -> strings.hardKillSwitchDisabled
+                        null -> strings.hardKillSwitchUnknown
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = colors.textMuted,
+                    fontSize = PlexusTypography.Caption.fontSize,
+                    lineHeight = PlexusTypography.Caption.lineHeight,
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.End,
                 ) {
-                    Text(
-                        text = when (state.hardLockdownEnabled) {
-                            true -> strings.hardKillSwitchEnabled
-                            false -> strings.hardKillSwitchDisabled
-                            null -> strings.hardKillSwitchUnknown
-                        },
-                        color = colors.textMuted,
-                        fontSize = PlexusTypography.Caption.fontSize,
-                        lineHeight = PlexusTypography.Caption.lineHeight,
-                    )
                     TextButton(onClick = onOpenSystemVpnSettings) {
                         Text(strings.openSystemVpnSettings)
                     }
@@ -373,6 +375,7 @@ private fun SettingsSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun <T> ChoiceRow(
     title: String,
@@ -389,12 +392,15 @@ private fun <T> ChoiceRow(
             lineHeight = PlexusTypography.BodySmall.lineHeight,
             fontWeight = FontWeight.SemiBold,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             choices.forEach { (value, label) ->
                 val isSelected = value == selected
                 Surface(
                     shape = RoundedCornerShape(PlexusRadius.Pill),
-                    color = if (isSelected) colors.surfaceRaised else colors.surface,
+                    color = if (isSelected) colors.accentBrand.copy(alpha = 0.12f) else colors.surface,
                     border = androidx.compose.foundation.BorderStroke(
                         1.dp,
                         if (isSelected) colors.accentBrand else colors.borderStrong,
