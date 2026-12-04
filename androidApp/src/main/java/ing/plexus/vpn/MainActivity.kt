@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.core.graphics.drawable.toBitmap
+import androidx.core.view.WindowInsetsControllerCompat
 import ing.plexus.vpn.api.AndroidSubscriptionTransport
 import ing.plexus.vpn.core.api.SubscriptionApi
 import ing.plexus.vpn.core.config.XrayConfigCompiler
@@ -113,6 +114,7 @@ class MainActivity : ComponentActivity() {
         }
         settingsStore = VpnSettingsStore(applicationContext)
         settingsState = settingsStore.load()
+        applySystemBarAppearance(settingsState.themeMode)
         loadSplitTunnelApps()
         val store = EncryptedSubscriptionStore(applicationContext)
         migrateLegacyPlaintextSubscription(store)
@@ -385,6 +387,21 @@ class MainActivity : ComponentActivity() {
     private fun setThemeMode(mode: PlexusThemeMode) {
         settingsStore.setThemeMode(mode)
         settingsState = settingsState.copy(themeMode = mode)
+        applySystemBarAppearance(mode)
+    }
+
+    private fun applySystemBarAppearance(mode: PlexusThemeMode) {
+        val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val darkTheme = when (mode) {
+            PlexusThemeMode.System -> systemDark
+            PlexusThemeMode.Light -> false
+            PlexusThemeMode.Dark -> true
+        }
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !darkTheme
+            isAppearanceLightNavigationBars = !darkTheme
+        }
     }
 
     private fun setLanguage(language: PlexusLanguage) {
