@@ -1,0 +1,581 @@
+package ing.plexus.vpn.ui
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import ing.plexus.design.PlexusRadius
+import ing.plexus.design.PlexusTypography
+import ing.plexus.vpn.platform.PlatformCapabilities
+
+@Composable
+fun SettingsScreen(
+    strings: SettingsScreenStrings,
+    state: VpnSettingsUiState,
+    capabilities: PlatformCapabilities,
+    onBack: () -> Unit,
+    onThemeModeChange: (PlexusThemeMode) -> Unit,
+    onLanguageChange: (PlexusLanguage) -> Unit,
+    onSplitTunnelEnabledChange: (Boolean) -> Unit,
+    onSplitTunnelAppToggle: (String, Boolean) -> Unit,
+    onKillSwitchEnabledChange: (Boolean) -> Unit,
+    onOpenSystemVpnSettings: () -> Unit,
+    onChangeSubscription: () -> Unit,
+    page: SettingsPage,
+    onPageChange: (SettingsPage) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    when (page) {
+        SettingsPage.Home -> SettingsHomeScreen(
+            strings = strings,
+            state = state,
+            capabilities = capabilities,
+            onBack = onBack,
+            onThemeModeChange = onThemeModeChange,
+            onLanguageChange = onLanguageChange,
+            onOpenSplitTunneling = { onPageChange(SettingsPage.SplitTunneling) },
+            onOpenKillSwitch = { onPageChange(SettingsPage.KillSwitch) },
+            onChangeSubscription = onChangeSubscription,
+            modifier = modifier,
+        )
+        SettingsPage.SplitTunneling -> SplitTunnelingSettingsScreen(
+            strings = strings,
+            state = state,
+            capabilities = capabilities,
+            onBack = { onPageChange(SettingsPage.Home) },
+            onSplitTunnelEnabledChange = onSplitTunnelEnabledChange,
+            onSplitTunnelAppToggle = onSplitTunnelAppToggle,
+            modifier = modifier,
+        )
+        SettingsPage.KillSwitch -> KillSwitchSettingsScreen(
+            strings = strings,
+            state = state,
+            capabilities = capabilities,
+            onBack = { onPageChange(SettingsPage.Home) },
+            onKillSwitchEnabledChange = onKillSwitchEnabledChange,
+            onOpenSystemVpnSettings = onOpenSystemVpnSettings,
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
+private fun SettingsHomeScreen(
+    strings: SettingsScreenStrings,
+    state: VpnSettingsUiState,
+    capabilities: PlatformCapabilities,
+    onBack: () -> Unit,
+    onThemeModeChange: (PlexusThemeMode) -> Unit,
+    onLanguageChange: (PlexusLanguage) -> Unit,
+    onOpenSplitTunneling: () -> Unit,
+    onOpenKillSwitch: () -> Unit,
+    onChangeSubscription: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    SettingsScaffold(
+        title = strings.title,
+        backContentDescription = strings.back,
+        onBack = onBack,
+        modifier = modifier,
+    ) {
+        SettingsSection(title = strings.appearanceTitle) {
+            ChoiceRow(
+                title = strings.themeTitle,
+                choices = listOf(
+                    PlexusThemeMode.System to strings.themeSystem,
+                    PlexusThemeMode.Light to strings.themeLight,
+                    PlexusThemeMode.Dark to strings.themeDark,
+                ),
+                selected = state.themeMode,
+                onSelected = onThemeModeChange,
+            )
+            ChoiceRow(
+                title = strings.languageTitle,
+                choices = listOf(
+                    PlexusLanguage.System to strings.languageSystem,
+                    PlexusLanguage.English to strings.languageEnglish,
+                    PlexusLanguage.German to strings.languageGerman,
+                    PlexusLanguage.Russian to strings.languageRussian,
+                ),
+                selected = state.language,
+                onSelected = onLanguageChange,
+            )
+        }
+
+        SettingsSection(title = strings.vpnFeaturesTitle) {
+            val splitSummary = when {
+                !capabilities.perAppSplitTunneling -> strings.splitTunnelUnsupported
+                state.splitTunnelEnabled -> strings.splitTunnelSelectedSummary
+                else -> strings.disabled
+            }
+            SettingsNavigationRow(
+                title = strings.splitTunnelTitle,
+                summary = splitSummary,
+                enabled = capabilities.perAppSplitTunneling,
+                onClick = onOpenSplitTunneling,
+            )
+            val killSummary = when {
+                !capabilities.softKillSwitch -> strings.killSwitchUnsupported
+                state.killSwitchEnabled -> strings.enabled
+                else -> strings.disabled
+            }
+            SettingsNavigationRow(
+                title = strings.killSwitchTitle,
+                summary = killSummary,
+                enabled = capabilities.softKillSwitch,
+                onClick = onOpenKillSwitch,
+            )
+        }
+
+        SettingsSection(title = strings.subscriptionTitle) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Button(onClick = onChangeSubscription) {
+                    Text(strings.changeSubscription)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SplitTunnelingSettingsScreen(
+    strings: SettingsScreenStrings,
+    state: VpnSettingsUiState,
+    capabilities: PlatformCapabilities,
+    onBack: () -> Unit,
+    onSplitTunnelEnabledChange: (Boolean) -> Unit,
+    onSplitTunnelAppToggle: (String, Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    SettingsScaffold(
+        title = strings.splitTunnelTitle,
+        backContentDescription = strings.back,
+        onBack = onBack,
+        modifier = modifier,
+    ) {
+        SettingsSection(title = null) {
+            FeatureSwitchRow(
+                title = strings.enableSplitTunneling,
+                checked = state.splitTunnelEnabled,
+                enabled = capabilities.perAppSplitTunneling,
+                onCheckedChange = onSplitTunnelEnabledChange,
+            )
+            SettingsCaption(
+                text = if (capabilities.perAppSplitTunneling) {
+                    strings.splitTunnelDescription
+                } else {
+                    strings.splitTunnelUnsupported
+                },
+            )
+            if (capabilities.perAppSplitTunneling && state.splitTunnelEnabled && state.tunnelActive) {
+                SettingsCaption(text = strings.splitTunnelActiveTunnelNotice, emphasis = true)
+            }
+        }
+        if (capabilities.perAppSplitTunneling && state.splitTunnelEnabled) {
+            SettingsSection(title = strings.splitTunnelAppsTitle) {
+                SettingsCaption(
+                    text = strings.splitTunnelSelectedSummary,
+                )
+                SplitTunnelAppPicker(
+                    strings = strings,
+                    apps = state.splitTunnelApps,
+                    exclusions = state.splitTunnelExclusions,
+                    onAppToggle = onSplitTunnelAppToggle,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun KillSwitchSettingsScreen(
+    strings: SettingsScreenStrings,
+    state: VpnSettingsUiState,
+    capabilities: PlatformCapabilities,
+    onBack: () -> Unit,
+    onKillSwitchEnabledChange: (Boolean) -> Unit,
+    onOpenSystemVpnSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = plexusSemanticColors()
+    SettingsScaffold(
+        title = strings.killSwitchTitle,
+        backContentDescription = strings.back,
+        onBack = onBack,
+        modifier = modifier,
+    ) {
+        SettingsSection(title = null) {
+            FeatureSwitchRow(
+                title = strings.enableKillSwitch,
+                checked = state.killSwitchEnabled,
+                enabled = capabilities.softKillSwitch,
+                onCheckedChange = onKillSwitchEnabledChange,
+            )
+            SettingsCaption(
+                text = if (capabilities.softKillSwitch) {
+                    strings.killSwitchDescription
+                } else {
+                    strings.killSwitchUnsupported
+                },
+            )
+        }
+        if (!capabilities.hardKillSwitch) {
+            SettingsSection(title = strings.hardKillSwitchTitle) {
+                SettingsCaption(text = strings.hardKillSwitchDescription)
+                Text(
+                    text = when (state.hardLockdownEnabled) {
+                        true -> strings.hardKillSwitchEnabled
+                        false -> strings.hardKillSwitchDisabled
+                        null -> strings.hardKillSwitchUnknown
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = colors.textMuted,
+                    fontSize = PlexusTypography.Caption.fontSize,
+                    lineHeight = PlexusTypography.Caption.lineHeight,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(onClick = onOpenSystemVpnSettings) {
+                        Text(strings.openSystemVpnSettings)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsScaffold(
+    title: String,
+    backContentDescription: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val colors = plexusSemanticColors()
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.background),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(
+            modifier = Modifier
+                .safeDrawingPadding()
+                .widthIn(max = 480.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = backContentDescription,
+                        tint = colors.textPrimary,
+                    )
+                }
+                Text(
+                    text = title,
+                    color = colors.textPrimary,
+                    fontSize = PlexusTypography.Title.fontSize,
+                    lineHeight = PlexusTypography.Title.lineHeight,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            content()
+            Box(modifier = Modifier.padding(bottom = 12.dp))
+        }
+    }
+}
+
+@Composable
+private fun SettingsSection(
+    title: String?,
+    content: @Composable () -> Unit,
+) {
+    val colors = plexusSemanticColors()
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(PlexusRadius.Card),
+        color = colors.surface,
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (title != null) {
+                Text(
+                    text = title,
+                    color = colors.textMuted,
+                    fontSize = PlexusTypography.Label.fontSize,
+                    lineHeight = PlexusTypography.Label.lineHeight,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            content()
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun <T> ChoiceRow(
+    title: String,
+    choices: List<Pair<T, String>>,
+    selected: T,
+    onSelected: (T) -> Unit,
+) {
+    val colors = plexusSemanticColors()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = title,
+            color = colors.textPrimary,
+            fontSize = PlexusTypography.BodySmall.fontSize,
+            lineHeight = PlexusTypography.BodySmall.lineHeight,
+            fontWeight = FontWeight.SemiBold,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            choices.forEach { (value, label) ->
+                val isSelected = value == selected
+                Surface(
+                    shape = RoundedCornerShape(PlexusRadius.Pill),
+                    color = if (isSelected) colors.accentBrand.copy(alpha = 0.12f) else colors.surface,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        if (isSelected) colors.accentBrand else colors.borderStrong,
+                    ),
+                ) {
+                    Text(
+                        text = label,
+                        modifier = Modifier
+                            .clickable { onSelected(value) }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        color = if (isSelected) colors.textPrimary else colors.textMuted,
+                        fontSize = PlexusTypography.Caption.fontSize,
+                        lineHeight = PlexusTypography.Caption.lineHeight,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsNavigationRow(
+    title: String,
+    summary: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = plexusSemanticColors()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clip(RoundedCornerShape(PlexusRadius.Control))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                color = if (enabled) colors.textPrimary else colors.textMuted,
+                fontSize = PlexusTypography.BodySmall.fontSize,
+                lineHeight = PlexusTypography.BodySmall.lineHeight,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = summary,
+                color = colors.textMuted,
+                fontSize = PlexusTypography.Caption.fontSize,
+                lineHeight = PlexusTypography.Caption.lineHeight,
+                maxLines = 2,
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = if (enabled) colors.accentBrand else colors.textMuted,
+        )
+    }
+}
+
+@Composable
+private fun FeatureSwitchRow(
+    title: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val colors = plexusSemanticColors()
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            modifier = Modifier.weight(1f),
+            color = colors.textPrimary,
+            fontSize = PlexusTypography.BodySmall.fontSize,
+            lineHeight = PlexusTypography.BodySmall.lineHeight,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Switch(
+            checked = checked,
+            enabled = enabled,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = colors.accentBrand,
+                checkedBorderColor = colors.accentBrand,
+            ),
+        )
+    }
+}
+
+@Composable
+private fun SettingsCaption(text: String, emphasis: Boolean = false) {
+    val colors = plexusSemanticColors()
+    Text(
+        text = text,
+        color = if (emphasis) colors.warning else colors.textMuted,
+        fontSize = PlexusTypography.Caption.fontSize,
+        lineHeight = PlexusTypography.Caption.lineHeight,
+    )
+}
+
+@Composable
+private fun SplitTunnelAppPicker(
+    strings: SettingsScreenStrings,
+    apps: List<SplitTunnelAppChoice>,
+    exclusions: Set<String>,
+    onAppToggle: (String, Boolean) -> Unit,
+) {
+    val colors = plexusSemanticColors()
+    var query by remember { mutableStateOf("") }
+    OutlinedTextField(
+        value = query,
+        onValueChange = { query = it },
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(strings.splitTunnelSearchLabel) },
+        singleLine = true,
+    )
+    val visibleApps = apps.filter {
+        query.isBlank() || it.label.contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true)
+    }
+    if (visibleApps.isEmpty()) {
+        SettingsCaption(text = strings.splitTunnelNoApps)
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            visibleApps.forEach { app ->
+                val excluded = app.packageName in exclusions
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                        .clip(RoundedCornerShape(PlexusRadius.Control))
+                        .clickable { onAppToggle(app.packageName, !excluded) }
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (app.icon != null) {
+                        Image(
+                            bitmap = app.icon,
+                            contentDescription = null,
+                            modifier = Modifier.size(32.dp),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .background(colors.surfaceRaised, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = app.label.firstOrNull()?.uppercase() ?: "?",
+                                color = colors.textMuted,
+                                fontSize = PlexusTypography.Caption.fontSize,
+                                lineHeight = PlexusTypography.Caption.lineHeight,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                    Text(
+                        text = app.label,
+                        modifier = Modifier.weight(1f),
+                        color = colors.textPrimary,
+                        fontSize = PlexusTypography.BodySmall.fontSize,
+                        lineHeight = PlexusTypography.BodySmall.lineHeight,
+                        maxLines = 1,
+                    )
+                    Checkbox(
+                        checked = excluded,
+                        onCheckedChange = { checked -> onAppToggle(app.packageName, checked) },
+                        colors = CheckboxDefaults.colors(checkedColor = colors.accentBrand),
+                    )
+                }
+            }
+        }
+    }
+}

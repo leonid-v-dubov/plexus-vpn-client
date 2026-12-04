@@ -1,19 +1,27 @@
 package ing.plexus.vpn
 
+import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.core.graphics.drawable.toBitmap
+import androidx.core.view.WindowInsetsControllerCompat
 import ing.plexus.vpn.api.AndroidSubscriptionTransport
 import ing.plexus.vpn.core.api.SubscriptionApi
 import ing.plexus.vpn.core.config.XrayConfigCompiler
@@ -25,10 +33,19 @@ import ing.plexus.vpn.core.domain.SubscriptionSnapshot
 import ing.plexus.vpn.core.domain.TransportProtocol
 import ing.plexus.vpn.core.subscription.LegacySubscriptionRepository
 import ing.plexus.vpn.core.subscription.SubscriptionError
+import ing.plexus.vpn.platform.AndroidCapabilityMatrix
+import ing.plexus.vpn.settings.VpnSettingsStore
 import ing.plexus.vpn.storage.EncryptedSubscriptionStore
 import ing.plexus.vpn.ui.ConnectScreenStrings
 import ing.plexus.vpn.ui.MainConnectScreen
+import ing.plexus.vpn.ui.PlexusLanguage
+import ing.plexus.vpn.ui.PlexusThemeMode
 import ing.plexus.vpn.ui.PlexusVpnTheme
+import ing.plexus.vpn.ui.SettingsPage
+import ing.plexus.vpn.ui.SettingsScreen
+import ing.plexus.vpn.ui.SettingsScreenStrings
+import ing.plexus.vpn.ui.SplitTunnelAppChoice
+import ing.plexus.vpn.ui.VpnSettingsUiState
 import ing.plexus.vpn.vpn.PendingTunnelStart
 import ing.plexus.vpn.vpn.PlexusVpnService
 import ing.plexus.vpn.vpn.TunnelErrorCodes
@@ -47,6 +64,7 @@ class MainActivity : ComponentActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val stateMachine = ConnectionStateMachine()
     private lateinit var repository: LegacySubscriptionRepository
+    private lateinit var settingsStore: VpnSettingsStore
     private var snapshot by mutableStateOf(ConnectionSnapshot())
     private var subscription by mutableStateOf<SubscriptionSnapshot?>(null)
     private var errorMessage by mutableStateOf<String?>(null)
@@ -54,6 +72,9 @@ class MainActivity : ComponentActivity() {
     private var importingSubscription by mutableStateOf(false)
     private var refreshingSubscription by mutableStateOf(false)
     private var refreshError by mutableStateOf<SubscriptionError?>(null)
+    private var settingsVisible by mutableStateOf(false)
+    private var settingsPage by mutableStateOf(SettingsPage.Home)
+    private var settingsState by mutableStateOf(VpnSettingsUiState())
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val vpnConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -66,12 +87,35 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun attachBaseContext(newBase: Context) {
+        val languageTag = VpnSettingsStore.languageTag(newBase)
+        if (languageTag == null) {
+            Locale.setDefault(newBase.resources.configuration.locales[0])
+            super.attachBaseContext(newBase)
+            return
+        }
+        val locale = Locale.forLanguageTag(languageTag)
+        Locale.setDefault(locale)
+        val configuration = Configuration(newBase.resources.configuration)
+        configuration.setLocale(locale)
+        configuration.setLayoutDirection(locale)
+        super.attachBaseContext(newBase.createConfigurationContext(configuration))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        settingsVisible = savedInstanceState?.getBoolean(StateSettingsVisible, false) ?: false
+        settingsPage = savedInstanceState?.getString(StateSettingsPage)
+            ?.let { runCatching { SettingsPage.valueOf(it) }.getOrNull() }
+            ?: SettingsPage.Home
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
         }
+        settingsStore = VpnSettingsStore(applicationContext)
+        settingsState = settingsStore.load()
+        applySystemBarAppearance(settingsState.themeMode)
+        loadSplitTunnelApps()
         val store = EncryptedSubscriptionStore(applicationContext)
         migrateLegacyPlaintextSubscription(store)
         repository = LegacySubscriptionRepository(
@@ -84,6 +128,10 @@ class MainActivity : ComponentActivity() {
         TunnelStateBus.listener = { serviceSnapshot ->
             mainHandler.post {
                 snapshot = serviceSnapshot
+                settingsState = settingsState.copy(
+                    tunnelActive = serviceSnapshot.phase.isTunnelActive(),
+                    hardLockdownEnabled = TunnelStateBus.hardLockdownEnabled,
+                )
                 when (serviceSnapshot.phase) {
                     ConnectionPhase.Connected -> errorMessage = null
                     ConnectionPhase.Error -> errorMessage = connectErrorText(serviceSnapshot.error)
@@ -92,6 +140,15 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContent {
+            BackHandler(enabled = settingsVisible) {
+                if (settingsPage == SettingsPage.Home) {
+                    settingsVisible = false
+                } else {
+                    settingsPage = SettingsPage.Home
+                }
+            }
+            val brandGlyph = painterResource(R.drawable.ic_tunnel_glyph)
+            val connectGlyph = painterResource(R.drawable.ic_tunnel_glyph)
             val finland = stringResource(R.string.endpoint_finland)
             val moscow = stringResource(R.string.endpoint_moscow)
             val fallbackProfileTitle = stringResource(R.string.subscription_ready)
@@ -146,35 +203,129 @@ class MainActivity : ComponentActivity() {
                 refreshing = stringResource(R.string.refreshing),
                 noSubscription = stringResource(R.string.no_subscription),
             )
-            PlexusVpnTheme {
-                MainConnectScreen(
-                    strings = strings,
-                    snapshot = snapshot,
-                    errorMessage = errorMessage,
-                    endpoints = displayEndpoints,
-                    selectedEndpointId = currentSubscription?.selectedEndpointId,
-                    showSubscriptionInput = showSubscriptionInput,
-                    importingSubscription = importingSubscription,
-                    refreshingSubscription = refreshingSubscription,
-                    profileTitle = currentSubscription?.profileTitle ?: currentSubscription?.let { fallbackProfileTitle },
-                    quotaText = quotaText,
-                    refreshNotice = refreshReason?.let { String.format(refreshFailedTemplate, it) },
-                    onConnectClick = ::toggleTunnel,
-                    onSelectEndpoint = ::selectEndpoint,
-                    onImportSubscription = ::importSubscription,
-                    onCancelSubscriptionInput = { showSubscriptionInput = false },
-                    onChangeSubscription = {
-                        errorMessage = null
-                        showSubscriptionInput = true
-                    },
-                    onRefreshSubscription = ::refreshSubscription,
-                )
+            val splitTunnelExclusionCount = settingsState.splitTunnelExclusions.size
+            val splitTunnelSelectedSummary = resources.getQuantityString(
+                R.plurals.split_tunnel_selected_summary,
+                splitTunnelExclusionCount,
+                splitTunnelExclusionCount,
+            )
+            val settingsStrings = SettingsScreenStrings(
+                title = stringResource(R.string.settings),
+                back = stringResource(R.string.back),
+                appearanceTitle = stringResource(R.string.settings_appearance),
+                themeTitle = stringResource(R.string.settings_theme),
+                themeSystem = stringResource(R.string.theme_system),
+                themeLight = stringResource(R.string.theme_light),
+                themeDark = stringResource(R.string.theme_dark),
+                languageTitle = stringResource(R.string.settings_language),
+                languageSystem = stringResource(R.string.language_system),
+                languageEnglish = stringResource(R.string.language_english),
+                languageGerman = stringResource(R.string.language_german),
+                languageRussian = stringResource(R.string.language_russian),
+                vpnFeaturesTitle = stringResource(R.string.settings_vpn_features),
+                splitTunnelTitle = stringResource(R.string.split_tunnel_title),
+                enableSplitTunneling = stringResource(R.string.enable_split_tunneling),
+                splitTunnelAppsTitle = stringResource(R.string.split_tunnel_apps_title),
+                splitTunnelDescription = stringResource(R.string.split_tunnel_description),
+                splitTunnelUnsupported = stringResource(R.string.split_tunnel_unsupported),
+                splitTunnelSearchLabel = stringResource(R.string.split_tunnel_search),
+                splitTunnelNoApps = stringResource(R.string.split_tunnel_no_apps),
+                splitTunnelActiveTunnelNotice = stringResource(R.string.split_tunnel_active_notice),
+                splitTunnelSelectedSummary = splitTunnelSelectedSummary,
+                killSwitchTitle = stringResource(R.string.kill_switch_title),
+                enableKillSwitch = stringResource(R.string.enable_kill_switch),
+                killSwitchDescription = stringResource(R.string.kill_switch_description),
+                killSwitchUnsupported = stringResource(R.string.kill_switch_unsupported),
+                hardKillSwitchTitle = stringResource(R.string.hard_kill_switch_title),
+                hardKillSwitchDescription = stringResource(R.string.hard_kill_switch_description),
+                hardKillSwitchEnabled = stringResource(R.string.hard_kill_switch_enabled),
+                hardKillSwitchDisabled = stringResource(R.string.hard_kill_switch_disabled),
+                hardKillSwitchUnknown = stringResource(R.string.hard_kill_switch_unknown),
+                openSystemVpnSettings = stringResource(R.string.open_system_vpn_settings),
+                subscriptionTitle = stringResource(R.string.settings_subscription),
+                changeSubscription = stringResource(R.string.manage_subscription),
+                enabled = stringResource(R.string.enabled),
+                disabled = stringResource(R.string.disabled),
+            )
+            val activeFeatureText = listOfNotNull(
+                if (settingsState.splitTunnelEnabled && settingsState.splitTunnelExclusions.isNotEmpty()) {
+                    stringResource(R.string.split_tunnel_active_short)
+                } else {
+                    null
+                },
+                if (settingsState.killSwitchEnabled) stringResource(R.string.kill_switch_active_short) else null,
+            ).joinToString(" · ").ifBlank { null }
+            PlexusVpnTheme(themeMode = settingsState.themeMode) {
+                if (settingsVisible) {
+                    SettingsScreen(
+                        strings = settingsStrings,
+                        state = settingsState.copy(
+                            tunnelActive = snapshot.phase.isTunnelActive(),
+                            hardLockdownEnabled = TunnelStateBus.hardLockdownEnabled,
+                        ),
+                        capabilities = AndroidCapabilityMatrix.capabilities,
+                        onBack = { settingsVisible = false },
+                        onThemeModeChange = ::setThemeMode,
+                        onLanguageChange = ::setLanguage,
+                        onSplitTunnelEnabledChange = ::setSplitTunnelEnabled,
+                        onSplitTunnelAppToggle = ::setSplitTunnelAppExcluded,
+                        onKillSwitchEnabledChange = ::setKillSwitchEnabled,
+                        onOpenSystemVpnSettings = ::openSystemVpnSettings,
+                        onChangeSubscription = {
+                            settingsVisible = false
+                            errorMessage = null
+                            showSubscriptionInput = true
+                        },
+                        page = settingsPage,
+                        onPageChange = { settingsPage = it },
+                    )
+                } else {
+                    MainConnectScreen(
+                        strings = strings,
+                        snapshot = snapshot,
+                        errorMessage = errorMessage,
+                        endpoints = displayEndpoints,
+                        selectedEndpointId = currentSubscription?.selectedEndpointId,
+                        showSubscriptionInput = showSubscriptionInput,
+                        importingSubscription = importingSubscription,
+                        refreshingSubscription = refreshingSubscription,
+                        profileTitle = currentSubscription?.profileTitle ?: currentSubscription?.let { fallbackProfileTitle },
+                        quotaText = quotaText,
+                        refreshNotice = refreshReason?.let { String.format(refreshFailedTemplate, it) },
+                        brandGlyph = brandGlyph,
+                        connectGlyph = connectGlyph,
+                        activeFeatureText = activeFeatureText,
+                        onConnectClick = ::toggleTunnel,
+                        onSelectEndpoint = ::selectEndpoint,
+                        onImportSubscription = ::importSubscription,
+                        onCancelSubscriptionInput = { showSubscriptionInput = false },
+                        onChangeSubscription = {
+                            errorMessage = null
+                            showSubscriptionInput = true
+                        },
+                        onRefreshSubscription = ::refreshSubscription,
+                        onSettingsClick = {
+                            settingsState = settingsState.copy(
+                                tunnelActive = snapshot.phase.isTunnelActive(),
+                                hardLockdownEnabled = TunnelStateBus.hardLockdownEnabled,
+                            )
+                            settingsPage = SettingsPage.Home
+                            settingsVisible = true
+                        },
+                    )
+                }
             }
         }
         val installed = subscription
         if (installed != null && (installed.endpoints.isEmpty() || repository.refreshDue(installed))) {
             refreshSubscription()
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(StateSettingsVisible, settingsVisible)
+        outState.putString(StateSettingsPage, settingsPage.name)
     }
 
     override fun onDestroy() {
@@ -195,6 +346,33 @@ class MainActivity : ComponentActivity() {
         runCatching { legacy.delete() }
     }
 
+    private fun loadSplitTunnelApps() {
+        scope.launch {
+            val apps = withContext(Dispatchers.IO) {
+                val launchIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                packageManager.queryIntentActivities(launchIntent, 0)
+                    .mapNotNull { resolveInfo ->
+                        val activityInfo = resolveInfo.activityInfo ?: return@mapNotNull null
+                        val label = resolveInfo.loadLabel(packageManager).toString()
+                            .takeIf { it.isNotBlank() }
+                            ?: activityInfo.packageName
+                        val icon = runCatching {
+                            resolveInfo.loadIcon(packageManager).toBitmap(width = 96, height = 96).asImageBitmap()
+                        }.getOrNull()
+                        SplitTunnelAppChoice(
+                            packageName = activityInfo.packageName,
+                            label = label,
+                            icon = icon,
+                        )
+                    }
+                    .distinctBy { it.packageName }
+                    .filter { it.packageName != packageName }
+                    .sortedBy { it.label.lowercase(Locale.getDefault()) }
+            }
+            settingsState = settingsState.copy(splitTunnelApps = apps)
+        }
+    }
+
     private fun selectedEndpoint(): Endpoint? {
         val current = subscription ?: return null
         return current.endpoints.firstOrNull { it.id == current.selectedEndpointId }
@@ -204,6 +382,58 @@ class MainActivity : ComponentActivity() {
     private fun selectEndpoint(endpointId: String) {
         subscription = repository.selectEndpoint(endpointId)
         errorMessage = null
+    }
+
+    private fun setThemeMode(mode: PlexusThemeMode) {
+        settingsStore.setThemeMode(mode)
+        settingsState = settingsState.copy(themeMode = mode)
+        applySystemBarAppearance(mode)
+    }
+
+    private fun applySystemBarAppearance(mode: PlexusThemeMode) {
+        val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val darkTheme = when (mode) {
+            PlexusThemeMode.System -> systemDark
+            PlexusThemeMode.Light -> false
+            PlexusThemeMode.Dark -> true
+        }
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !darkTheme
+            isAppearanceLightNavigationBars = !darkTheme
+        }
+    }
+
+    private fun setLanguage(language: PlexusLanguage) {
+        if (settingsState.language == language) return
+        settingsStore.setLanguage(language)
+        settingsState = settingsState.copy(language = language)
+        recreate()
+    }
+
+    private fun setSplitTunnelEnabled(enabled: Boolean) {
+        settingsStore.setSplitTunnelEnabled(enabled)
+        settingsState = settingsState.copy(splitTunnelEnabled = enabled)
+    }
+
+    private fun setSplitTunnelAppExcluded(packageName: String, excluded: Boolean) {
+        settingsStore.setSplitTunnelExcluded(packageName, excluded)
+        settingsState = settingsState.copy(
+            splitTunnelExclusions = if (excluded) {
+                settingsState.splitTunnelExclusions + packageName
+            } else {
+                settingsState.splitTunnelExclusions - packageName
+            },
+        )
+    }
+
+    private fun setKillSwitchEnabled(enabled: Boolean) {
+        settingsStore.setKillSwitchEnabled(enabled)
+        settingsState = settingsState.copy(killSwitchEnabled = enabled)
+    }
+
+    private fun openSystemVpnSettings() {
+        runCatching { startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) }
     }
 
     private fun importSubscription(url: String) {
@@ -325,5 +555,19 @@ class MainActivity : ComponentActivity() {
             abs >= 1_000.0 -> String.format(Locale.getDefault(), "%.1f KB", bytes / 1_000.0)
             else -> "$bytes B"
         }
+    }
+
+    private fun ConnectionPhase.isTunnelActive(): Boolean = when (this) {
+        ConnectionPhase.Connecting,
+        ConnectionPhase.Connected,
+        ConnectionPhase.Degraded,
+        ConnectionPhase.Reconnecting,
+        -> true
+        else -> false
+    }
+
+    companion object {
+        private const val StateSettingsVisible = "settings_visible"
+        private const val StateSettingsPage = "settings_page"
     }
 }

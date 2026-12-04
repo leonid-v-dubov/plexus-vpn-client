@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -44,7 +45,7 @@ fun EndpointRow(
             .alpha(if (enabled) 1f else 0.45f),
         shape = RoundedCornerShape(PlexusRadius.Control),
         color = if (selected) colors.surfaceRaised else colors.surface,
-        border = BorderStroke(1.5.dp, if (selected) colors.accentPrimary else colors.border),
+        border = BorderStroke(1.5.dp, if (selected) colors.accentBrand else colors.border),
     ) {
         Row(
             modifier = Modifier
@@ -64,7 +65,7 @@ fun EndpointRow(
                 modifier = Modifier
                     .width(3.dp)
                     .height(40.dp)
-                    .background(if (selected) colors.accentPrimary else colors.border, RoundedCornerShape(PlexusRadius.Pill)),
+                    .background(if (selected) colors.accentBrand else Color.Transparent, RoundedCornerShape(PlexusRadius.Pill)),
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
