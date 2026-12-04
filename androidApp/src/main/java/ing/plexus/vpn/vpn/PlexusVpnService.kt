@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.VpnService
 import android.os.Build
 import android.os.Handler
@@ -23,9 +24,20 @@ class PlexusVpnService : VpnService() {
     private val engine = AndroidXrayTransportEngine()
     private val stateMachine = ConnectionStateMachine()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private lateinit var settingsStore: VpnSettingsStore
+    private var splitTunnelSettingsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    private val splitTunnelRestartRunnable = Runnable {
+        if (tunnel != null) startTunnel()
+    }
     private var tunnel: ParcelFileDescriptor? = null
     private var endpointId: String? = null
     private var generation = 0
+
+    override fun onCreate() {
+        super.onCreate()
+        settingsStore = VpnSettingsStore(applicationContext)
+        splitTunnelSettingsListener = settingsStore.registerSplitTunnelChangeListener(::scheduleSplitTunnelRestart)
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -36,6 +48,8 @@ class PlexusVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(splitTunnelRestartRunnable)
+        splitTunnelSettingsListener?.let(settingsStore::unregisterSplitTunnelChangeListener)
         generation++
         closeTunnel()
         TunnelStateBus.hardLockdownEnabled = null
@@ -43,6 +57,7 @@ class PlexusVpnService : VpnService() {
     }
 
     private fun startTunnel() {
+        mainHandler.removeCallbacks(splitTunnelRestartRunnable)
         val pending = TunnelRuntime.pendingStart
         endpointId = pending?.endpointId
         generation++
@@ -81,7 +96,7 @@ class PlexusVpnService : VpnService() {
             engine.start(EngineStartRequest(compiled) { fd -> protect(fd) })
             verifyTrafficAsync(startGeneration)
         } catch (_: Throwable) {
-            val preserveBlackhole = tunnel != null && VpnSettingsStore(applicationContext).killSwitchEnabled()
+            val preserveBlackhole = tunnel != null && settingsStore.killSwitchEnabled()
             if (preserveBlackhole) {
                 runCatching { engine.stop() }
             } else {
@@ -97,11 +112,16 @@ class PlexusVpnService : VpnService() {
     }
 
     private fun applySplitTunneling(builder: Builder) {
-        val settings = VpnSettingsStore(applicationContext)
-        if (!settings.splitTunnelEnabled()) return
-        settings.splitTunnelExclusions().forEach { packageName ->
+        if (!settingsStore.splitTunnelEnabled()) return
+        settingsStore.splitTunnelExclusions().forEach { packageName ->
             runCatching { builder.addDisallowedApplication(packageName) }
         }
+    }
+
+    private fun scheduleSplitTunnelRestart() {
+        if (tunnel == null) return
+        mainHandler.removeCallbacks(splitTunnelRestartRunnable)
+        mainHandler.postDelayed(splitTunnelRestartRunnable, SplitTunnelRestartDebounceMs)
     }
 
     private fun stopTunnel() {
@@ -135,7 +155,7 @@ class PlexusVpnService : VpnService() {
                     // endpoint address, peer id, config or response body.
                     Log.i(ProofLogTag, "verification_https_status=$outcome")
                 } else {
-                    val preserveBlackhole = VpnSettingsStore(applicationContext).killSwitchEnabled()
+                    val preserveBlackhole = settingsStore.killSwitchEnabled()
                     if (preserveBlackhole) {
                         runCatching { engine.stop() }
                     } else {
@@ -202,5 +222,6 @@ class PlexusVpnService : VpnService() {
         private const val NotificationId = 42
         private const val NotificationChannelId = "vpn-status"
         private const val ProofLogTag = "PlexusVpnProof"
+        private const val SplitTunnelRestartDebounceMs = 750L
     }
 }
