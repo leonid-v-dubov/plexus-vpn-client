@@ -61,9 +61,8 @@ fun MainConnectScreen(
     val clipboard = LocalClipboardManager.current
     val selectedEndpoint = endpoints.firstOrNull { it.id == selectedEndpointId } ?: endpoints.firstOrNull()
     val buttonLabel = when (snapshot.phase) {
-        ConnectionPhase.Connected -> strings.connected
+        ConnectionPhase.Connected -> strings.stop
         ConnectionPhase.Connecting, ConnectionPhase.Reconnecting -> strings.connecting
-        ConnectionPhase.Error -> strings.connectionFailed
         else -> strings.connect
     }
     val status = when (snapshot.phase) {
