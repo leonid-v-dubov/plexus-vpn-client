@@ -1,5 +1,7 @@
 package ing.plexus.vpn.core.config
 
+import ing.plexus.vpn.core.domain.Endpoint
+import ing.plexus.vpn.core.domain.TransportProtocol
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -24,5 +26,68 @@ class XrayConfigCompilerTest {
         assertEquals("none", log.getValue("access").jsonPrimitive.content)
         assertEquals(false, log.getValue("dnsLog").jsonPrimitive.content.toBoolean())
         assertFalse(log.containsKey("loglevel"))
+    }
+
+    @Test
+    fun compilesRealityEndpointIntoDesktopClientShape() {
+        val endpoint = Endpoint(
+            id = "endpoint",
+            title = "Finland",
+            protocol = TransportProtocol.VlessReality,
+            server = "vpn.example",
+            port = 8443,
+            uuid = "11111111-2222-3333-4444-555555555555",
+            security = "reality",
+            transport = "tcp",
+            sni = "mirror.example",
+            flow = "xtls-rprx-vision",
+            publicKey = "public-key",
+            shortId = "short-id",
+            fingerprint = "chrome",
+        )
+
+        val root = Json.parseToJsonElement(XrayConfigCompiler.clientConfig(endpoint)).jsonObject
+        val proxy = root.getValue("outbounds").jsonArray.first().jsonObject
+        assertEquals("vless", proxy.getValue("protocol").jsonPrimitive.content)
+        val vnext = proxy.getValue("settings").jsonObject.getValue("vnext").jsonArray.first().jsonObject
+        assertEquals("vpn.example", vnext.getValue("address").jsonPrimitive.content)
+        assertEquals("8443", vnext.getValue("port").jsonPrimitive.content)
+        val user = vnext.getValue("users").jsonArray.first().jsonObject
+        assertEquals("11111111-2222-3333-4444-555555555555", user.getValue("id").jsonPrimitive.content)
+        assertEquals("xtls-rprx-vision", user.getValue("flow").jsonPrimitive.content)
+        val reality = proxy.getValue("streamSettings").jsonObject.getValue("realitySettings").jsonObject
+        assertEquals("mirror.example", reality.getValue("serverName").jsonPrimitive.content)
+        assertEquals("public-key", reality.getValue("publicKey").jsonPrimitive.content)
+        assertEquals("short-id", reality.getValue("shortId").jsonPrimitive.content)
+    }
+
+    @Test
+    fun compilesXhttpEndpointWithoutVisionFlow() {
+        val endpoint = Endpoint(
+            id = "endpoint",
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+            server = "cdn.example",
+            port = 443,
+            uuid = "11111111-2222-3333-4444-555555555555",
+            security = "tls",
+            transport = "xhttp",
+            sni = "cdn.example",
+            path = "/secret",
+            hostHeader = "cdn.example",
+            fingerprint = "chrome",
+        )
+
+        val root = Json.parseToJsonElement(XrayConfigCompiler.clientConfig(endpoint)).jsonObject
+        val proxy = root.getValue("outbounds").jsonArray.first().jsonObject
+        val user = proxy.getValue("settings").jsonObject
+            .getValue("vnext").jsonArray.first().jsonObject
+            .getValue("users").jsonArray.first().jsonObject
+        assertFalse(user.containsKey("flow"))
+        val stream = proxy.getValue("streamSettings").jsonObject
+        assertEquals("xhttp", stream.getValue("network").jsonPrimitive.content)
+        val xhttp = stream.getValue("xhttpSettings").jsonObject
+        assertEquals("/secret/", xhttp.getValue("path").jsonPrimitive.content)
+        assertEquals("cdn.example", xhttp.getValue("host").jsonPrimitive.content)
     }
 }

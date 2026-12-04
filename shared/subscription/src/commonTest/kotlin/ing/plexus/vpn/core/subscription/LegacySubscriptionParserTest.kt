@@ -1,21 +1,114 @@
 package ing.plexus.vpn.core.subscription
 
+import ing.plexus.vpn.core.domain.TransportProtocol
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
+@OptIn(ExperimentalEncodingApi::class)
 class LegacySubscriptionParserTest {
-    @OptIn(ExperimentalEncodingApi::class)
+    private val uuid = "11111111-2222-3333-4444-555555555555"
+    private val realityLink = "vless://$uuid@vpn.example:8443" +
+        "?security=reality&encryption=none&pbk=pubKey&fp=chrome&sni=mirror.hetzner.de" +
+        "&sid=ab12&flow=xtls-rprx-vision&type=tcp&packetEncoding=xudp" +
+        "#Plexus%20Finland%20%C2%B7%20Pixel"
+    private val xhttpLink = "vless://$uuid@cdn.example:443" +
+        "?security=tls&encryption=none&type=xhttp&path=%2Fxh-secret%2F" +
+        "&host=cdn.example&sni=cdn.example&fp=chrome#Plexus%20Finland%20%C2%B7%20Pixel"
+
     @Test
     fun decodesBase64ShareLinkBody() {
-        val raw = "vless://one\nvless://two\n"
+        val raw = "$realityLink\n$xhttpLink\n"
         val encoded = Base64.encode(raw.encodeToByteArray())
-        assertEquals(listOf("vless://one", "vless://two"), LegacySubscriptionParser.shareLinks(encoded))
+        assertEquals(listOf(realityLink, xhttpLink), LegacySubscriptionParser.shareLinks(encoded))
+    }
+
+    @Test
+    fun decodesUnpaddedUrlSafeAndWrappedBase64() {
+        val raw = "$realityLink\n"
+        val encoded = Base64.UrlSafe.encode(raw.encodeToByteArray()).trimEnd('=')
+        val wrapped = encoded.chunked(17).joinToString("\n")
+        assertEquals(listOf(realityLink), LegacySubscriptionParser.shareLinks(wrapped))
+    }
+
+    @Test
+    fun parsesRealityEndpointIntoTypedFields() {
+        val result = LegacySubscriptionParser.parseEndpoints(realityLink)
+        val success = assertIs<SubscriptionParseResult.Success>(result)
+        val endpoint = success.endpoints.single()
+        assertEquals(TransportProtocol.VlessReality, endpoint.protocol)
+        assertEquals("vpn.example", endpoint.server)
+        assertEquals(8443, endpoint.port)
+        assertEquals(uuid, endpoint.uuid)
+        assertEquals("mirror.hetzner.de", endpoint.sni)
+        assertEquals("xtls-rprx-vision", endpoint.flow)
+        assertEquals("pubKey", endpoint.publicKey)
+        assertEquals("ab12", endpoint.shortId)
+        assertEquals("tcp", endpoint.transport)
+        assertEquals("Finland", endpoint.title)
+        assertTrue(endpoint.id.startsWith("vless-"))
+    }
+
+    @Test
+    fun parsesXhttpEndpointIntoTypedFields() {
+        val result = LegacySubscriptionParser.parseEndpoints(xhttpLink)
+        val success = assertIs<SubscriptionParseResult.Success>(result)
+        val endpoint = success.endpoints.single()
+        assertEquals(TransportProtocol.VlessXhttp, endpoint.protocol)
+        assertEquals("cdn.example", endpoint.server)
+        assertEquals(443, endpoint.port)
+        assertEquals("/xh-secret/", endpoint.path)
+        assertEquals("cdn.example", endpoint.hostHeader)
+        assertEquals("xhttp", endpoint.transport)
+    }
+
+    @Test
+    fun stripsInternalRelayMechanicsFromLegacyFallbackTitles() {
+        val internal = realityLink.substringBefore('#') + "#plexus-vless-msk-exit-phone_1"
+        val result = LegacySubscriptionParser.parseEndpoints(internal)
+        val success = assertIs<SubscriptionParseResult.Success>(result)
+        assertEquals("Moscow", success.endpoints.single().title)
+    }
+
+    @Test
+    fun rejectsNonsenseAsNoEndpoints() {
+        val result = LegacySubscriptionParser.parseEndpoints("not a subscription")
+        assertEquals(
+            SubscriptionParseError.NoEndpoints,
+            assertIs<SubscriptionParseResult.Failure>(result).error,
+        )
+    }
+
+    @Test
+    fun rejectsMalformedVlessEndpoint() {
+        val result = LegacySubscriptionParser.parseEndpoints("vless://$uuid@vpn.example:notaport?security=reality#x")
+        assertEquals(
+            SubscriptionParseError.InvalidEndpoint,
+            assertIs<SubscriptionParseResult.Failure>(result).error,
+        )
     }
 
     @Test
     fun detectsJsonArrayBody() {
         assertEquals(true, LegacySubscriptionParser.isJsonProfileBody("  []"))
+    }
+
+    @Test
+    fun parsesSubscriptionMetadataHeaders() {
+        val title = Base64.encode("Plexus · Pixel".encodeToByteArray())
+        val headers = mapOf(
+            "profile-title" to "base64:$title",
+            "profile-update-interval" to "12",
+            "subscription-userinfo" to "upload=10; download=90; total=1000; expire=123456",
+        )
+        val quota = SubscriptionMetadataParser.quota(headers)
+        assertEquals("Plexus · Pixel", SubscriptionMetadataParser.profileTitle(headers))
+        assertEquals(12, SubscriptionMetadataParser.updateIntervalHours(headers))
+        assertEquals(100L, quota.usedBytes)
+        assertEquals(1000L, quota.totalBytes)
+        assertEquals(123456L, quota.expiresAtEpochSeconds)
     }
 }

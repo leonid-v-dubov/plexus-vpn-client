@@ -20,6 +20,10 @@ kotlin {
         }
     }
     sourceSets {
+        commonMain.dependencies {
+            implementation(project(":shared:domain"))
+            implementation(project(":shared:api"))
+        }
         commonTest.dependencies {
             implementation(kotlin("test"))
         }

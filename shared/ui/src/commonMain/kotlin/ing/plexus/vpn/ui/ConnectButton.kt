@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
@@ -30,6 +31,7 @@ fun ConnectButton(
     accessibilityLabel: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val colors = plexusSemanticColors()
     val ringColor = when (phase) {
@@ -47,7 +49,8 @@ fun ConnectButton(
             modifier = Modifier
                 .size(144.dp)
                 .clip(CircleShape)
-                .clickable(onClick = onClick)
+                .clickable(enabled = enabled, onClick = onClick)
+                .alpha(if (enabled) 1f else 0.45f)
                 .semantics { contentDescription = accessibilityLabel },
             contentAlignment = Alignment.Center,
         ) {

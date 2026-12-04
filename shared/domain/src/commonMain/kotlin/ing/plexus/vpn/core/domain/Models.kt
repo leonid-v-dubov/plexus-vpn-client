@@ -2,8 +2,10 @@ package ing.plexus.vpn.core.domain
 
 enum class TransportProtocol {
     VlessReality,
+    VlessTls,
     VlessXhttp,
     AmneziaWg,
+    Unsupported,
 }
 
 enum class EndpointHealth {
@@ -13,6 +15,8 @@ enum class EndpointHealth {
     Unknown,
 }
 
+/** Platform-neutral endpoint model. The connection fields are credential-bearing
+ * configuration input, not diagnostics: they must never be written to logs. */
 data class Endpoint(
     val id: String,
     val title: String,
@@ -20,12 +24,37 @@ data class Endpoint(
     val health: EndpointHealth = EndpointHealth.Unknown,
     val latencyMs: Int? = null,
     val multiHop: Boolean = false,
+    val server: String = "",
+    val port: Int = 0,
+    val uuid: String = "",
+    val security: String = "",
+    val transport: String = "",
+    val sni: String? = null,
+    val flow: String? = null,
+    val publicKey: String? = null,
+    val shortId: String? = null,
+    val fingerprint: String? = null,
+    val path: String? = null,
+    val hostHeader: String? = null,
+    val packetEncoding: String? = null,
 )
 
 data class QuotaSnapshot(
     val usedBytes: Long? = null,
     val totalBytes: Long? = null,
     val expiresAtEpochSeconds: Long? = null,
+)
+
+/** Locally cached subscription state. The URL and endpoint UUIDs are credential
+ * material and platform stores must persist this snapshot encrypted at rest. */
+data class SubscriptionSnapshot(
+    val subscriptionUrl: String,
+    val endpoints: List<Endpoint> = emptyList(),
+    val selectedEndpointId: String? = null,
+    val profileTitle: String? = null,
+    val quota: QuotaSnapshot = QuotaSnapshot(),
+    val fetchedAtEpochSeconds: Long? = null,
+    val updateIntervalHours: Int? = null,
 )
 
 data class RoutePolicy(
