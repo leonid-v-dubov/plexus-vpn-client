@@ -102,6 +102,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        settingsVisible = savedInstanceState?.getBoolean(StateSettingsVisible, false) ?: false
+        settingsPage = savedInstanceState?.getString(StateSettingsPage)
+            ?.let { runCatching { SettingsPage.valueOf(it) }.getOrNull() }
+            ?: SettingsPage.Home
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
@@ -307,6 +311,12 @@ class MainActivity : ComponentActivity() {
         if (installed != null && (installed.endpoints.isEmpty() || repository.refreshDue(installed))) {
             refreshSubscription()
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(StateSettingsVisible, settingsVisible)
+        outState.putString(StateSettingsPage, settingsPage.name)
     }
 
     override fun onDestroy() {
@@ -530,5 +540,10 @@ class MainActivity : ComponentActivity() {
         ConnectionPhase.Reconnecting,
         -> true
         else -> false
+    }
+
+    companion object {
+        private const val StateSettingsVisible = "settings_visible"
+        private const val StateSettingsPage = "settings_page"
     }
 }
