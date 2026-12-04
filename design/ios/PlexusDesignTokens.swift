@@ -36,6 +36,7 @@ public struct PlexusSemanticColors {
     public let accentPrimary: Color
     public let accentPrimaryHover: Color
     public let accentPrimaryText: Color
+    public let accentBrand: Color
     public let focus: Color
     public let error: Color
     public let errorTint: Color
@@ -56,6 +57,7 @@ public enum PlexusColorSchemes {
         accentPrimary: Color(red: 0.1451, green: 0.3882, blue: 0.9216),
         accentPrimaryHover: Color(red: 0.1137, green: 0.3059, blue: 0.8471),
         accentPrimaryText: Color(red: 1, green: 1, blue: 1),
+        accentBrand: Color(red: 0.051, green: 0.5804, blue: 0.5333),
         focus: Color(red: 0.1451, green: 0.3882, blue: 0.9216),
         error: Color(red: 0.7255, green: 0.1098, blue: 0.1098),
         errorTint: Color(red: 0.9961, green: 0.8863, blue: 0.8863),
@@ -74,6 +76,7 @@ public enum PlexusColorSchemes {
         accentPrimary: Color(red: 0.2314, green: 0.5098, blue: 0.9647),
         accentPrimaryHover: Color(red: 0.1451, green: 0.3882, blue: 0.9216),
         accentPrimaryText: Color(red: 1, green: 1, blue: 1),
+        accentBrand: Color(red: 0.0784, green: 0.7216, blue: 0.651),
         focus: Color(red: 0.2314, green: 0.5098, blue: 0.9647),
         error: Color(red: 0.9843, green: 0.4431, blue: 0.5216),
         errorTint: Color(red: 0.2, green: 0.1176, blue: 0.1843),

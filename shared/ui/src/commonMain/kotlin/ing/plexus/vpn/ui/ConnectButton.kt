@@ -1,6 +1,7 @@
 package ing.plexus.vpn.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,16 +9,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -29,6 +30,7 @@ fun ConnectButton(
     phase: ConnectionPhase,
     label: String,
     accessibilityLabel: String,
+    glyph: Painter,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
@@ -40,6 +42,16 @@ fun ConnectButton(
         ConnectionPhase.Connecting, ConnectionPhase.Reconnecting -> colors.accentPrimary
         else -> colors.textMuted
     }
+    val glyphAlpha = when (phase) {
+        ConnectionPhase.Connected -> 1f
+        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting -> 0.82f
+        else -> 0.68f
+    }
+    val glyphColorFilter = if (phase == ConnectionPhase.Connected) {
+        null
+    } else {
+        ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+    }
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -47,14 +59,21 @@ fun ConnectButton(
     ) {
         Box(
             modifier = Modifier
-                .size(144.dp)
+                .size(152.dp)
                 .clip(CircleShape)
                 .clickable(enabled = enabled, onClick = onClick)
                 .alpha(if (enabled) 1f else 0.45f)
                 .semantics { contentDescription = accessibilityLabel },
             contentAlignment = Alignment.Center,
         ) {
-            Canvas(modifier = Modifier.size(144.dp)) {
+            Canvas(modifier = Modifier.size(152.dp)) {
+                drawCircle(
+                    color = if (phase == ConnectionPhase.Connected) {
+                        colors.success.copy(alpha = 0.10f)
+                    } else {
+                        colors.surfaceRaised.copy(alpha = 0.38f)
+                    },
+                )
                 drawCircle(
                     color = ringColor,
                     style = Stroke(width = 4.dp.toPx()),
@@ -62,33 +81,19 @@ fun ConnectButton(
             }
             if (phase == ConnectionPhase.Connecting || phase == ConnectionPhase.Reconnecting) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(132.dp),
+                    modifier = Modifier.size(140.dp),
                     color = ringColor,
                     strokeWidth = 4.dp,
                 )
             }
-            Canvas(modifier = Modifier.size(44.dp)) {
-                val stroke = 4.dp.toPx()
-                val radius = size.minDimension * 0.30f
-                val centerX = size.width / 2f
-                val centerY = size.height / 2f
-                drawArc(
-                    color = ringColor,
-                    startAngle = 300f,
-                    sweepAngle = 300f,
-                    useCenter = false,
-                    topLeft = Offset(centerX - radius, centerY - radius),
-                    size = androidx.compose.ui.geometry.Size(radius * 2f, radius * 2f),
-                    style = Stroke(width = stroke, cap = StrokeCap.Round),
-                )
-                drawLine(
-                    color = ringColor,
-                    start = Offset(centerX, centerY - radius * 1.35f),
-                    end = Offset(centerX, centerY - radius * 0.15f),
-                    strokeWidth = stroke,
-                    cap = StrokeCap.Round,
-                )
-            }
+            Image(
+                painter = glyph,
+                contentDescription = null,
+                modifier = Modifier
+                    .size(126.dp)
+                    .alpha(glyphAlpha),
+                colorFilter = glyphColorFilter,
+            )
         }
         Text(
             text = label,

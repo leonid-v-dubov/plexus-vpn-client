@@ -44,7 +44,7 @@ fun EndpointRow(
             .alpha(if (enabled) 1f else 0.45f),
         shape = RoundedCornerShape(PlexusRadius.Control),
         color = if (selected) colors.surfaceRaised else colors.surface,
-        border = BorderStroke(1.5.dp, if (selected) colors.accentPrimary else colors.border),
+        border = BorderStroke(1.5.dp, if (selected) colors.accentBrand else colors.border),
     ) {
         Row(
             modifier = Modifier
@@ -64,7 +64,7 @@ fun EndpointRow(
                 modifier = Modifier
                     .width(3.dp)
                     .height(40.dp)
-                    .background(if (selected) colors.accentPrimary else colors.border, RoundedCornerShape(PlexusRadius.Pill)),
+                    .background(if (selected) colors.accentBrand else colors.border, RoundedCornerShape(PlexusRadius.Pill)),
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
