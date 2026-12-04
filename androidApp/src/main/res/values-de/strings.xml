@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Plexus VPN</string>
+    <string name="settings">Einstellungen</string>
+    <string name="connect">Verbinden</string>
+    <string name="connecting">Verbindung wird hergestellt…</string>
+    <string name="connected">Verbunden</string>
+    <string name="stop">Trennen</string>
+    <string name="disconnected">Nicht geschützt</string>
+    <string name="connection_failed">Verbindung fehlgeschlagen</string>
+    <string name="endpoint_title">Finnland über Moskau-Relay</string>
+    <string name="endpoint_summary">VLESS + Reality · kuratierte Route</string>
+    <string name="health_unknown">unbekannt</string>
+    <string name="latency_unknown">—</string>
+    <string name="quota_summary">Kontingent und Ablaufdatum erscheinen hier, sobald Abonnementdaten verfügbar sind.</string>
+    <string name="no_subscription">In diesem Proof-Build ist kein Abonnement installiert.</string>
+    <string name="notification_channel_name">VPN-Status</string>
+    <string name="notification_text">Der Plexus-VPN-Tunnel ist aktiv</string>
+</resources>
