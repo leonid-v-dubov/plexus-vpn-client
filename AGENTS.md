@@ -13,6 +13,20 @@ do not erode those boundaries inside this repository.
 - `python scripts/check_design_drift.py` — consumed design artifact integrity check
 - `python scripts/check_zero_telemetry.py <dependency-report>` — zero-telemetry dependency scan
 
+## Android subscription flow
+
+- Subscription URLs, endpoint UUIDs and cached transport parameters are credential
+  material. Only `EncryptedSubscriptionStore` may persist subscription snapshots;
+  it uses a non-exportable Android Keystore AES-GCM key with randomized encryption.
+  Never write these values to plaintext files, logs or diagnostics.
+- Subscription fetches must keep strict platform TLS validation and must not follow
+  redirects. The legacy `Accept: text/plain, */*` header is deliberate: invalid
+  tokens otherwise negotiate an empty 500 instead of the intended 404.
+- Connect uses the persisted selected `Endpoint` through `XrayConfigCompiler`;
+  never reintroduce positional subscription indexing as route selection.
+- Every xray config passed to the engine must keep the defensive log normalization
+  (`logLevel`, `access:none`, `dnsLog:false`).
+
 ## Rules
 
 - English only in code, comments, docs, commits and PR text.
