@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Plexus VPN</string>
+    <string name="settings">Настройки</string>
+    <string name="settings_unavailable">Настройки появятся в одной из следующих сборок.</string>
+    <string name="close">Закрыть</string>
+    <string name="connect">Подключить</string>
+    <string name="connecting">Подключение…</string>
+    <string name="connected">Подключено</string>
+    <string name="stop">Отключить</string>
+    <string name="disconnected">Нет защиты</string>
+    <string name="connection_failed">Ошибка подключения</string>
+    <string name="endpoint_title">Финляндия</string>
+    <string name="endpoint_summary">Автоматический защищённый маршрут</string>
+    <string name="health_unknown">неизвестно</string>
+    <string name="latency_unknown">—</string>
+    <string name="quota_summary">Квота и срок действия появятся здесь после загрузки данных подписки.</string>
+    <string name="no_subscription">В этой proof-сборке подписка не установлена.</string>
+    <string name="notification_channel_name">Статус VPN</string>
+    <string name="notification_text">Туннель Plexus VPN активен</string>
+</resources>

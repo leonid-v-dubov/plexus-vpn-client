@@ -1,0 +1,9 @@
+{
+  "UPSTREAM.json": "e1fdbe5f478c9102ba10b52574f738b069339ad9af1927e4b565f659211d595d",
+  "android/PlexusDesignTokens.kt": "83d653505624e9bc6f8461f60410c01334292b34fae0eca594453387a4a58663",
+  "android/values/design_tokens.xml": "43613e6633d131c22a5ab622a7f89b3a0c10bf63ccd49555639c7f4679e93496",
+  "ios/PlexusDesignTokens.swift": "e8e43a2bac1c145cadebc8ebefa84da3cf9cd553a3c27f0c2c67f76723e831f3",
+  "manifest.json": "8a132eb21d6a52dfeb32ad27efc6fab1a83a0be17f5421b0c062189ed0692126",
+  "web/tokens.css": "ef22c65b2c68a11bddbe94858eb7736f5f771991cd9771f3eaf9e51e14a57487",
+  "web/tokens.ts": "3c79f051cdd3604a3984e11b29196af82670374156484e7f91ac2d2dcb10d0f6"
+}
