@@ -30,6 +30,7 @@
     <color name="plexus_light_accent_primary">#2563eb</color>
     <color name="plexus_light_accent_primary_hover">#1d4ed8</color>
     <color name="plexus_light_accent_primary_text">#ffffff</color>
+    <color name="plexus_light_accent_brand">#0d9488</color>
     <color name="plexus_light_focus">#2563eb</color>
     <color name="plexus_light_error">#b91c1c</color>
     <color name="plexus_light_error_tint">#fee2e2</color>
@@ -46,6 +47,7 @@
     <color name="plexus_dark_accent_primary">#3b82f6</color>
     <color name="plexus_dark_accent_primary_hover">#2563eb</color>
     <color name="plexus_dark_accent_primary_text">#ffffff</color>
+    <color name="plexus_dark_accent_brand">#14b8a6</color>
     <color name="plexus_dark_focus">#3b82f6</color>
     <color name="plexus_dark_error">#fb7185</color>
     <color name="plexus_dark_error_tint">#331e2f</color>

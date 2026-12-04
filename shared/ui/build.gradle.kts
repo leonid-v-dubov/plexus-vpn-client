@@ -33,7 +33,9 @@ kotlin {
                 implementation(compose.runtime)
                 implementation(compose.foundation)
                 implementation(compose.material3)
+                implementation("androidx.compose.material:material-icons-core:1.7.8")
                 implementation(compose.ui)
+                implementation(project(":platform-drivers"))
             }
         }
     }

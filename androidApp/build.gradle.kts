@@ -56,6 +56,7 @@ dependencies {
     implementation(project(":shared:control"))
     implementation(project(":shared:config"))
     implementation(project(":shared:ui"))
+    implementation(project(":platform-drivers"))
     implementation(project(":engines:xray"))
     implementation(files("../engines/xray/libs/libXray.aar"))
 }

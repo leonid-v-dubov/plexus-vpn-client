@@ -5,14 +5,24 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import ing.plexus.design.PlexusColorSchemes
 import ing.plexus.design.PlexusSemanticColors
 
+private val LocalPlexusSemanticColors = compositionLocalOf { PlexusColorSchemes.Dark }
+
 @Composable
 fun PlexusVpnTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    themeMode: PlexusThemeMode = PlexusThemeMode.System,
     content: @Composable () -> Unit,
 ) {
+    val systemDark = isSystemInDarkTheme()
+    val darkTheme = when (themeMode) {
+        PlexusThemeMode.System -> systemDark
+        PlexusThemeMode.Light -> false
+        PlexusThemeMode.Dark -> true
+    }
     val semantic = if (darkTheme) PlexusColorSchemes.Dark else PlexusColorSchemes.Light
     val materialColors = if (darkTheme) {
         darkColorScheme(
@@ -22,6 +32,9 @@ fun PlexusVpnTheme(
             onBackground = semantic.textPrimary,
             surface = semantic.surface,
             onSurface = semantic.textPrimary,
+            surfaceVariant = semantic.surfaceRaised,
+            onSurfaceVariant = semantic.textMuted,
+            outline = semantic.borderStrong,
             error = semantic.error,
         )
     } else {
@@ -32,12 +45,16 @@ fun PlexusVpnTheme(
             onBackground = semantic.textPrimary,
             surface = semantic.surface,
             onSurface = semantic.textPrimary,
+            surfaceVariant = semantic.surfaceRaised,
+            onSurfaceVariant = semantic.textMuted,
+            outline = semantic.borderStrong,
             error = semantic.error,
         )
     }
-    MaterialTheme(colorScheme = materialColors, content = content)
+    CompositionLocalProvider(LocalPlexusSemanticColors provides semantic) {
+        MaterialTheme(colorScheme = materialColors, content = content)
+    }
 }
 
 @Composable
-fun plexusSemanticColors(darkTheme: Boolean = isSystemInDarkTheme()): PlexusSemanticColors =
-    if (darkTheme) PlexusColorSchemes.Dark else PlexusColorSchemes.Light
+fun plexusSemanticColors(): PlexusSemanticColors = LocalPlexusSemanticColors.current

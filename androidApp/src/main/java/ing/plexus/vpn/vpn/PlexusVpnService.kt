@@ -15,6 +15,7 @@ import ing.plexus.vpn.core.config.XrayConfigCompiler
 import ing.plexus.vpn.core.control.ConnectionStateMachine
 import ing.plexus.vpn.core.control.EngineStartRequest
 import ing.plexus.vpn.engine.xray.AndroidXrayTransportEngine
+import ing.plexus.vpn.settings.VpnSettingsStore
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -37,6 +38,7 @@ class PlexusVpnService : VpnService() {
     override fun onDestroy() {
         generation++
         closeTunnel()
+        TunnelStateBus.hardLockdownEnabled = null
         super.onDestroy()
     }
 
@@ -58,7 +60,7 @@ class PlexusVpnService : VpnService() {
             publishState()
             startForeground(NotificationId, notification())
             failureCode = TunnelErrorCodes.VpnEstablishFailed
-            val established = Builder()
+            val builder = Builder()
                 .setSession(getString(R.string.app_name))
                 .setMtu(1500)
                 .addAddress("10.0.0.2", 32)
@@ -66,18 +68,39 @@ class PlexusVpnService : VpnService() {
                 .addDnsServer("1.1.1.1")
                 .addRoute("0.0.0.0", 0)
                 .addRoute("::", 0)
-                .establish() ?: throw IllegalStateException("vpn interface unavailable")
+            applySplitTunneling(builder)
+            val established = builder.establish() ?: throw IllegalStateException("vpn interface unavailable")
             tunnel = established
+            TunnelStateBus.hardLockdownEnabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                isLockdownEnabled
+            } else {
+                null
+            }
             failureCode = TunnelErrorCodes.EngineStartFailed
             val compiled = XrayConfigCompiler.androidTunConfig(pending.clientConfigJson, established.fd)
             engine.start(EngineStartRequest(compiled) { fd -> protect(fd) })
             verifyTrafficAsync(startGeneration)
         } catch (_: Throwable) {
-            closeTunnel()
+            val preserveBlackhole = tunnel != null && VpnSettingsStore(applicationContext).killSwitchEnabled()
+            if (preserveBlackhole) {
+                runCatching { engine.stop() }
+            } else {
+                closeTunnel()
+            }
             stateMachine.failed(endpointId, failureCode)
             publishState()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            if (!preserveBlackhole) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        }
+    }
+
+    private fun applySplitTunneling(builder: Builder) {
+        val settings = VpnSettingsStore(applicationContext)
+        if (!settings.splitTunnelEnabled()) return
+        settings.splitTunnelExclusions().forEach { packageName ->
+            runCatching { builder.addDisallowedApplication(packageName) }
         }
     }
 
@@ -112,12 +135,19 @@ class PlexusVpnService : VpnService() {
                     // endpoint address, peer id, config or response body.
                     Log.i(ProofLogTag, "verification_https_status=$outcome")
                 } else {
-                    closeTunnel()
+                    val preserveBlackhole = VpnSettingsStore(applicationContext).killSwitchEnabled()
+                    if (preserveBlackhole) {
+                        runCatching { engine.stop() }
+                    } else {
+                        closeTunnel()
+                    }
                     stateMachine.failed(endpointId, TunnelErrorCodes.TrafficCheckFailed)
                     publishState()
                     Log.i(ProofLogTag, "verification_https_error")
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                    if (!preserveBlackhole) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
                 }
             }
         }.start()

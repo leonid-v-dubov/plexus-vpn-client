@@ -1,5 +1,7 @@
 package ing.plexus.vpn.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,11 +11,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -25,8 +32,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ing.plexus.design.PlexusRadius
 import ing.plexus.design.PlexusTypography
@@ -48,12 +57,16 @@ fun MainConnectScreen(
     profileTitle: String?,
     quotaText: String,
     refreshNotice: String?,
+    brandGlyph: Painter,
+    connectGlyph: Painter,
+    activeFeatureText: String?,
     onConnectClick: () -> Unit,
     onSelectEndpoint: (String) -> Unit,
     onImportSubscription: (String) -> Unit,
     onCancelSubscriptionInput: () -> Unit,
     onChangeSubscription: () -> Unit,
     onRefreshSubscription: () -> Unit,
+    onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = plexusSemanticColors()
@@ -90,30 +103,47 @@ fun MainConnectScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 12.dp),
+                    .padding(top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                Image(
+                    painter = brandGlyph,
+                    contentDescription = null,
+                    modifier = Modifier.size(30.dp),
+                )
                 Text(
                     text = strings.appName,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 8.dp),
                     color = colors.textPrimary,
                     fontSize = PlexusTypography.Title.fontSize,
                     lineHeight = PlexusTypography.Title.lineHeight,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 if (!showSubscriptionInput) {
                     TextButton(onClick = onChangeSubscription) {
-                        Text(strings.changeSubscription)
+                        Text(strings.changeSubscription, maxLines = 1)
                     }
+                }
+                IconButton(onClick = onSettingsClick) {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = strings.settings,
+                        tint = colors.textPrimary,
+                    )
                 }
             }
             ConnectButton(
                 phase = snapshot.phase,
                 label = buttonLabel,
                 accessibilityLabel = "$status. $buttonLabel",
+                glyph = connectGlyph,
                 onClick = onConnectClick,
                 enabled = connectEnabled,
-                modifier = Modifier.padding(top = 24.dp),
+                modifier = Modifier.padding(top = 22.dp),
             )
             Text(
                 text = status,
@@ -130,6 +160,24 @@ fun MainConnectScreen(
                 fontSize = PlexusTypography.BodySmall.fontSize,
                 lineHeight = PlexusTypography.BodySmall.lineHeight,
             )
+            if (!activeFeatureText.isNullOrBlank()) {
+                Surface(
+                    modifier = Modifier.padding(top = 10.dp),
+                    shape = RoundedCornerShape(PlexusRadius.Pill),
+                    color = colors.surfaceRaised,
+                    border = BorderStroke(1.dp, colors.accentBrand.copy(alpha = 0.55f)),
+                ) {
+                    Text(
+                        text = activeFeatureText,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        color = colors.textMuted,
+                        fontSize = PlexusTypography.Caption.fontSize,
+                        lineHeight = PlexusTypography.Caption.lineHeight,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
+                    )
+                }
+            }
             if (showSubscriptionInput) {
                 Surface(
                     modifier = Modifier
@@ -137,8 +185,9 @@ fun MainConnectScreen(
                         .padding(top = 20.dp),
                     shape = RoundedCornerShape(PlexusRadius.Card),
                     color = colors.surface,
+                    border = BorderStroke(1.dp, colors.border),
                 ) {
-                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(
                             text = strings.subscriptionInputTitle,
                             color = colors.textPrimary,
@@ -186,8 +235,9 @@ fun MainConnectScreen(
                     .padding(top = 20.dp, bottom = 24.dp),
                 shape = RoundedCornerShape(PlexusRadius.Card),
                 color = colors.surface,
+                border = BorderStroke(1.dp, colors.border),
             ) {
-                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
