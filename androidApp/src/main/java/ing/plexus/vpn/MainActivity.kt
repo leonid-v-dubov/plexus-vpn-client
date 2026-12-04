@@ -2,11 +2,13 @@ package ing.plexus.vpn
 
 import android.content.Intent
 import android.net.VpnService
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +51,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
         TunnelStateBus.listener = { serviceSnapshot ->
             mainHandler.post {
                 snapshot = serviceSnapshot
@@ -59,6 +65,8 @@ class MainActivity : ComponentActivity() {
             val strings = ConnectScreenStrings(
                 appName = stringResource(R.string.app_name),
                 settings = stringResource(R.string.settings),
+                settingsUnavailable = stringResource(R.string.settings_unavailable),
+                close = stringResource(R.string.close),
                 connect = stringResource(R.string.connect),
                 connecting = stringResource(R.string.connecting),
                 connected = stringResource(R.string.connected),

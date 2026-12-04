@@ -2,14 +2,16 @@
 <resources>
     <string name="app_name">Plexus VPN</string>
     <string name="settings">Настройки</string>
+    <string name="settings_unavailable">Настройки появятся в одной из следующих сборок.</string>
+    <string name="close">Закрыть</string>
     <string name="connect">Подключить</string>
     <string name="connecting">Подключение…</string>
     <string name="connected">Подключено</string>
     <string name="stop">Отключить</string>
     <string name="disconnected">Нет защиты</string>
     <string name="connection_failed">Ошибка подключения</string>
-    <string name="endpoint_title">Финляндия через релей в Москве</string>
-    <string name="endpoint_summary">VLESS + Reality · курируемый маршрут</string>
+    <string name="endpoint_title">Финляндия</string>
+    <string name="endpoint_summary">Автоматический защищённый маршрут</string>
     <string name="health_unknown">неизвестно</string>
     <string name="latency_unknown">—</string>
     <string name="quota_summary">Квота и срок действия появятся здесь после загрузки данных подписки.</string>

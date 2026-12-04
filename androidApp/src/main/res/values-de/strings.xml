@@ -2,14 +2,16 @@
 <resources>
     <string name="app_name">Plexus VPN</string>
     <string name="settings">Einstellungen</string>
+    <string name="settings_unavailable">Einstellungen werden in einem späteren Build verfügbar sein.</string>
+    <string name="close">Schließen</string>
     <string name="connect">Verbinden</string>
     <string name="connecting">Verbindung wird hergestellt…</string>
     <string name="connected">Verbunden</string>
     <string name="stop">Trennen</string>
     <string name="disconnected">Nicht geschützt</string>
     <string name="connection_failed">Verbindung fehlgeschlagen</string>
-    <string name="endpoint_title">Finnland über Moskau-Relay</string>
-    <string name="endpoint_summary">VLESS + Reality · kuratierte Route</string>
+    <string name="endpoint_title">Finnland</string>
+    <string name="endpoint_summary">Automatische sichere Route</string>
     <string name="health_unknown">unbekannt</string>
     <string name="latency_unknown">—</string>
     <string name="quota_summary">Kontingent und Ablaufdatum erscheinen hier, sobald Abonnementdaten verfügbar sind.</string>

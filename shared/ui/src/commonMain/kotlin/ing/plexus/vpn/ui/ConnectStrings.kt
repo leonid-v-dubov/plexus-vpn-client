@@ -3,6 +3,8 @@ package ing.plexus.vpn.ui
 data class ConnectScreenStrings(
     val appName: String,
     val settings: String,
+    val settingsUnavailable: String,
+    val close: String,
     val connect: String,
     val connecting: String,
     val connected: String,
