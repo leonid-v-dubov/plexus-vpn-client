@@ -1,17 +1,25 @@
 package ing.plexus.vpn.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ing.plexus.design.PlexusRadius
@@ -21,23 +29,43 @@ import ing.plexus.vpn.core.domain.Endpoint
 @Composable
 fun EndpointRow(
     endpoint: Endpoint,
+    selected: Boolean,
     latencyText: String,
     healthText: String,
     summaryText: String,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val colors = plexusSemanticColors()
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.45f),
         shape = RoundedCornerShape(PlexusRadius.Control),
-        color = colors.surface,
-        border = BorderStroke(1.5.dp, colors.accentPrimary),
+        color = if (selected) colors.surfaceRaised else colors.surface,
+        border = BorderStroke(1.5.dp, if (selected) colors.accentPrimary else colors.border),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .selectable(
+                    selected = selected,
+                    enabled = enabled,
+                    role = Role.RadioButton,
+                    onClick = onClick,
+                )
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(40.dp)
+                    .background(if (selected) colors.accentPrimary else colors.border, RoundedCornerShape(PlexusRadius.Pill)),
+            )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = endpoint.title,
@@ -45,12 +73,14 @@ fun EndpointRow(
                     fontSize = PlexusTypography.BodySmall.fontSize,
                     lineHeight = PlexusTypography.BodySmall.lineHeight,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
                 )
                 Text(
                     text = summaryText,
                     color = colors.textMuted,
                     fontSize = PlexusTypography.Caption.fontSize,
                     lineHeight = PlexusTypography.Caption.lineHeight,
+                    maxLines = 2,
                 )
             }
             Text(
@@ -71,6 +101,7 @@ fun EndpointRow(
                     fontSize = PlexusTypography.Caption.fontSize,
                     lineHeight = PlexusTypography.Caption.lineHeight,
                     fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
                 )
             }
         }

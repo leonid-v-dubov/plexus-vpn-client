@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.content.Intent
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import ing.plexus.vpn.R
@@ -19,28 +21,43 @@ import java.net.URL
 class PlexusVpnService : VpnService() {
     private val engine = AndroidXrayTransportEngine()
     private val stateMachine = ConnectionStateMachine()
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var tunnel: ParcelFileDescriptor? = null
     private var endpointId: String? = null
+    private var generation = 0
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ActionStop -> stopTunnel()
             else -> startTunnel()
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
-        stopTunnel()
+        generation++
+        closeTunnel()
         super.onDestroy()
     }
 
     private fun startTunnel() {
-        endpointId = "reality-msk"
+        val pending = TunnelRuntime.pendingStart
+        endpointId = pending?.endpointId
+        generation++
+        val startGeneration = generation
+        closeTunnel()
+        if (pending == null) {
+            stateMachine.failed(endpointId, TunnelErrorCodes.MissingClientConfig)
+            publishState()
+            stopSelf()
+            return
+        }
+        var failureCode = TunnelErrorCodes.Unexpected
         try {
-            val rawConfig = TunnelRuntime.pendingClientConfigJson
-                ?: throw IllegalStateException("missing client config")
+            stateMachine.connecting(pending.endpointId)
+            publishState()
             startForeground(NotificationId, notification())
+            failureCode = TunnelErrorCodes.VpnEstablishFailed
             val established = Builder()
                 .setSession(getString(R.string.app_name))
                 .setMtu(1500)
@@ -49,56 +66,80 @@ class PlexusVpnService : VpnService() {
                 .addDnsServer("1.1.1.1")
                 .addRoute("0.0.0.0", 0)
                 .addRoute("::", 0)
-                .establish() ?: throw IllegalStateException("VpnService.establish returned null")
+                .establish() ?: throw IllegalStateException("vpn interface unavailable")
             tunnel = established
-            val compiled = XrayConfigCompiler.androidTunConfig(rawConfig, established.fd)
+            failureCode = TunnelErrorCodes.EngineStartFailed
+            val compiled = XrayConfigCompiler.androidTunConfig(pending.clientConfigJson, established.fd)
             engine.start(EngineStartRequest(compiled) { fd -> protect(fd) })
-            stateMachine.connected(endpointId ?: "unknown", System.currentTimeMillis() / 1000)
+            verifyTrafficAsync(startGeneration)
+        } catch (_: Throwable) {
+            closeTunnel()
+            stateMachine.failed(endpointId, failureCode)
             publishState()
-            verifyTrafficAsync()
-        } catch (error: Throwable) {
-            runCatching { engine.stop() }
-            runCatching { tunnel?.close() }
-            tunnel = null
-            stateMachine.failed(endpointId, error.javaClass.simpleName)
-            publishState()
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
     }
 
     private fun stopTunnel() {
-        runCatching { engine.stop() }
-        runCatching { tunnel?.close() }
-        tunnel = null
+        generation++
+        closeTunnel()
         stateMachine.stopped(endpointId)
         publishState()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
+    private fun closeTunnel() {
+        runCatching { engine.stop() }
+        runCatching { tunnel?.close() }
+        tunnel = null
+    }
+
     private fun publishState() {
         TunnelStateBus.publish(stateMachine.snapshot)
     }
 
-    private fun verifyTrafficAsync() {
+    private fun verifyTrafficAsync(startGeneration: Int) {
         Thread {
-            Thread.sleep(1_000)
+            val outcome = verifyTraffic()
+            mainHandler.post {
+                if (startGeneration != generation || tunnel == null) return@post
+                if (outcome != null) {
+                    stateMachine.connected(endpointId ?: "unknown", System.currentTimeMillis() / 1000)
+                    publishState()
+                    // Credential-free verification evidence only: no subscription URL,
+                    // endpoint address, peer id, config or response body.
+                    Log.i(ProofLogTag, "verification_https_status=$outcome")
+                } else {
+                    closeTunnel()
+                    stateMachine.failed(endpointId, TunnelErrorCodes.TrafficCheckFailed)
+                    publishState()
+                    Log.i(ProofLogTag, "verification_https_error")
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
+        }.start()
+    }
+
+    private fun verifyTraffic(): Int? {
+        repeat(2) { attempt ->
+            if (attempt > 0) Thread.sleep(1_000)
             val outcome = runCatching {
                 val connection = URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection() as HttpURLConnection
                 connection.connectTimeout = 5_000
                 connection.readTimeout = 8_000
-                connection.setRequestProperty("User-Agent", "plexus-vpn-android-proof/0.1")
+                connection.setRequestProperty("User-Agent", "plexus-vpn-android/0.1")
                 try {
                     connection.responseCode
                 } finally {
                     connection.disconnect()
                 }
-            }
-            val message = outcome.map { "verification_https_status=$it" }
-                .getOrElse { "verification_https_error=${it.javaClass.simpleName}" }
-            // Credential-free proof evidence only: no URL, peer id, config, or response body.
-            Log.i(ProofLogTag, message)
-        }.start()
+            }.getOrNull()
+            if (outcome != null && outcome in 200..399) return outcome
+        }
+        return null
     }
 
     private fun notification(): Notification {

@@ -10,8 +10,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -22,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ing.plexus.design.PlexusRadius
@@ -29,7 +33,6 @@ import ing.plexus.design.PlexusTypography
 import ing.plexus.vpn.core.control.ConnectionPhase
 import ing.plexus.vpn.core.control.ConnectionSnapshot
 import ing.plexus.vpn.core.domain.Endpoint
-import ing.plexus.vpn.core.domain.EndpointHealth
 import ing.plexus.vpn.core.domain.TransportProtocol
 
 @Composable
@@ -37,19 +40,26 @@ fun MainConnectScreen(
     strings: ConnectScreenStrings,
     snapshot: ConnectionSnapshot,
     errorMessage: String?,
-    endpointTitle: String?,
+    endpoints: List<Endpoint>,
+    selectedEndpointId: String?,
+    showSubscriptionInput: Boolean,
+    importingSubscription: Boolean,
+    refreshingSubscription: Boolean,
+    profileTitle: String?,
+    quotaText: String,
+    refreshNotice: String?,
     onConnectClick: () -> Unit,
+    onSelectEndpoint: (String) -> Unit,
+    onImportSubscription: (String) -> Unit,
+    onCancelSubscriptionInput: () -> Unit,
+    onChangeSubscription: () -> Unit,
+    onRefreshSubscription: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = plexusSemanticColors()
-    var showSettingsPlaceholder by remember { mutableStateOf(false) }
-    val endpoint = Endpoint(
-        id = "reality-msk",
-        title = endpointTitle ?: strings.endpointTitle,
-        protocol = TransportProtocol.VlessReality,
-        health = EndpointHealth.Unknown,
-        multiHop = true,
-    )
+    var subscriptionInput by remember { mutableStateOf("") }
+    val clipboard = LocalClipboardManager.current
+    val selectedEndpoint = endpoints.firstOrNull { it.id == selectedEndpointId } ?: endpoints.firstOrNull()
     val buttonLabel = when (snapshot.phase) {
         ConnectionPhase.Connected -> strings.connected
         ConnectionPhase.Connecting, ConnectionPhase.Reconnecting -> strings.connecting
@@ -62,6 +72,7 @@ fun MainConnectScreen(
         ConnectionPhase.Error -> strings.connectionFailed
         else -> strings.disconnected
     }
+    val connectEnabled = selectedEndpoint != null && selectedEndpoint.protocol != TransportProtocol.Unsupported
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -73,6 +84,7 @@ fun MainConnectScreen(
                 .safeDrawingPadding()
                 .widthIn(max = 480.dp)
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -90,8 +102,10 @@ fun MainConnectScreen(
                     lineHeight = PlexusTypography.Title.lineHeight,
                     fontWeight = FontWeight.SemiBold,
                 )
-                TextButton(onClick = { showSettingsPlaceholder = true }) {
-                    Text(strings.settings)
+                if (!showSubscriptionInput) {
+                    TextButton(onClick = onChangeSubscription) {
+                        Text(strings.changeSubscription)
+                    }
                 }
             }
             ConnectButton(
@@ -99,6 +113,7 @@ fun MainConnectScreen(
                 label = buttonLabel,
                 accessibilityLabel = "$status. $buttonLabel",
                 onClick = onConnectClick,
+                enabled = connectEnabled,
                 modifier = Modifier.padding(top = 24.dp),
             )
             Text(
@@ -110,39 +125,134 @@ fun MainConnectScreen(
                 fontWeight = PlexusTypography.Headline.fontWeight,
             )
             Text(
-                text = endpoint.title,
+                text = selectedEndpoint?.title ?: strings.noSubscription,
                 modifier = Modifier.padding(top = 4.dp),
                 color = colors.textMuted,
                 fontSize = PlexusTypography.BodySmall.fontSize,
                 lineHeight = PlexusTypography.BodySmall.lineHeight,
             )
+            if (showSubscriptionInput) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 20.dp),
+                    shape = RoundedCornerShape(PlexusRadius.Card),
+                    color = colors.surface,
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            text = strings.subscriptionInputTitle,
+                            color = colors.textPrimary,
+                            fontSize = PlexusTypography.BodySmall.fontSize,
+                            lineHeight = PlexusTypography.BodySmall.lineHeight,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        OutlinedTextField(
+                            value = subscriptionInput,
+                            onValueChange = { subscriptionInput = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text(strings.subscriptionUrlLabel) },
+                            singleLine = true,
+                            enabled = !importingSubscription,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextButton(
+                                onClick = { subscriptionInput = clipboard.getText()?.text.orEmpty() },
+                                enabled = !importingSubscription,
+                            ) {
+                                Text(strings.paste)
+                            }
+                            if (!showSubscriptionInput || endpoints.isNotEmpty()) {
+                                TextButton(onClick = onCancelSubscriptionInput, enabled = !importingSubscription) {
+                                    Text(strings.cancel)
+                                }
+                            }
+                            Button(
+                                onClick = { onImportSubscription(subscriptionInput) },
+                                enabled = subscriptionInput.isNotBlank() && !importingSubscription,
+                            ) {
+                                Text(if (importingSubscription) strings.importing else strings.importSubscription)
+                            }
+                        }
+                    }
+                }
+            }
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 20.dp),
+                    .padding(top = 20.dp, bottom = 24.dp),
                 shape = RoundedCornerShape(PlexusRadius.Card),
                 color = colors.surface,
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    EndpointRow(
-                        endpoint = endpoint,
-                        latencyText = strings.latencyUnknown,
-                        healthText = strings.healthUnknown,
-                        summaryText = strings.endpointSummary,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = strings.endpointsTitle,
+                            modifier = Modifier.weight(1f),
+                            color = colors.textPrimary,
+                            fontSize = PlexusTypography.BodySmall.fontSize,
+                            lineHeight = PlexusTypography.BodySmall.lineHeight,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        if (!showSubscriptionInput) {
+                            TextButton(onClick = onRefreshSubscription, enabled = !refreshingSubscription) {
+                                Text(if (refreshingSubscription) strings.refreshing else strings.refresh)
+                            }
+                        }
+                    }
+                    if (endpoints.isEmpty()) {
+                        Text(
+                            text = strings.noEndpointsYet,
+                            color = colors.textMuted,
+                            fontSize = PlexusTypography.Caption.fontSize,
+                            lineHeight = PlexusTypography.Caption.lineHeight,
+                        )
+                    } else {
+                        endpoints.forEach { endpoint ->
+                            val supported = endpoint.protocol != TransportProtocol.Unsupported
+                            EndpointRow(
+                                endpoint = endpoint,
+                                selected = endpoint.id == selectedEndpoint?.id,
+                                latencyText = strings.latencyUnknown,
+                                healthText = strings.healthUnknown,
+                                summaryText = when (endpoint.protocol) {
+                                    TransportProtocol.VlessXhttp -> strings.endpointSummaryXhttp
+                                    TransportProtocol.Unsupported -> strings.endpointUnsupported
+                                    else -> strings.endpointSummary
+                                },
+                                enabled = supported,
+                                onClick = { onSelectEndpoint(endpoint.id) },
+                            )
+                        }
+                    }
                     Text(
-                        text = strings.quotaSummary,
+                        text = listOfNotNull(profileTitle, quotaText).joinToString(" · "),
                         color = colors.textMuted,
                         fontSize = PlexusTypography.Caption.fontSize,
                         lineHeight = PlexusTypography.Caption.lineHeight,
                     )
+                    if (!refreshNotice.isNullOrBlank()) {
+                        Text(
+                            text = refreshNotice,
+                            color = colors.warning,
+                            fontSize = PlexusTypography.Caption.fontSize,
+                            lineHeight = PlexusTypography.Caption.lineHeight,
+                        )
+                    }
                 }
             }
             if (!errorMessage.isNullOrBlank()) {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 12.dp),
+                        .padding(bottom = 24.dp),
                     shape = RoundedCornerShape(PlexusRadius.Control),
                     color = colors.errorTint,
                 ) {
@@ -156,17 +266,5 @@ fun MainConnectScreen(
                 }
             }
         }
-    }
-    if (showSettingsPlaceholder) {
-        AlertDialog(
-            onDismissRequest = { showSettingsPlaceholder = false },
-            confirmButton = {
-                TextButton(onClick = { showSettingsPlaceholder = false }) {
-                    Text(strings.close)
-                }
-            },
-            title = { Text(strings.settings) },
-            text = { Text(strings.settingsUnavailable) },
-        )
     }
 }

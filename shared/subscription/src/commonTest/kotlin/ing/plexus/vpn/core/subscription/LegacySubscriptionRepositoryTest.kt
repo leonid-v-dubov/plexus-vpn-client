@@ -1,0 +1,126 @@
+package ing.plexus.vpn.core.subscription
+
+import ing.plexus.vpn.core.api.SubscriptionApi
+import ing.plexus.vpn.core.api.SubscriptionHttpResponse
+import ing.plexus.vpn.core.api.SubscriptionTransport
+import ing.plexus.vpn.core.api.SubscriptionTransportFailureKind
+import ing.plexus.vpn.core.api.SubscriptionTransportResult
+import ing.plexus.vpn.core.domain.SubscriptionSnapshot
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalEncodingApi::class)
+class LegacySubscriptionRepositoryTest {
+    private val uuid = "11111111-2222-3333-4444-555555555555"
+    private val first = "vless://$uuid@vpn.example:8443" +
+        "?security=reality&encryption=none&pbk=pubKey&fp=chrome&sni=edge.example" +
+        "&sid=ab12&flow=xtls-rprx-vision&type=tcp#Plexus%20Finland%20%C2%B7%20Pixel"
+    private val second = "vless://$uuid@cdn.example:443" +
+        "?security=tls&encryption=none&type=xhttp&path=%2Fsecret%2F&host=cdn.example" +
+        "&sni=cdn.example&fp=chrome#Plexus%20Finland%20%C2%B7%20Pixel"
+    private val url = "https://vpn.plexus.ing/sub/abcdefgh"
+
+    @Test
+    fun importFetchesParsesSelectsAndStoresSnapshot() {
+        val transport = FakeTransport(successBody("$first\n$second"))
+        val store = FakeStore()
+        val repository = repository(transport, store)
+
+        val result = repository.importSubscription(url)
+
+        assertTrue(result.success)
+        val snapshot = result.snapshot!!
+        assertEquals(2, snapshot.endpoints.size)
+        assertEquals(snapshot.endpoints.first().id, snapshot.selectedEndpointId)
+        assertEquals(100L, snapshot.quota.usedBytes)
+        assertEquals(1000L, snapshot.quota.totalBytes)
+        assertEquals("Plexus · Pixel", snapshot.profileTitle)
+        assertEquals(12, snapshot.updateIntervalHours)
+        assertEquals(snapshot, store.saved)
+    }
+
+    @Test
+    fun refreshPreservesSelectionWhenEndpointStillExists() {
+        val transport = FakeTransport(successBody("$first\n$second"))
+        val store = FakeStore()
+        val repository = repository(transport, store)
+        val imported = repository.importSubscription(url).snapshot!!
+        val secondId = imported.endpoints[1].id
+        repository.selectEndpoint(secondId)
+
+        val refreshed = repository.refresh()
+
+        assertTrue(refreshed.success)
+        assertEquals(secondId, refreshed.snapshot!!.selectedEndpointId)
+    }
+
+    @Test
+    fun refreshFailureKeepsCachedSnapshotNonBlocking() {
+        val transport = FakeTransport(successBody("$first\n$second"))
+        val store = FakeStore()
+        val repository = repository(transport, store)
+        val imported = repository.importSubscription(url).snapshot!!
+        transport.result = SubscriptionTransportResult.Failure(SubscriptionTransportFailureKind.Http, 404)
+
+        val refreshed = repository.refresh()
+
+        assertEquals(SubscriptionError.SubscriptionNotFound, refreshed.error)
+        assertEquals(imported.endpoints.map { it.id }, refreshed.snapshot!!.endpoints.map { it.id })
+    }
+
+    @Test
+    fun rejectsInvalidSubscriptionUrlShapeBeforeFetching() {
+        val transport = FakeTransport(successBody(first))
+        val repository = repository(transport, FakeStore())
+
+        val result = repository.importSubscription("http://vpn.plexus.ing/sub/abcdefgh")
+
+        assertEquals(SubscriptionError.InvalidUrl, result.error)
+        assertNull(result.snapshot)
+        assertEquals(0, transport.calls)
+    }
+
+    private fun repository(transport: FakeTransport, store: FakeStore): LegacySubscriptionRepository =
+        LegacySubscriptionRepository(SubscriptionApi(transport), store) { 1_000L }
+
+    private fun successBody(rawLinks: String): SubscriptionTransportResult.Success {
+        val encoded = Base64.encode(rawLinks.encodeToByteArray())
+        val title = Base64.encode("Plexus · Pixel".encodeToByteArray())
+        return SubscriptionTransportResult.Success(
+            SubscriptionHttpResponse(
+                200,
+                encoded,
+                mapOf(
+                    "profile-title" to "base64:$title",
+                    "profile-update-interval" to "12",
+                    "subscription-userinfo" to "upload=10; download=90; total=1000",
+                ),
+            ),
+        )
+    }
+
+    private class FakeTransport(
+        var result: SubscriptionTransportResult,
+    ) : SubscriptionTransport {
+        var calls = 0
+        override fun GET(url: String, accept: String): SubscriptionTransportResult {
+            calls++
+            return result
+        }
+    }
+
+    private class FakeStore : SubscriptionStore {
+        var saved: SubscriptionSnapshot? = null
+        override fun load(): SubscriptionSnapshot? = saved
+        override fun save(snapshot: SubscriptionSnapshot) {
+            saved = snapshot
+        }
+        override fun clear() {
+            saved = null
+        }
+    }
+}
