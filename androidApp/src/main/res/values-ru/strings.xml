@@ -14,7 +14,7 @@
     <string name="endpoint_summary">Защищённый маршрут</string>
     <string name="endpoint_summary_xhttp">Защищённый маршрут через альтернативный транспорт</string>
     <string name="endpoint_unsupported">Эта точка подключения использует транспорт, который приложение пока не поддерживает</string>
-    <string name="health_unknown">неизвестно</string>
+    <string name="health_unknown">Неизвестно</string>
     <string name="latency_unknown">—</string>
     <string name="quota_unavailable">Данные о квоте недоступны.</string>
     <string name="quota_used">Использовано %1$s из %2$s</string>

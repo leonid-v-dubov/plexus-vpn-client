@@ -14,7 +14,7 @@
     <string name="endpoint_summary">Sichere Route</string>
     <string name="endpoint_summary_xhttp">Sichere Route über den alternativen Transport</string>
     <string name="endpoint_unsupported">Dieser Endpunkt verwendet einen Transport, den die App noch nicht unterstützt</string>
-    <string name="health_unknown">unbekannt</string>
+    <string name="health_unknown">Unbekannt</string>
     <string name="latency_unknown">—</string>
     <string name="quota_unavailable">Kontingentinformationen sind nicht verfügbar.</string>
     <string name="quota_used">%1$s von %2$s verbraucht</string>
@@ -24,7 +24,7 @@
     <string name="subscription_input_title">Fügen Sie Ihren Plexus-Abonnementlink hinzu</string>
     <string name="subscription_url_label">Abonnement-URL</string>
     <string name="paste">Einfügen</string>
-    <string name="import_subscription">Abonnement hinzufügen</string>
+    <string name="import_subscription">Hinzufügen</string>
     <string name="importing">Wird hinzugefügt…</string>
     <string name="cancel">Abbrechen</string>
     <string name="change_subscription">Abonnement</string>

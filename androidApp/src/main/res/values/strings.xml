@@ -14,7 +14,7 @@
     <string name="endpoint_summary">Secure route</string>
     <string name="endpoint_summary_xhttp">Secure route through the alternate transport</string>
     <string name="endpoint_unsupported">This endpoint uses a transport the app does not support yet</string>
-    <string name="health_unknown">unknown</string>
+    <string name="health_unknown">Unknown</string>
     <string name="latency_unknown">—</string>
     <string name="quota_unavailable">Quota information is unavailable.</string>
     <string name="quota_used">%1$s of %2$s used</string>
