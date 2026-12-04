@@ -30,5 +30,5 @@ sealed interface SubscriptionTransportResult {
 
 class SubscriptionApi(private val transport: SubscriptionTransport) {
     fun fetchLegacyShareLinks(subscriptionUrl: String): SubscriptionTransportResult =
-        transport.GET(subscriptionUrl, "text/plain")
+        transport.GET(subscriptionUrl, "text/plain, */*")
 }
