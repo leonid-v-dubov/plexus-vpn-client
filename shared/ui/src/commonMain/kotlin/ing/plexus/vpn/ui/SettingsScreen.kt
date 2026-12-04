@@ -520,9 +520,10 @@ private fun SplitTunnelAppPicker(
         label = { Text(strings.splitTunnelSearchLabel) },
         singleLine = true,
     )
-    val visibleApps = apps.filter {
+    val matchingApps = apps.filter {
         query.isBlank() || it.label.contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true)
     }
+    val visibleApps = orderSplitTunnelApps(matchingApps, exclusions)
     if (visibleApps.isEmpty()) {
         SettingsCaption(text = strings.splitTunnelNoApps)
     } else {

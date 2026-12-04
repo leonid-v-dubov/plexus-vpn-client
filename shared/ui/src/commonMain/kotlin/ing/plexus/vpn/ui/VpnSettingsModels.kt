@@ -37,3 +37,11 @@ data class VpnSettingsUiState(
     val tunnelActive: Boolean = false,
     val hardLockdownEnabled: Boolean? = null,
 )
+
+fun orderSplitTunnelApps(
+    apps: List<SplitTunnelAppChoice>,
+    exclusions: Set<String>,
+): List<SplitTunnelAppChoice> {
+    val (excluded, allowed) = apps.partition { it.packageName in exclusions }
+    return excluded + allowed
+}
