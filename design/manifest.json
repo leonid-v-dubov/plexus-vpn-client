@@ -1,0 +1,11 @@
+{
+  "generator": "scripts/build.mjs",
+  "artifactFormat": 1,
+  "outputs": [
+    "web/tokens.css",
+    "web/tokens.ts",
+    "android/PlexusDesignTokens.kt",
+    "android/values/design_tokens.xml",
+    "ios/PlexusDesignTokens.swift"
+  ]
+}

@@ -1,0 +1,25 @@
+# Gradle / Android
+.gradle/
+build/
+**/build/
+local.properties
+.cxx/
+.kotlin/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# OS / local scratch
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+
+# Secrets and proof-only runtime material
+*.pem
+*.key
+*.keystore
+**/secrets*.env
+proof-artifacts/
