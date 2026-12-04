@@ -69,7 +69,12 @@
     <string name="split_tunnel_search">Поиск приложений</string>
     <string name="split_tunnel_no_apps">Нет подходящих приложений.</string>
     <string name="split_tunnel_active_notice">Туннель активен. Переподключитесь, чтобы применить изменённые маршруты приложений.</string>
-    <string name="split_tunnel_selected_summary">Приложений в обход VPN: %1$d</string>
+    <plurals name="split_tunnel_selected_summary">
+        <item quantity="one">%1$d приложение обходит VPN</item>
+        <item quantity="few">%1$d приложения обходят VPN</item>
+        <item quantity="many">%1$d приложений обходят VPN</item>
+        <item quantity="other">%1$d приложения обходят VPN</item>
+    </plurals>
     <string name="kill_switch_title">Kill switch</string>
     <string name="enable_kill_switch">Включить kill switch</string>
     <string name="kill_switch_description">Если туннель падает после создания интерфейса, Plexus оставляет интерфейс «чёрной дырой» вместо того, чтобы незаметно вернуть трафик в обычную сеть. Это не защищает трафик, если Android завершит процесс приложения.</string>

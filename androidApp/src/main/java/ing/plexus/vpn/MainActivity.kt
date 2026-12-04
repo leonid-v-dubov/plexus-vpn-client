@@ -200,6 +200,12 @@ class MainActivity : ComponentActivity() {
                 refreshing = stringResource(R.string.refreshing),
                 noSubscription = stringResource(R.string.no_subscription),
             )
+            val splitTunnelExclusionCount = settingsState.splitTunnelExclusions.size
+            val splitTunnelSelectedSummary = resources.getQuantityString(
+                R.plurals.split_tunnel_selected_summary,
+                splitTunnelExclusionCount,
+                splitTunnelExclusionCount,
+            )
             val settingsStrings = SettingsScreenStrings(
                 title = stringResource(R.string.settings),
                 back = stringResource(R.string.back),
@@ -222,7 +228,7 @@ class MainActivity : ComponentActivity() {
                 splitTunnelSearchLabel = stringResource(R.string.split_tunnel_search),
                 splitTunnelNoApps = stringResource(R.string.split_tunnel_no_apps),
                 splitTunnelActiveTunnelNotice = stringResource(R.string.split_tunnel_active_notice),
-                splitTunnelSelectedSummary = stringResource(R.string.split_tunnel_selected_summary),
+                splitTunnelSelectedSummary = splitTunnelSelectedSummary,
                 killSwitchTitle = stringResource(R.string.kill_switch_title),
                 enableKillSwitch = stringResource(R.string.enable_kill_switch),
                 killSwitchDescription = stringResource(R.string.kill_switch_description),

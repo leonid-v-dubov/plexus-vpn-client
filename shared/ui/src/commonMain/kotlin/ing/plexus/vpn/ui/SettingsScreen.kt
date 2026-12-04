@@ -145,10 +145,7 @@ private fun SettingsHomeScreen(
         SettingsSection(title = strings.vpnFeaturesTitle) {
             val splitSummary = when {
                 !capabilities.perAppSplitTunneling -> strings.splitTunnelUnsupported
-                state.splitTunnelEnabled -> strings.splitTunnelSelectedSummary.replace(
-                    "%1\$d",
-                    state.splitTunnelExclusions.size.toString(),
-                )
+                state.splitTunnelEnabled -> strings.splitTunnelSelectedSummary
                 else -> strings.disabled
             }
             SettingsNavigationRow(
@@ -220,10 +217,7 @@ private fun SplitTunnelingSettingsScreen(
         if (capabilities.perAppSplitTunneling && state.splitTunnelEnabled) {
             SettingsSection(title = strings.splitTunnelAppsTitle) {
                 SettingsCaption(
-                    text = strings.splitTunnelSelectedSummary.replace(
-                        "%1\$d",
-                        state.splitTunnelExclusions.size.toString(),
-                    ),
+                    text = strings.splitTunnelSelectedSummary,
                 )
                 SplitTunnelAppPicker(
                     strings = strings,

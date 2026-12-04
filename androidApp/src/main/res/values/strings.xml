@@ -69,7 +69,10 @@
     <string name="split_tunnel_search">Search apps</string>
     <string name="split_tunnel_no_apps">No apps match.</string>
     <string name="split_tunnel_active_notice">The tunnel is active. Reconnect to apply changed app routes.</string>
-    <string name="split_tunnel_selected_summary">%1$d apps bypass the VPN</string>
+    <plurals name="split_tunnel_selected_summary">
+        <item quantity="one">%1$d app bypasses the VPN</item>
+        <item quantity="other">%1$d apps bypass the VPN</item>
+    </plurals>
     <string name="kill_switch_title">Kill switch</string>
     <string name="enable_kill_switch">Enable kill switch</string>
     <string name="kill_switch_description">If the tunnel fails after its interface was established, Plexus keeps the interface as a black hole instead of silently reopening normal traffic. This cannot protect traffic if Android kills the app process.</string>

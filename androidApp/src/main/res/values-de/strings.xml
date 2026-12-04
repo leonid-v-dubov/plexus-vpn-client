@@ -69,7 +69,10 @@
     <string name="split_tunnel_search">Apps suchen</string>
     <string name="split_tunnel_no_apps">Keine passenden Apps.</string>
     <string name="split_tunnel_active_notice">Der Tunnel ist aktiv. Verbinden Sie sich erneut, um geänderte App-Routen anzuwenden.</string>
-    <string name="split_tunnel_selected_summary">%1$d Apps umgehen das VPN</string>
+    <plurals name="split_tunnel_selected_summary">
+        <item quantity="one">%1$d App umgeht das VPN</item>
+        <item quantity="other">%1$d Apps umgehen das VPN</item>
+    </plurals>
     <string name="kill_switch_title">Kill Switch</string>
     <string name="enable_kill_switch">Kill Switch aktivieren</string>
     <string name="kill_switch_description">Wenn der Tunnel nach dem Aufbau seiner Schnittstelle ausfällt, hält Plexus die Schnittstelle als schwarzes Loch offen, statt normalen Verkehr still wieder zuzulassen. Das schützt nicht, wenn Android den App-Prozess beendet.</string>
