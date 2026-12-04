@@ -147,7 +147,7 @@ class MainActivity : ComponentActivity() {
                     settingsPage = SettingsPage.Home
                 }
             }
-            val brandGlyph = painterResource(R.drawable.ic_launcher_foreground)
+            val brandGlyph = painterResource(R.drawable.ic_tunnel_glyph)
             val connectGlyph = painterResource(R.drawable.ic_tunnel_glyph)
             val finland = stringResource(R.string.endpoint_finland)
             val moscow = stringResource(R.string.endpoint_moscow)
