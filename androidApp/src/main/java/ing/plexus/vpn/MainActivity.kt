@@ -89,6 +89,7 @@ class MainActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: Context) {
         val languageTag = VpnSettingsStore.languageTag(newBase)
         if (languageTag == null) {
+            Locale.setDefault(newBase.resources.configuration.locales[0])
             super.attachBaseContext(newBase)
             return
         }
