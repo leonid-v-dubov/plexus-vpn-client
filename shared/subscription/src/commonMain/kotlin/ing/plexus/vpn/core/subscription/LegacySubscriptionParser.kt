@@ -1,25 +1,214 @@
 package ing.plexus.vpn.core.subscription
 
+import ing.plexus.vpn.core.domain.Endpoint
+import ing.plexus.vpn.core.domain.TransportProtocol
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
 /** Parser for the legacy compatibility subscription body: base64-encoded,
- * newline-separated share links. The signed v2 profile client is a separate
- * phase-3 implementation; this parser exists so the scaffold never treats
- * compatibility input as the future control-plane contract. */
+ * newline-separated vless share links. The signed v2 profile client is a
+ * separate phase; this parser treats the legacy body strictly as a transport
+ * format and converts links into typed endpoint models. */
 object LegacySubscriptionParser {
+    private val uuidPattern = Regex(
+        "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+    )
+
     fun isJsonProfileBody(body: String): Boolean = body.trimStart().startsWith("[")
 
-    @OptIn(ExperimentalEncodingApi::class)
-    fun shareLinks(body: String): List<String> {
-        val trimmed = body.trim()
-        if (trimmed.isEmpty()) return emptyList()
-        val decoded = runCatching {
-            Base64.decode(trimmed).decodeToString()
-        }.getOrNull() ?: trimmed
-        return decoded.lineSequence()
+    fun shareLinks(body: String): List<String> = decodedBody(body)
+        .lineSequence()
+        .map { it.trim() }
+        .filter { it.startsWith("vless://") }
+        .toList()
+
+    fun parseEndpoints(body: String): SubscriptionParseResult {
+        if (body.isBlank()) return SubscriptionParseResult.Failure(SubscriptionParseError.EmptyBody)
+        val lines = decodedBody(body).lineSequence()
             .map { it.trim() }
-            .filter { it.startsWith("vless://") }
+            .filter { it.isNotEmpty() }
             .toList()
+        val links = lines.filter { it.startsWith("vless://") }
+        if (links.isEmpty()) return SubscriptionParseResult.Failure(SubscriptionParseError.NoEndpoints)
+        val endpoints = mutableListOf<Endpoint>()
+        for (link in links) {
+            val endpoint = parseVlessLink(link)
+                ?: return SubscriptionParseResult.Failure(SubscriptionParseError.InvalidEndpoint)
+            endpoints += endpoint
+        }
+        return SubscriptionParseResult.Success(endpoints.distinctBy { it.id })
     }
+
+    private fun parseVlessLink(link: String): Endpoint? {
+        val withoutScheme = link.removePrefix("vless://")
+        val beforeFragment = withoutScheme.substringBefore('#')
+        val fragment = withoutScheme.substringAfter('#', "")
+        val authority = beforeFragment.substringBefore('?')
+        val queryText = beforeFragment.substringAfter('?', "")
+        val separator = authority.lastIndexOf('@')
+        if (separator <= 0 || separator == authority.lastIndex) return null
+        val uuid = percentDecode(authority.substring(0, separator))
+        if (!uuidPattern.matches(uuid)) return null
+        val hostPort = authority.substring(separator + 1)
+        val host: String
+        val portText: String
+        if (hostPort.startsWith("[")) {
+            val close = hostPort.indexOf(']')
+            if (close <= 1 || close + 1 >= hostPort.length || hostPort[close + 1] != ':') return null
+            host = hostPort.substring(1, close)
+            portText = hostPort.substring(close + 2)
+        } else {
+            val colon = hostPort.lastIndexOf(':')
+            if (colon <= 0 || colon == hostPort.lastIndex) return null
+            host = hostPort.substring(0, colon)
+            portText = hostPort.substring(colon + 1)
+        }
+        val port = portText.toIntOrNull() ?: return null
+        if (port !in 1..65535 || host.isBlank()) return null
+        val query = parseQuery(queryText)
+        val transport = (query["type"] ?: "tcp").lowercase()
+        val security = (query["security"] ?: "").lowercase()
+        val protocol = when {
+            transport == "xhttp" || transport == "splithttp" -> TransportProtocol.VlessXhttp
+            security == "reality" -> TransportProtocol.VlessReality
+            security == "tls" -> TransportProtocol.VlessTls
+            else -> TransportProtocol.Unsupported
+        }
+        val normalizedTransport = if (transport == "splithttp") "xhttp" else transport
+        val path = query["path"]
+        val hostHeader = query["host"]
+        val sni = query["sni"]
+        val flow = query["flow"]
+        val publicKey = query["pbk"]
+        val shortId = query["sid"]
+        val fingerprint = query["fp"]
+        val packetEncoding = query["packetEncoding"] ?: query["packetencoding"]
+        val canonical = listOf(
+            uuid, host, port.toString(), security, normalizedTransport, sni.orEmpty(),
+            publicKey.orEmpty(), shortId.orEmpty(), flow.orEmpty(), path.orEmpty(), hostHeader.orEmpty(),
+        ).joinToString("|")
+        return Endpoint(
+            id = "vless-" + stableHexHash(canonical),
+            title = displayTitle(fragment, host),
+            protocol = protocol,
+            server = host,
+            port = port,
+            uuid = uuid,
+            security = security,
+            transport = normalizedTransport,
+            sni = sni,
+            flow = flow,
+            publicKey = publicKey,
+            shortId = shortId,
+            fingerprint = fingerprint,
+            path = path,
+            hostHeader = hostHeader,
+            packetEncoding = packetEncoding,
+        )
+    }
+
+    /** The server-supplied fragment is user-facing, while legacy fallback tags
+     * can contain route mechanics. Keep location/account meaning and strip the
+     * mechanics instead of exposing raw internal names such as relay tags. */
+    private fun displayTitle(fragment: String, host: String): String {
+        val decoded = percentDecode(fragment)
+            .replace(Regex("[\\u0000-\\u001f\\u007f]+"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (decoded.isBlank()) return host
+        val lower = decoded.lowercase()
+        if (lower.startsWith("plexus-vless") || lower.startsWith("plexus-cf")) {
+            return if ("exit" in lower) "Moscow" else "Finland"
+        }
+        val firstPart = decoded.substringBefore('·').trim()
+        val withoutBrand = firstPart.removePrefix("Plexus").trim()
+        return withoutBrand.ifBlank { firstPart.ifBlank { host } }
+    }
+
+    private fun parseQuery(queryText: String): Map<String, String> {
+        if (queryText.isBlank()) return emptyMap()
+        val out = linkedMapOf<String, String>()
+        for (part in queryText.split('&')) {
+            if (part.isBlank()) continue
+            val key = percentDecode(part.substringBefore('=')).lowercase()
+            val value = percentDecode(part.substringAfter('=', ""))
+            if (key.isNotBlank()) out[key] = value
+        }
+        return out
+    }
+
+    @OptIn(ExperimentalEncodingApi::class)
+    private fun decodedBody(body: String): String {
+        val trimmed = body.trim()
+        if (trimmed.contains("vless://")) return trimmed
+        val compact = trimmed.filterNot { it.isWhitespace() }
+        if (compact.isEmpty()) return ""
+        val padded = when (compact.length % 4) {
+            0 -> compact
+            2 -> compact + "=="
+            3 -> compact + "="
+            else -> return trimmed
+        }
+        for (urlSafe in listOf(false, true)) {
+            val decoded = runCatching {
+                val bytes = if (urlSafe) Base64.UrlSafe.decode(padded) else Base64.decode(padded)
+                bytes.decodeToString()
+            }.getOrNull()
+            if (decoded != null && decoded.contains("vless://")) return decoded
+        }
+        return trimmed
+    }
+
+    private fun percentDecode(value: String): String {
+        val bytes = mutableListOf<Byte>()
+        var index = 0
+        while (index < value.length) {
+            val ch = value[index]
+            if (ch == '%' && index + 2 < value.length) {
+                val high = hex(value[index + 1])
+                val low = hex(value[index + 2])
+                if (high >= 0 && low >= 0) {
+                    bytes += ((high shl 4) or low).toByte()
+                    index += 3
+                    continue
+                }
+            }
+            val decodedChar = if (ch == '+') " " else ch.toString()
+            bytes += decodedChar.encodeToByteArray().toList()
+            index++
+        }
+        return runCatching { bytes.toByteArray().decodeToString() }.getOrDefault(value)
+    }
+
+    private fun hex(ch: Char): Int = when (ch) {
+        in '0'..'9' -> ch - '0'
+        in 'a'..'f' -> ch - 'a' + 10
+        in 'A'..'F' -> ch - 'A' + 10
+        else -> -1
+    }
+
+    private fun stableHexHash(value: String): String {
+        var hash = -3750763034362895579L
+        for (byte in value.encodeToByteArray()) {
+            hash = hash xor (byte.toLong() and 0xff)
+            hash *= 1099511628211L
+        }
+        val chars = "0123456789abcdef"
+        val out = StringBuilder(16)
+        for (shift in 60 downTo 0 step 4) {
+            out.append(chars[((hash ushr shift) and 0xf).toInt()])
+        }
+        return out.toString()
+    }
+}
+
+enum class SubscriptionParseError {
+    EmptyBody,
+    NoEndpoints,
+    InvalidEndpoint,
+}
+
+sealed interface SubscriptionParseResult {
+    data class Success(val endpoints: List<Endpoint>) : SubscriptionParseResult
+    data class Failure(val error: SubscriptionParseError) : SubscriptionParseResult
 }

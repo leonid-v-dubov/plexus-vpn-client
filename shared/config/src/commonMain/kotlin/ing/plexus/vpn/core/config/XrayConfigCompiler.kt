@@ -1,5 +1,7 @@
 package ing.plexus.vpn.core.config
 
+import ing.plexus.vpn.core.domain.Endpoint
+import ing.plexus.vpn.core.domain.TransportProtocol
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -7,13 +9,59 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
-/** Deterministic xray configuration compiler. The production backend emits a
- * desktop-style config with a SOCKS inbound for third-party clients. Android
- * replaces exactly that inbound shape with xray-core's native TUN inbound and
- * injects the runtime file descriptor at start time. */
+/** Deterministic xray configuration compiler. The abstract endpoint model is
+ * first rendered into the same desktop-style client config shape the backend
+ * serves for compatibility clients; Android then replaces exactly that inbound
+ * shape with xray-core's native TUN inbound and injects the runtime fd. */
 object XrayConfigCompiler {
     private val json = Json
+
+    fun clientConfig(endpoint: Endpoint): String {
+        if (endpoint.server.isBlank() || endpoint.port !in 1..65535 || endpoint.uuid.isBlank()) {
+            throw IllegalArgumentException("endpoint endpoint fields are incomplete")
+        }
+        val proxy = when (endpoint.protocol) {
+            TransportProtocol.VlessReality -> realityOutbound(endpoint)
+            TransportProtocol.VlessTls -> tlsOutbound(endpoint)
+            TransportProtocol.VlessXhttp -> xhttpOutbound(endpoint)
+            else -> throw IllegalArgumentException("unsupported endpoint protocol")
+        }
+        val config = buildJsonObject {
+            put("remarks", endpoint.title)
+            put("log", buildJsonObject {
+                put("loglevel", "warning")
+            })
+            putJsonArray("inbounds") {
+                add(buildJsonObject {
+                    put("listen", "127.0.0.1")
+                    put("port", 10808)
+                    put("protocol", "socks")
+                    put("settings", buildJsonObject {
+                        put("auth", "noauth")
+                        put("udp", true)
+                    })
+                    put("sniffing", buildJsonObject {
+                        put("enabled", true)
+                        put("destOverride", JsonArray(listOf(JsonPrimitive("http"), JsonPrimitive("tls"), JsonPrimitive("quic"))))
+                    })
+                })
+            }
+            putJsonArray("outbounds") {
+                add(proxy)
+                add(buildJsonObject {
+                    put("protocol", "freedom")
+                    put("tag", "direct")
+                })
+            }
+            put("routing", buildJsonObject {
+                put("domainStrategy", "IPIfNonMatch")
+                put("rules", JsonArray(emptyList()))
+            })
+        }
+        return json.encodeToString(JsonObject.serializer(), config)
+    }
 
     fun androidTunConfig(clientConfigJson: String, tunFd: Int): String {
         val input = Json.parseToJsonElement(clientConfigJson).jsonObject
@@ -33,6 +81,82 @@ object XrayConfigCompiler {
         out["inbounds"] = JsonArray(listOf(tunInbound(input)))
         return json.encodeToString(JsonObject.serializer(), JsonObject(out))
     }
+
+    private fun realityOutbound(endpoint: Endpoint): JsonObject {
+        val sni = required(endpoint.sni, "sni")
+        val publicKey = required(endpoint.publicKey, "public-key")
+        val shortId = required(endpoint.shortId, "short-id")
+        return baseVlessOutbound(endpoint, includeFlow = true) {
+            put("network", "tcp")
+            put("security", "reality")
+            put("realitySettings", buildJsonObject {
+                put("serverName", sni)
+                put("fingerprint", endpoint.fingerprint?.ifBlank { null } ?: "chrome")
+                put("publicKey", publicKey)
+                put("shortId", shortId)
+                put("spiderX", "")
+            })
+        }
+    }
+
+    private fun tlsOutbound(endpoint: Endpoint): JsonObject =
+        baseVlessOutbound(endpoint, includeFlow = !endpoint.flow.isNullOrBlank()) {
+            put("network", "tcp")
+            put("security", "tls")
+            put("tlsSettings", buildJsonObject {
+                put("serverName", endpoint.sni?.ifBlank { null } ?: endpoint.server)
+                put("fingerprint", endpoint.fingerprint?.ifBlank { null } ?: "chrome")
+            })
+        }
+
+    private fun xhttpOutbound(endpoint: Endpoint): JsonObject {
+        val rawPath = required(endpoint.path, "path")
+        val path = if (rawPath.endsWith("/")) rawPath else "$rawPath/"
+        val host = endpoint.hostHeader?.ifBlank { null } ?: endpoint.server
+        return baseVlessOutbound(endpoint, includeFlow = false) {
+            put("network", "xhttp")
+            put("security", "tls")
+            put("tlsSettings", buildJsonObject {
+                put("serverName", endpoint.sni?.ifBlank { null } ?: host)
+                put("fingerprint", endpoint.fingerprint?.ifBlank { null } ?: "chrome")
+            })
+            put("xhttpSettings", buildJsonObject {
+                put("path", path)
+                put("host", host)
+            })
+        }
+    }
+
+    private fun baseVlessOutbound(
+        endpoint: Endpoint,
+        includeFlow: Boolean,
+        streamSettings: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit,
+    ): JsonObject = buildJsonObject {
+        put("protocol", "vless")
+        put("tag", "proxy")
+        put("settings", buildJsonObject {
+            putJsonArray("vnext") {
+                add(buildJsonObject {
+                    put("address", endpoint.server)
+                    put("port", endpoint.port)
+                    putJsonArray("users") {
+                        add(buildJsonObject {
+                            put("id", endpoint.uuid)
+                            put("encryption", "none")
+                            if (includeFlow && !endpoint.flow.isNullOrBlank()) {
+                                put("flow", endpoint.flow)
+                                put("security", "auto")
+                            }
+                        })
+                    }
+                })
+            }
+        })
+        put("streamSettings", buildJsonObject(streamSettings))
+    }
+
+    private fun required(value: String?, field: String): String =
+        value?.takeIf { it.isNotBlank() } ?: throw IllegalArgumentException("endpoint missing $field")
 
     private fun tunInbound(input: JsonObject): JsonObject {
         val firstInbound = (input["inbounds"] as? JsonArray)?.firstOrNull() as? JsonObject
