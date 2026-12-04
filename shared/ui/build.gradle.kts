@@ -38,5 +38,8 @@ kotlin {
                 implementation(project(":platform-drivers"))
             }
         }
+        commonTest.dependencies {
+            implementation(kotlin("test"))
+        }
     }
 }

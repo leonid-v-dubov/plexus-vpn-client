@@ -1,6 +1,7 @@
 package ing.plexus.vpn.settings
 
 import android.content.Context
+import android.content.SharedPreferences
 import ing.plexus.vpn.ui.PlexusLanguage
 import ing.plexus.vpn.ui.PlexusThemeMode
 import ing.plexus.vpn.ui.VpnSettingsUiState
@@ -45,6 +46,18 @@ class VpnSettingsStore(context: Context) {
         preferences.getStringSet(KeySplitTunnelExclusions, emptySet()).orEmpty().toSet() - ownPackageName
 
     fun splitTunnelEnabled(): Boolean = preferences.getBoolean(KeySplitTunnelEnabled, false)
+
+    fun registerSplitTunnelChangeListener(onChanged: () -> Unit): SharedPreferences.OnSharedPreferenceChangeListener {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == KeySplitTunnelEnabled || key == KeySplitTunnelExclusions) onChanged()
+        }
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+        return listener
+    }
+
+    fun unregisterSplitTunnelChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        preferences.unregisterOnSharedPreferenceChangeListener(listener)
+    }
 
     fun setKillSwitchEnabled(enabled: Boolean) {
         preferences.edit().putBoolean(KeyKillSwitchEnabled, enabled).apply()

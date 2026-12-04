@@ -64,11 +64,11 @@
     <string name="split_tunnel_title">Split tunneling</string>
     <string name="enable_split_tunneling">Enable split tunneling</string>
     <string name="split_tunnel_apps_title">Applications</string>
-    <string name="split_tunnel_description">Selected apps bypass the VPN and use the normal network. Changes apply the next time the tunnel is established.</string>
+    <string name="split_tunnel_description">Selected apps bypass the VPN and use the normal network.</string>
     <string name="split_tunnel_unsupported">Per-app split tunneling is not available on this platform.</string>
     <string name="split_tunnel_search">Search apps</string>
     <string name="split_tunnel_no_apps">No apps match.</string>
-    <string name="split_tunnel_active_notice">The tunnel is active. Reconnect to apply changed app routes.</string>
+    <string name="split_tunnel_active_notice">The tunnel is active. Changes briefly restart it to apply app routes.</string>
     <plurals name="split_tunnel_selected_summary">
         <item quantity="one">%1$d app bypasses the VPN</item>
         <item quantity="other">%1$d apps bypass the VPN</item>
