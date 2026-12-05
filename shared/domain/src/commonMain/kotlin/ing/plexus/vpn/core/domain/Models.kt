@@ -51,6 +51,9 @@ data class QuotaSnapshot(
     val usedBytes: Long? = null,
     val totalBytes: Long? = null,
     val expiresAtEpochSeconds: Long? = null,
+    val dailyUsedBytes: Long? = null,
+    val dailyTotalBytes: Long? = null,
+    val dailyResetAtEpochSeconds: Long? = null,
 )
 
 /** Locally cached subscription state. The URL and endpoint UUIDs are credential

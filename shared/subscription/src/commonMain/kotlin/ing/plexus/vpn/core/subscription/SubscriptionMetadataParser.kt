@@ -22,6 +22,9 @@ object SubscriptionMetadataParser {
             usedBytes = upload + download,
             totalBytes = fields["total"],
             expiresAtEpochSeconds = fields["expire"],
+            dailyUsedBytes = fields["dailyused"],
+            dailyTotalBytes = fields["dailytotal"],
+            dailyResetAtEpochSeconds = fields["dailyreset"],
         )
     }
 
