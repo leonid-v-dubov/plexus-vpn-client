@@ -147,4 +147,9 @@
     <string name="sign_out">Sign out</string>
     <string name="sign_out_summary">Removes the saved session and local VPN profile</string>
     <string name="quota_daily_used">today %1$s of %2$s</string>
+    <string name="sign_in_terms_prefix">I accept the</string>
+    <string name="sign_in_terms_link">Terms of Service</string>
+    <string name="provisioning_failed">VPN preparation failed. Check the connection and retry.</string>
+    <string name="retry_provisioning">Retry VPN preparation</string>
+    <string name="create_account">Create account</string>
 </resources>

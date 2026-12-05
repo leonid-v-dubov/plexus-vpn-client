@@ -151,4 +151,9 @@
     <string name="sign_out">Выйти</string>
     <string name="sign_out_summary">Удаляет сохранённую сессию и локальный VPN-профиль</string>
     <string name="quota_daily_used">сегодня %1$s из %2$s</string>
+    <string name="sign_in_terms_prefix">Я принимаю</string>
+    <string name="sign_in_terms_link">Условия использования</string>
+    <string name="provisioning_failed">Не удалось подготовить VPN. Проверьте соединение и повторите.</string>
+    <string name="retry_provisioning">Повторить подготовку VPN</string>
+    <string name="create_account">Создать аккаунт</string>
 </resources>

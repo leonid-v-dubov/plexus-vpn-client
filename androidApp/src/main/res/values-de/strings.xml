@@ -147,4 +147,9 @@
     <string name="sign_out">Abmelden</string>
     <string name="sign_out_summary">Entfernt die gespeicherte Sitzung und das lokale VPN-Profil</string>
     <string name="quota_daily_used">heute %1$s von %2$s</string>
+    <string name="sign_in_terms_prefix">Ich akzeptiere die</string>
+    <string name="sign_in_terms_link">Nutzungsbedingungen</string>
+    <string name="provisioning_failed">VPN-Vorbereitung fehlgeschlagen. Prüfe die Verbindung und versuche es erneut.</string>
+    <string name="retry_provisioning">VPN-Vorbereitung wiederholen</string>
+    <string name="create_account">Konto erstellen</string>
 </resources>
