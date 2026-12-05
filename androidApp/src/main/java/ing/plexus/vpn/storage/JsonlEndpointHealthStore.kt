@@ -1,6 +1,7 @@
 package ing.plexus.vpn.storage
 
 import android.content.Context
+import android.util.Log
 import ing.plexus.vpn.core.control.EndpointHealthCodec
 import ing.plexus.vpn.core.control.EndpointHealthEvent
 import ing.plexus.vpn.core.control.EndpointHealthEventLine
@@ -29,10 +30,17 @@ class JsonlEndpointHealthStore(
 
     override fun appendEvent(endpointId: String, networkKey: String, event: EndpointHealthEvent) {
         synchronized(Lock) {
-            file.appendText(
-                EndpointHealthCodec.encodeEvent(EndpointHealthEventLine(endpointId, networkKey, event)) + "\n",
-                Charsets.UTF_8,
-            )
+            try {
+                file.appendText(
+                    EndpointHealthCodec.encodeEvent(EndpointHealthEventLine(endpointId, networkKey, event)) + "\n",
+                    Charsets.UTF_8,
+                )
+            } catch (error: Throwable) {
+                // Failure detail only — never line contents. Rethrown so the
+                // repository rolls back instead of splitting memory from disk.
+                Log.w(LogTag, "health journal append failed: ${error.javaClass.simpleName}")
+                throw error
+            }
             if (file.length() > CompactBytes) compactLocked()
         }
     }
@@ -53,6 +61,7 @@ class JsonlEndpointHealthStore(
 
     companion object {
         private const val FileName = "endpoint-health.jsonl"
+        private const val LogTag = "EndpointHealthStore"
         private const val CompactBytes = 96 * 1024L
         private val Lock = Any()
     }
