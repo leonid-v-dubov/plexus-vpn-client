@@ -33,6 +33,7 @@ import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.engine.xray.AndroidXrayTransportEngine
 import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
 import ing.plexus.vpn.settings.VpnSettingsStore
+import ing.plexus.vpn.storage.InstallationIdentityStore
 import ing.plexus.vpn.storage.JsonlEndpointHealthStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +60,7 @@ class PlexusVpnService : VpnService() {
     private lateinit var settingsStore: VpnSettingsStore
     private lateinit var healthRepository: EndpointHealthRepository
     private lateinit var networkIdentityProvider: AndroidNetworkIdentityProvider
+    private lateinit var installationIdentityStore: InstallationIdentityStore
     private val verifier = TunnelTrafficVerifier()
     private var connectJob: Job? = null
     private var splitTunnelSettingsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
@@ -88,6 +90,7 @@ class PlexusVpnService : VpnService() {
             nowEpochSeconds = { System.currentTimeMillis() / 1000L },
         )
         networkIdentityProvider = AndroidNetworkIdentityProvider(applicationContext)
+        installationIdentityStore = InstallationIdentityStore(applicationContext)
         splitTunnelSettingsListener = settingsStore.registerSplitTunnelChangeListener(::scheduleSplitTunnelRestart)
     }
 
@@ -177,6 +180,7 @@ class PlexusVpnService : VpnService() {
                 preferredEndpointId = request.preferredEndpointId,
                 networkKey = activeNetworkKey,
                 currentEndpointId = currentEndpointId,
+                selectionTiebreakSalt = installationIdentityStore.id,
             ),
             operations = operations,
         ) { progress ->
