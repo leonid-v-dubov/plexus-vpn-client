@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.Handler
@@ -32,6 +33,9 @@ class PlexusVpnService : VpnService() {
     private var tunnel: ParcelFileDescriptor? = null
     private var endpointId: String? = null
     private var generation = 0
+    private val debugLogging: Boolean by lazy {
+        (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -153,7 +157,7 @@ class PlexusVpnService : VpnService() {
                     publishState()
                     // Credential-free verification evidence only: no subscription URL,
                     // endpoint address, peer id, config or response body.
-                    Log.i(ProofLogTag, "verification_https_status=$outcome")
+                    if (debugLogging) Log.i(ProofLogTag, "verification_https_status=$outcome")
                 } else {
                     val preserveBlackhole = settingsStore.killSwitchEnabled()
                     if (preserveBlackhole) {
@@ -163,7 +167,7 @@ class PlexusVpnService : VpnService() {
                     }
                     stateMachine.failed(endpointId, TunnelErrorCodes.TrafficCheckFailed)
                     publishState()
-                    Log.i(ProofLogTag, "verification_https_error")
+                    if (debugLogging) Log.i(ProofLogTag, "verification_https_error")
                     if (!preserveBlackhole) {
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         stopSelf()
