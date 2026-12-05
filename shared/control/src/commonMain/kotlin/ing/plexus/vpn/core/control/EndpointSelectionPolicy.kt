@@ -158,7 +158,7 @@ object EndpointSelectionPolicy {
     private fun tiebreakKey(endpointId: String, salt: String?): Long {
         if (salt == null) return 0L
         var hash = -3750763034362895579L
-        for (byte in (salt + "" + endpointId).encodeToByteArray()) {
+        for (byte in (salt + "\u001f" + endpointId).encodeToByteArray()) {
             hash = hash xor (byte.toLong() and 0xff)
             hash *= 1099511628211L
         }
