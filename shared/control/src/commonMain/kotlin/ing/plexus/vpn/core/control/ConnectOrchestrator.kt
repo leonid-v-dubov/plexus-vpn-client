@@ -24,6 +24,7 @@ data class ConnectPlan(
     val preferredEndpointId: String?,
     val networkKey: String,
     val currentEndpointId: String? = null,
+    val selectionTiebreakSalt: String? = null,
     val maxTotalAttempts: Int = 6,
     val maxAttemptsPerEndpoint: Int = 2,
     val preflightTimeoutMs: Long = 2_000,
@@ -95,6 +96,7 @@ class ConnectOrchestrator(
             networkKey = plan.networkKey,
             currentEndpointId = plan.currentEndpointId,
             config = selectionConfig,
+            tiebreakSalt = plan.selectionTiebreakSalt,
         ).map { it.endpoint }
         if (candidates.isEmpty()) return ConnectRunResult.NoEndpoints
         emit(ConnectProgress.CandidatesOrdered(candidates))
