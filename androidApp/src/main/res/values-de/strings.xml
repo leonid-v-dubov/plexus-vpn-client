@@ -21,7 +21,7 @@
     <string name="quota_used_no_total">%1$s verbraucht</string>
     <string name="endpoints_title">Endpunkte</string>
     <string name="no_endpoints_yet">Endpunkte erscheinen hier, nachdem das Abonnement aktualisiert wurde.</string>
-    <string name="subscription_input_title">Fügen Sie Ihren Plexus-Abonnementlink hinzu</string>
+    <string name="subscription_input_title">Geben Sie Ihren Plexus-Abonnementlink ein</string>
     <string name="subscription_url_label">Abonnement-URL</string>
     <string name="paste">Einfügen</string>
     <string name="import_subscription">Hinzufügen</string>
@@ -29,10 +29,21 @@
     <string name="cancel">Abbrechen</string>
     <string name="change_subscription">Abonnement</string>
     <string name="subscription_ready">Abonnement installiert</string>
-    <string name="refresh">Aktualisieren</string>
+    <string name="refresh">Abo aktualisieren</string>
     <string name="refreshing">Wird aktualisiert…</string>
     <string name="refresh_failed">Aktualisierung fehlgeschlagen: %1$s</string>
     <string name="no_subscription">Kein Abonnement installiert</string>
+    <string name="save_subscription">Abonnement speichern</string>
+    <string name="delete_subscription">Abonnement löschen</string>
+    <string name="delete_subscription_confirm_title">Abonnement löschen?</string>
+    <string name="delete_subscription_confirm_body">Dadurch werden das Abonnement und die zwischengespeicherten Endpunkte von diesem Gerät entfernt. Eine aktive VPN-Verbindung wird getrennt.</string>
+    <string name="subscription_last_updated">Zuletzt aktualisiert: %1$s</string>
+    <string name="subscription_auto_refresh_hours">Automatische Aktualisierung: alle %1$d Std.</string>
+    <string name="subscription_auto_refresh_note">Wird beim Start der App geprüft; der Abonnementserver kann das Intervall ändern.</string>
+    <plurals name="endpoint_count">
+        <item quantity="one">%1$d Endpunkt</item>
+        <item quantity="other">%1$d Endpunkte</item>
+    </plurals>
     <string name="error_invalid_url">Geben Sie einen gültigen Plexus-Abonnementlink ein, der mit https:// beginnt.</string>
     <string name="error_subscription_not_found">Dieses Abonnement wurde nicht gefunden oder ist nicht mehr aktiv.</string>
     <string name="error_subscription_rejected">Der Abonnementserver hat den Zugriff abgelehnt.</string>

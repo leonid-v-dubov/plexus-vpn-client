@@ -6,7 +6,18 @@ enum class SettingsPage {
     Home,
     SplitTunneling,
     KillSwitch,
+    Subscription,
 }
+
+data class SubscriptionSettingsUiState(
+    val installed: Boolean = false,
+    val title: String? = null,
+    val summary: String = "",
+    val details: List<String> = emptyList(),
+    val importing: Boolean = false,
+    val errorMessage: String? = null,
+    val editorVisible: Boolean = false,
+)
 
 enum class PlexusThemeMode {
     System,

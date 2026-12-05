@@ -40,6 +40,10 @@ class LegacySubscriptionRepository(
 ) {
     fun current(): SubscriptionSnapshot? = runCatching { store.load() }.getOrNull()
 
+    fun removeSubscription(): Boolean = runCatching {
+        store.clear()
+    }.isSuccess
+
     fun selectEndpoint(endpointId: String): SubscriptionSnapshot? {
         val current = current() ?: return null
         if (current.endpoints.none { it.id == endpointId }) return current

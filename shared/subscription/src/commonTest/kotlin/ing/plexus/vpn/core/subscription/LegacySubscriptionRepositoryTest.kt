@@ -73,6 +73,20 @@ class LegacySubscriptionRepositoryTest {
     }
 
     @Test
+    fun removeSubscriptionClearsStoredSnapshot() {
+        val transport = FakeTransport(successBody(first))
+        val store = FakeStore()
+        val repository = repository(transport, store)
+        repository.importSubscription(url)
+
+        val removed = repository.removeSubscription()
+
+        assertTrue(removed)
+        assertNull(store.saved)
+        assertNull(repository.current())
+    }
+
+    @Test
     fun rejectsInvalidSubscriptionUrlShapeBeforeFetching() {
         val transport = FakeTransport(successBody(first))
         val repository = repository(transport, FakeStore())

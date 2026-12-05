@@ -21,7 +21,7 @@
     <string name="quota_used_no_total">Использовано %1$s</string>
     <string name="endpoints_title">Точки подключения</string>
     <string name="no_endpoints_yet">Точки подключения появятся здесь после обновления подписки.</string>
-    <string name="subscription_input_title">Добавьте ссылку на подписку Plexus</string>
+    <string name="subscription_input_title">Введите ссылку на подписку Plexus</string>
     <string name="subscription_url_label">URL подписки</string>
     <string name="paste">Вставить</string>
     <string name="import_subscription">Добавить подписку</string>
@@ -29,10 +29,23 @@
     <string name="cancel">Отмена</string>
     <string name="change_subscription">Подписка</string>
     <string name="subscription_ready">Подписка установлена</string>
-    <string name="refresh">Обновить</string>
+    <string name="refresh">Обновить подписку</string>
     <string name="refreshing">Обновление…</string>
     <string name="refresh_failed">Не удалось обновить: %1$s</string>
     <string name="no_subscription">Подписка не установлена</string>
+    <string name="save_subscription">Сохранить подписку</string>
+    <string name="delete_subscription">Удалить подписку</string>
+    <string name="delete_subscription_confirm_title">Удалить подписку?</string>
+    <string name="delete_subscription_confirm_body">Подписка и сохранённые точки подключения будут удалены с этого устройства. Активное VPN-подключение будет отключено.</string>
+    <string name="subscription_last_updated">Обновлено: %1$s</string>
+    <string name="subscription_auto_refresh_hours">Автообновление: каждые %1$d ч</string>
+    <string name="subscription_auto_refresh_note">Проверяется при запуске приложения; сервер подписки может менять интервал.</string>
+    <plurals name="endpoint_count">
+        <item quantity="one">%1$d точка подключения</item>
+        <item quantity="few">%1$d точки подключения</item>
+        <item quantity="many">%1$d точек подключения</item>
+        <item quantity="other">%1$d точки подключения</item>
+    </plurals>
     <string name="error_invalid_url">Введите корректную ссылку на подписку Plexus, начинающуюся с https://.</string>
     <string name="error_subscription_not_found">Эта подписка не найдена или больше не активна.</string>
     <string name="error_subscription_rejected">Сервер подписки отклонил доступ.</string>

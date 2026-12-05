@@ -21,7 +21,7 @@
     <string name="quota_used_no_total">%1$s used</string>
     <string name="endpoints_title">Endpoints</string>
     <string name="no_endpoints_yet">Endpoints appear here after the subscription is updated.</string>
-    <string name="subscription_input_title">Add your Plexus subscription link</string>
+    <string name="subscription_input_title">Enter your Plexus subscription link</string>
     <string name="subscription_url_label">Subscription URL</string>
     <string name="paste">Paste</string>
     <string name="import_subscription">Add subscription</string>
@@ -29,10 +29,21 @@
     <string name="cancel">Cancel</string>
     <string name="change_subscription">Subscription</string>
     <string name="subscription_ready">Subscription installed</string>
-    <string name="refresh">Refresh</string>
+    <string name="refresh">Refresh subscription</string>
     <string name="refreshing">Refreshing…</string>
     <string name="refresh_failed">Refresh failed: %1$s</string>
     <string name="no_subscription">No subscription installed</string>
+    <string name="save_subscription">Save subscription</string>
+    <string name="delete_subscription">Delete subscription</string>
+    <string name="delete_subscription_confirm_title">Delete subscription?</string>
+    <string name="delete_subscription_confirm_body">This removes the subscription and cached endpoints from this device. An active VPN connection will be disconnected.</string>
+    <string name="subscription_last_updated">Last updated: %1$s</string>
+    <string name="subscription_auto_refresh_hours">Auto-refresh: every %1$d h</string>
+    <string name="subscription_auto_refresh_note">Checked when the app starts; the subscription server can override the interval.</string>
+    <plurals name="endpoint_count">
+        <item quantity="one">%1$d endpoint</item>
+        <item quantity="other">%1$d endpoints</item>
+    </plurals>
     <string name="error_invalid_url">Enter a valid Plexus subscription link starting with https://.</string>
     <string name="error_subscription_not_found">This subscription was not found or is no longer active.</string>
     <string name="error_subscription_rejected">The subscription server rejected access.</string>
