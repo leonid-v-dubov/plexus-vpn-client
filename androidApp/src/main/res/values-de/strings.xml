@@ -91,4 +91,7 @@
     <string name="kill_switch_active_short">Kill Switch aktiv</string>
     <string name="notification_channel_name">VPN-Status</string>
     <string name="notification_text">Der Plexus-VPN-Tunnel ist aktiv</string>
+    <string name="settings_account">Konto</string>
+    <string name="delete_account">Konto löschen</string>
+    <string name="delete_account_summary">Öffnet die sichere Plexus-Löschseite</string>
 </resources>
