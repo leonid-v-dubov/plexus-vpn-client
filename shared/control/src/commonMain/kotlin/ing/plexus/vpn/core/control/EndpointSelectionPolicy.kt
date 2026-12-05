@@ -14,7 +14,7 @@ object EndpointSelectionPolicy {
         val severeConnectFailureRate: Double = 0.30,
         val hardDownConnectFailureRate: Double = 0.50,
         val minimumAttemptsForRate: Int = 4,
-        val manualPreferenceBonus: Int = 20,
+        val manualPreferenceBonus: Int = 80,
         val currentStickinessBonus: Int = 18,
         val hysteresisMargin: Int = 24,
     )
@@ -117,16 +117,18 @@ object EndpointSelectionPolicy {
             }
             .sortedWith(compareByDescending<ScoredEndpoint> { it.score }.thenBy { it.endpoint.title })
             .toMutableList()
-        applyHysteresis(scored, currentEndpointId, config)
+        applyHysteresis(scored, currentEndpointId, preferredEndpointId, config)
         return scored.take(config.maxCandidates)
     }
 
     /** Reconnect hysteresis: the current endpoint keeps its place unless the
-     * challenger is clearly better or the current endpoint is hard-down. This
-     * prevents noisy networks from flapping between nearly equal routes. */
+     * challenger is clearly better, the current endpoint is hard-down or the
+     * leader is the explicit user preference. This prevents noisy networks
+     * from flapping between nearly equal routes without overriding selection. */
     private fun applyHysteresis(
         scored: MutableList<ScoredEndpoint>,
         currentEndpointId: String?,
+        preferredEndpointId: String?,
         config: Config,
     ) {
         if (currentEndpointId == null || scored.size < 2) return
@@ -134,6 +136,7 @@ object EndpointSelectionPolicy {
         if (currentIndex < 0 || currentIndex == 0) return
         val current = scored[currentIndex]
         val leader = scored.first()
+        if (leader.endpoint.id == preferredEndpointId) return
         if (current.assessment.hardDown) return
         if (leader.score - current.score < config.hysteresisMargin) {
             scored.removeAt(currentIndex)

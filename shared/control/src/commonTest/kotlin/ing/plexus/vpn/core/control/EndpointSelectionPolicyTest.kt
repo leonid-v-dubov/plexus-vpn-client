@@ -57,15 +57,35 @@ class EndpointSelectionPolicyTest {
 
     @Test
     fun reconnectHysteresisKeepsCurrentEndpointWhenChallengerIsOnlySlightlyBetter() {
+        val store = MemoryHealthStore()
+        val health = EndpointHealthRepository(store, nowEpochSeconds = { 100 })
+        val msk = endpoint("msk", EndpointRouteClass.MskRelay, title = "Moscow")
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland")
+        health.recordPassiveSuccess(direct.id, network, 1_500)
+        health.recordPassiveSuccess(msk.id, network, 200)
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(msk, direct),
+            records = health.all(),
+            preferredEndpointId = null,
+            networkKey = network,
+            currentEndpointId = direct.id,
+        )
+
+        assertEquals(direct.id, ranked.first().endpoint.id)
+    }
+
+    @Test
+    fun manualPreferenceOverridesCurrentEndpointStickiness() {
         val msk = endpoint("msk", EndpointRouteClass.MskRelay, title = "Moscow")
         val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland")
 
         val ranked = EndpointSelectionPolicy.rank(
             endpoints = listOf(msk, direct),
             records = emptyList(),
-            preferredEndpointId = msk.id,
+            preferredEndpointId = direct.id,
             networkKey = network,
-            currentEndpointId = direct.id,
+            currentEndpointId = msk.id,
         )
 
         assertEquals(direct.id, ranked.first().endpoint.id)

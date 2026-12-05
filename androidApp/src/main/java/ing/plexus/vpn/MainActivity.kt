@@ -443,8 +443,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun selectEndpoint(endpointId: String) {
+        val selectionChanged = subscription?.selectedEndpointId != endpointId
+        val activeEndpointDiffers = snapshot.endpointId != endpointId
+        val restartTunnel = snapshot.phase.isTunnelActive() && (selectionChanged || activeEndpointDiffers)
         subscription = repository.selectEndpoint(endpointId)
         errorMessage = null
+        if (restartTunnel) connectTunnel()
     }
 
     private fun setThemeMode(mode: PlexusThemeMode) {
