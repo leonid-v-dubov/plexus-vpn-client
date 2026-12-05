@@ -33,6 +33,7 @@ import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.engine.xray.AndroidXrayTransportEngine
 import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
 import ing.plexus.vpn.settings.VpnSettingsStore
+import ing.plexus.vpn.storage.InstallationIdentityStore
 import ing.plexus.vpn.storage.JsonlEndpointHealthStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +60,7 @@ class PlexusVpnService : VpnService() {
     private lateinit var settingsStore: VpnSettingsStore
     private lateinit var healthRepository: EndpointHealthRepository
     private lateinit var networkIdentityProvider: AndroidNetworkIdentityProvider
+    private lateinit var installationIdentityStore: InstallationIdentityStore
     private val verifier = TunnelTrafficVerifier()
     private var connectJob: Job? = null
     private var splitTunnelSettingsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
@@ -88,6 +90,7 @@ class PlexusVpnService : VpnService() {
             nowEpochSeconds = { System.currentTimeMillis() / 1000L },
         )
         networkIdentityProvider = AndroidNetworkIdentityProvider(applicationContext)
+        installationIdentityStore = InstallationIdentityStore(applicationContext)
         splitTunnelSettingsListener = settingsStore.registerSplitTunnelChangeListener(::scheduleSplitTunnelRestart)
     }
 
@@ -177,6 +180,7 @@ class PlexusVpnService : VpnService() {
                 preferredEndpointId = request.preferredEndpointId,
                 networkKey = activeNetworkKey,
                 currentEndpointId = currentEndpointId,
+                selectionTiebreakSalt = installationIdentityStore.id,
             ),
             operations = operations,
         ) { progress ->
@@ -245,9 +249,20 @@ class PlexusVpnService : VpnService() {
 
     private suspend fun monitorLoop(request: PendingTunnelStart, startGeneration: Int) {
         var consecutiveFailures = 0
+        var consecutiveSuccesses = 0
         var reconnectRound = 0
         while (true) {
-            delay(MonitorIntervalMs)
+            // Probe traffic rides the tunnel and is metered against the user's
+            // server-side quota, so a fixed 15 s cadence would cost tens of MB
+            // per day. The interval stretches once the tunnel proves stable and
+            // contracts back on any failure, keeping failure detection fast at
+            // the cost of steady-state probe volume.
+            val intervalMs = if (consecutiveSuccesses >= MonitorSteadyAfterSuccesses) {
+                MonitorSteadyIntervalMs
+            } else {
+                MonitorIntervalMs
+            }
+            delay(intervalMs)
             if (startGeneration != generation) return
             val endpoint = connectedEndpoint ?: return
             activeNetworkKey = networkIdentityProvider.currentNetworkKey()
@@ -270,6 +285,7 @@ class PlexusVpnService : VpnService() {
                     publishState()
                 }
                 consecutiveFailures = 0
+                consecutiveSuccesses++
                 continue
             }
 
@@ -280,6 +296,7 @@ class PlexusVpnService : VpnService() {
             }
             healthRepository.recordPassiveFailure(endpoint.id, activeNetworkKey, failureClass)
             consecutiveFailures++
+            consecutiveSuccesses = 0
             if (!ReconnectPolicy.shouldReconnect(consecutiveFailures)) {
                 stateMachine.degraded(
                     endpoint.id,
@@ -306,6 +323,7 @@ class PlexusVpnService : VpnService() {
                 is ConnectRunResult.Success -> {
                     connectedEndpoint = reconnectResult.endpoint
                     endpointId = reconnectResult.endpoint.id
+                    consecutiveSuccesses = 0
                     stateMachine.connected(
                         reconnectResult.endpoint.id,
                         System.currentTimeMillis() / 1000L,
@@ -589,6 +607,8 @@ class PlexusVpnService : VpnService() {
         private const val ProofLogTag = "PlexusVpnProof"
         private const val SplitTunnelRestartDebounceMs = 750L
         private const val MonitorIntervalMs = 15_000L
+        private const val MonitorSteadyIntervalMs = 60_000L
+        private const val MonitorSteadyAfterSuccesses = 4
         private const val MonitorProbeTimeoutMs = 5_000L
     }
 }
