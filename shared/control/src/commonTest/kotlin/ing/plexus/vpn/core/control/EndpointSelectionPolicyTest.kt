@@ -111,6 +111,56 @@ class EndpointSelectionPolicyTest {
         assertEquals(msk.id, ranked.first().endpoint.id)
     }
 
+    @Test
+    fun equalScoreEndpointsKeepStableOrderForTheSameSalt() {
+        val relays = (1..4).map { endpoint("r$it", EndpointRouteClass.MskRelay, title = "relay-$it") }
+        val first = EndpointSelectionPolicy.rank(
+            endpoints = relays,
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = network,
+            tiebreakSalt = "installation-a",
+        ).map { it.endpoint.id }
+        val second = EndpointSelectionPolicy.rank(
+            endpoints = relays.shuffled(),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = network,
+            tiebreakSalt = "installation-a",
+        ).map { it.endpoint.id }
+        assertEquals(first, second)
+    }
+
+    @Test
+    fun equalScoreEndpointsSpreadAcrossTheFleet() {
+        val relays = (1..4).map { endpoint("r$it", EndpointRouteClass.MskRelay, title = "relay-$it") }
+        val leaders = (1..40).map { index ->
+            EndpointSelectionPolicy.rank(
+                endpoints = relays,
+                records = emptyList(),
+                preferredEndpointId = null,
+                networkKey = network,
+                tiebreakSalt = "installation-$index",
+            ).first().endpoint.id
+        }.toSet()
+        assert(leaders.size > 1) { "fleet converged on a single leader: $leaders" }
+    }
+
+    @Test
+    fun nullSaltKeepsDeterministicTitleOrdering() {
+        val relays = listOf(
+            endpoint("r1", EndpointRouteClass.MskRelay, title = "relay-d"),
+            endpoint("r2", EndpointRouteClass.MskRelay, title = "relay-b"),
+        )
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = relays,
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = network,
+        )
+        assertEquals(listOf("relay-b", "relay-d"), ranked.map { it.endpoint.title })
+    }
+
     private fun endpoint(id: String, routeClass: EndpointRouteClass, title: String) = Endpoint(
         id = id,
         title = title,
