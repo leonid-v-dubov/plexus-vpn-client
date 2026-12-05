@@ -166,6 +166,7 @@ class MainActivity : ComponentActivity() {
         if (authSignedIn && subscription == null) {
             bootstrapProvisionedSubscription()
         } else if (!authSignedIn) {
+            authSessionKeepAlive()
             loadAuthProviders()
         }
         snapshot = TunnelStateBus.lastSnapshot ?: ConnectionSnapshot()
@@ -871,7 +872,15 @@ class MainActivity : ComponentActivity() {
         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PrivacyPolicyUrl)))
     }
 
+    /** Keeps the central session inside its 7-day sliding window: users who only
+     * toggle the tunnel (quick tile, autoconnect) must not silently fall out of
+     * the auth surface. Runs off the UI thread and never blocks the tunnel. */
+    private fun authSessionKeepAlive() {
+        scope.launch(Dispatchers.IO) { authClient.touchSession() }
+    }
+
     private fun connectTunnel() {
+        authSessionKeepAlive()
         val current = subscription
         val endpoint = selectedEndpoint()
         val usableEndpoints = current?.endpoints.orEmpty().filter { it.protocol != TransportProtocol.Unsupported }
