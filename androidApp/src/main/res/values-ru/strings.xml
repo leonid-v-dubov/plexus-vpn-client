@@ -141,4 +141,26 @@
     <string name="vpn_disclosure_continue">Продолжить</string>
     <string name="vpn_disclosure_not_now">Не сейчас</string>
     <string name="privacy_policy">Политика конфиденциальности</string>
+    <string name="sign_in_title">Вход в Plexus VPN</string>
+    <string name="sign_in_explanation">При первом входе профиль VPN Europe автоматически подготавливается.</string>
+    <string name="sign_in_google">Продолжить через Google</string>
+    <string name="sign_in_email">Электронная почта</string>
+    <string name="sign_in_password">Пароль</string>
+    <string name="sign_in_action">Войти</string>
+    <string name="sign_in_failed">Не удалось войти или подготовить VPN. Проверьте данные и попробуйте снова.</string>
+    <string name="sign_out">Выйти</string>
+    <string name="sign_out_summary">Удаляет сохранённую сессию и локальный VPN-профиль</string>
+    <string name="quota_daily_used">сегодня %1$s из %2$s</string>
+    <string name="sign_in_terms_prefix">Я принимаю</string>
+    <string name="sign_in_terms_link">Условия использования</string>
+    <string name="provisioning_failed">Не удалось подготовить VPN. Проверьте соединение и повторите.</string>
+    <string name="retry_provisioning">Повторить подготовку VPN</string>
+    <string name="create_account">Создать аккаунт</string>
+    <string name="sign_in_progress">Вход…</string>
+    <string name="provisioning_progress">Готовим подписку…</string>
+    <string name="sign_in_or_email">или по почте</string>
+    <string name="sign_in_terms_notice">Продолжая, вы принимаете</string>
+    <string name="show_password">Показать пароль</string>
+    <string name="hide_password">Скрыть</string>
+    <string name="sign_in_no_account">Нет аккаунта?</string>
 </resources>

@@ -67,6 +67,7 @@ fun SettingsScreen(
     onImportSubscription: (String) -> Unit,
     onDeleteSubscription: () -> Unit,
     onDeleteAccount: () -> Unit,
+    onSignOut: () -> Unit,
     page: SettingsPage,
     onPageChange: (SettingsPage) -> Unit,
     modifier: Modifier = Modifier,
@@ -84,6 +85,7 @@ fun SettingsScreen(
             onOpenSubscription = { onPageChange(SettingsPage.Subscription) },
             subscriptionState = subscriptionState,
             onDeleteAccount = onDeleteAccount,
+            onSignOut = onSignOut,
             modifier = modifier,
         )
         SettingsPage.SplitTunneling -> SplitTunnelingSettingsScreen(
@@ -129,6 +131,7 @@ private fun SettingsHomeScreen(
     onOpenSubscription: () -> Unit,
     subscriptionState: SubscriptionSettingsUiState,
     onDeleteAccount: () -> Unit,
+    onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     SettingsScaffold(
@@ -196,6 +199,12 @@ private fun SettingsHomeScreen(
         }
 
         SettingsSection(title = strings.accountTitle) {
+            SettingsNavigationRow(
+                title = strings.signOutTitle,
+                summary = strings.signOutSummary,
+                enabled = true,
+                onClick = onSignOut,
+            )
             SettingsNavigationRow(
                 title = strings.deleteAccountTitle,
                 summary = strings.deleteAccountSummary,

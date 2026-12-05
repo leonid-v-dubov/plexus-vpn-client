@@ -130,6 +130,7 @@ class LegacySubscriptionParserTest {
             "profile-title" to "base64:$title",
             "profile-update-interval" to "12",
             "subscription-userinfo" to "upload=10; download=90; total=1000; expire=123456",
+            "subscription-userinfo-daily" to "upload=0; download=250; total=500; reset=123999",
         )
         val quota = SubscriptionMetadataParser.quota(headers)
         assertEquals("Plexus · Pixel", SubscriptionMetadataParser.profileTitle(headers))
@@ -137,5 +138,8 @@ class LegacySubscriptionParserTest {
         assertEquals(100L, quota.usedBytes)
         assertEquals(1000L, quota.totalBytes)
         assertEquals(123456L, quota.expiresAtEpochSeconds)
+        assertEquals(250L, quota.dailyUsedBytes)
+        assertEquals(500L, quota.dailyTotalBytes)
+        assertEquals(123999L, quota.dailyResetAtEpochSeconds)
     }
 }

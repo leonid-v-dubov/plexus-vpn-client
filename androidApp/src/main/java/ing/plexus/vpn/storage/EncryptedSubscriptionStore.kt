@@ -101,6 +101,9 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore {
             put("usedBytes", snapshot.quota.usedBytes ?: JSONObject.NULL)
             put("totalBytes", snapshot.quota.totalBytes ?: JSONObject.NULL)
             put("expiresAtEpochSeconds", snapshot.quota.expiresAtEpochSeconds ?: JSONObject.NULL)
+            put("dailyUsedBytes", snapshot.quota.dailyUsedBytes ?: JSONObject.NULL)
+            put("dailyTotalBytes", snapshot.quota.dailyTotalBytes ?: JSONObject.NULL)
+            put("dailyResetAtEpochSeconds", snapshot.quota.dailyResetAtEpochSeconds ?: JSONObject.NULL)
         })
         root.put("endpoints", JSONArray().apply {
             snapshot.endpoints.forEach { endpoint ->
@@ -166,6 +169,9 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore {
                 usedBytes = quotaJson.optNullableLong("usedBytes"),
                 totalBytes = quotaJson.optNullableLong("totalBytes"),
                 expiresAtEpochSeconds = quotaJson.optNullableLong("expiresAtEpochSeconds"),
+                dailyUsedBytes = quotaJson.optNullableLong("dailyUsedBytes"),
+                dailyTotalBytes = quotaJson.optNullableLong("dailyTotalBytes"),
+                dailyResetAtEpochSeconds = quotaJson.optNullableLong("dailyResetAtEpochSeconds"),
             ),
             fetchedAtEpochSeconds = root.optNullableLong("fetchedAtEpochSeconds"),
             updateIntervalHours = if (root.isNull("updateIntervalHours")) null else root.optInt("updateIntervalHours"),
