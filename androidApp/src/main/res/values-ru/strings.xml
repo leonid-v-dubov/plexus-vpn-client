@@ -156,4 +156,11 @@
     <string name="provisioning_failed">Не удалось подготовить VPN. Проверьте соединение и повторите.</string>
     <string name="retry_provisioning">Повторить подготовку VPN</string>
     <string name="create_account">Создать аккаунт</string>
+    <string name="sign_in_progress">Вход…</string>
+    <string name="provisioning_progress">Готовим подписку…</string>
+    <string name="sign_in_or_email">или по почте</string>
+    <string name="sign_in_terms_notice">Продолжая, вы принимаете</string>
+    <string name="show_password">Показать пароль</string>
+    <string name="hide_password">Скрыть</string>
+    <string name="sign_in_no_account">Нет аккаунта?</string>
 </resources>

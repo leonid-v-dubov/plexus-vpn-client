@@ -152,4 +152,11 @@
     <string name="provisioning_failed">VPN preparation failed. Check the connection and retry.</string>
     <string name="retry_provisioning">Retry VPN preparation</string>
     <string name="create_account">Create account</string>
+    <string name="sign_in_progress">Signing in…</string>
+    <string name="provisioning_progress">Preparing your subscription…</string>
+    <string name="sign_in_or_email">or by email</string>
+    <string name="sign_in_terms_notice">By continuing you accept the</string>
+    <string name="show_password">Show password</string>
+    <string name="hide_password">Hide</string>
+    <string name="sign_in_no_account">No account?</string>
 </resources>

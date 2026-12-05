@@ -152,4 +152,11 @@
     <string name="provisioning_failed">VPN-Vorbereitung fehlgeschlagen. Prüfe die Verbindung und versuche es erneut.</string>
     <string name="retry_provisioning">VPN-Vorbereitung wiederholen</string>
     <string name="create_account">Konto erstellen</string>
+    <string name="sign_in_progress">Anmeldung…</string>
+    <string name="provisioning_progress">Abo wird vorbereitet…</string>
+    <string name="sign_in_or_email">oder per E-Mail</string>
+    <string name="sign_in_terms_notice">Indem du fortfährst, akzeptierst du die</string>
+    <string name="show_password">Passwort anzeigen</string>
+    <string name="hide_password">Verbergen</string>
+    <string name="sign_in_no_account">Noch kein Konto?</string>
 </resources>
