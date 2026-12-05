@@ -51,7 +51,8 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore {
 
     @Synchronized
     override fun clear() {
-        prefs.edit().remove(PayloadKey).commit()
+        val ok = prefs.edit().remove(PayloadKey).commit()
+        if (!ok) throw GeneralSecurityException("subscription store clear failed")
     }
 
     private fun encrypt(plain: ByteArray): ByteArray {

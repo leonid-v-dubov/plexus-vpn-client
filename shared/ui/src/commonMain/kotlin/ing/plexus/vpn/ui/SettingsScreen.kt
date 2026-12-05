@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -42,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ing.plexus.design.PlexusRadius
@@ -60,7 +62,10 @@ fun SettingsScreen(
     onSplitTunnelAppToggle: (String, Boolean) -> Unit,
     onKillSwitchEnabledChange: (Boolean) -> Unit,
     onOpenSystemVpnSettings: () -> Unit,
-    onChangeSubscription: () -> Unit,
+    subscriptionState: SubscriptionSettingsUiState,
+    onSubscriptionEditorVisibilityChange: (Boolean) -> Unit,
+    onImportSubscription: (String) -> Unit,
+    onDeleteSubscription: () -> Unit,
     onDeleteAccount: () -> Unit,
     page: SettingsPage,
     onPageChange: (SettingsPage) -> Unit,
@@ -76,7 +81,8 @@ fun SettingsScreen(
             onLanguageChange = onLanguageChange,
             onOpenSplitTunneling = { onPageChange(SettingsPage.SplitTunneling) },
             onOpenKillSwitch = { onPageChange(SettingsPage.KillSwitch) },
-            onChangeSubscription = onChangeSubscription,
+            onOpenSubscription = { onPageChange(SettingsPage.Subscription) },
+            subscriptionState = subscriptionState,
             onDeleteAccount = onDeleteAccount,
             modifier = modifier,
         )
@@ -98,6 +104,15 @@ fun SettingsScreen(
             onOpenSystemVpnSettings = onOpenSystemVpnSettings,
             modifier = modifier,
         )
+        SettingsPage.Subscription -> SubscriptionSettingsScreen(
+            strings = strings,
+            state = subscriptionState,
+            onBack = { onPageChange(SettingsPage.Home) },
+            onEditorVisibilityChange = onSubscriptionEditorVisibilityChange,
+            onImportSubscription = onImportSubscription,
+            onDeleteSubscription = onDeleteSubscription,
+            modifier = modifier,
+        )
     }
 }
 
@@ -111,7 +126,8 @@ private fun SettingsHomeScreen(
     onLanguageChange: (PlexusLanguage) -> Unit,
     onOpenSplitTunneling: () -> Unit,
     onOpenKillSwitch: () -> Unit,
-    onChangeSubscription: () -> Unit,
+    onOpenSubscription: () -> Unit,
+    subscriptionState: SubscriptionSettingsUiState,
     onDeleteAccount: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -170,15 +186,13 @@ private fun SettingsHomeScreen(
             )
         }
 
-        SettingsSection(title = strings.subscriptionTitle) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                Button(onClick = onChangeSubscription) {
-                    Text(strings.changeSubscription)
-                }
-            }
+        SettingsSection(title = null) {
+            SettingsNavigationRow(
+                title = strings.subscriptionTitle,
+                summary = subscriptionState.summary,
+                enabled = true,
+                onClick = onOpenSubscription,
+            )
         }
 
         SettingsSection(title = strings.accountTitle) {
@@ -189,6 +203,151 @@ private fun SettingsHomeScreen(
                 onClick = onDeleteAccount,
             )
         }
+    }
+}
+
+@Composable
+private fun SubscriptionSettingsScreen(
+    strings: SettingsScreenStrings,
+    state: SubscriptionSettingsUiState,
+    onBack: () -> Unit,
+    onEditorVisibilityChange: (Boolean) -> Unit,
+    onImportSubscription: (String) -> Unit,
+    onDeleteSubscription: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = plexusSemanticColors()
+    val clipboard = LocalClipboardManager.current
+    var subscriptionInput by remember { mutableStateOf("") }
+    var confirmDelete by remember { mutableStateOf(false) }
+    SettingsScaffold(
+        title = strings.subscriptionTitle,
+        backContentDescription = strings.back,
+        onBack = onBack,
+        modifier = modifier,
+    ) {
+        SettingsSection(title = null) {
+            if (state.installed) {
+                Text(
+                    text = state.title ?: strings.subscriptionTitle,
+                    color = colors.textPrimary,
+                    fontSize = PlexusTypography.BodySmall.fontSize,
+                    lineHeight = PlexusTypography.BodySmall.lineHeight,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                state.details.forEach { detail ->
+                    SettingsCaption(text = detail)
+                }
+            } else {
+                SettingsCaption(text = strings.noSubscription)
+            }
+
+            if (!state.editorVisible) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (state.installed) {
+                        TextButton(
+                            onClick = { confirmDelete = true },
+                            enabled = !state.importing,
+                        ) {
+                            Text(strings.deleteSubscription, color = colors.error)
+                        }
+                        Button(
+                            onClick = { onEditorVisibilityChange(true) },
+                            enabled = !state.importing,
+                        ) {
+                            Text(strings.changeSubscription)
+                        }
+                    } else {
+                        Button(onClick = { onEditorVisibilityChange(true) }) {
+                            Text(strings.addSubscription)
+                        }
+                    }
+                }
+            }
+
+            if (state.editorVisible) {
+                Text(
+                    text = strings.subscriptionInputTitle,
+                    color = colors.textPrimary,
+                    fontSize = PlexusTypography.BodySmall.fontSize,
+                    lineHeight = PlexusTypography.BodySmall.lineHeight,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                OutlinedTextField(
+                    value = subscriptionInput,
+                    onValueChange = { subscriptionInput = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(strings.subscriptionUrlLabel) },
+                    singleLine = true,
+                    enabled = !state.importing,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = { subscriptionInput = clipboard.getText()?.text.orEmpty() },
+                        enabled = !state.importing,
+                    ) {
+                        Text(strings.paste)
+                    }
+                    TextButton(
+                        onClick = { onEditorVisibilityChange(false) },
+                        enabled = !state.importing,
+                    ) {
+                        Text(strings.cancel)
+                    }
+                    Button(
+                        onClick = { onImportSubscription(subscriptionInput) },
+                        enabled = subscriptionInput.isNotBlank() && !state.importing,
+                    ) {
+                        val label = when {
+                            state.importing -> strings.importing
+                            state.installed -> strings.saveSubscription
+                            else -> strings.addSubscription
+                        }
+                        Text(label)
+                    }
+                }
+            }
+
+            state.errorMessage?.takeIf { it.isNotBlank() }?.let { error ->
+                Text(
+                    text = error,
+                    color = colors.error,
+                    fontSize = PlexusTypography.Caption.fontSize,
+                    lineHeight = PlexusTypography.Caption.lineHeight,
+                )
+            }
+        }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(strings.deleteSubscriptionConfirmTitle) },
+            text = { Text(strings.deleteSubscriptionConfirmBody) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDelete = false
+                        onDeleteSubscription()
+                    },
+                ) {
+                    Text(strings.deleteSubscription, color = colors.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) {
+                    Text(strings.cancel)
+                }
+            },
+        )
     }
 }
 

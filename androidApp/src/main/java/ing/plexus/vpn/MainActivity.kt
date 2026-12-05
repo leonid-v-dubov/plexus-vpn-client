@@ -55,6 +55,7 @@ import ing.plexus.vpn.ui.SettingsPage
 import ing.plexus.vpn.ui.SettingsScreen
 import ing.plexus.vpn.ui.SettingsScreenStrings
 import ing.plexus.vpn.ui.SplitTunnelAppChoice
+import ing.plexus.vpn.ui.SubscriptionSettingsUiState
 import ing.plexus.vpn.ui.VpnSettingsUiState
 import ing.plexus.vpn.vpn.PendingTunnelStart
 import ing.plexus.vpn.vpn.PlexusVpnService
@@ -68,6 +69,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.DateFormat
+import java.util.Date
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
@@ -81,8 +84,9 @@ class MainActivity : ComponentActivity() {
     private var subscription by mutableStateOf<SubscriptionSnapshot?>(null)
     private var healthRecords by mutableStateOf<List<EndpointHealthRecord>>(emptyList())
     private var errorMessage by mutableStateOf<String?>(null)
-    private var showSubscriptionInput by mutableStateOf(true)
+    private var subscriptionEditorVisible by mutableStateOf(false)
     private var importingSubscription by mutableStateOf(false)
+    private var subscriptionError by mutableStateOf<SubscriptionError?>(null)
     private var refreshingSubscription by mutableStateOf(false)
     private var refreshError by mutableStateOf<SubscriptionError?>(null)
     private var settingsVisible by mutableStateOf(false)
@@ -122,6 +126,7 @@ class MainActivity : ComponentActivity() {
         settingsPage = savedInstanceState?.getString(StateSettingsPage)
             ?.let { runCatching { SettingsPage.valueOf(it) }.getOrNull() }
             ?: SettingsPage.Home
+        subscriptionEditorVisible = savedInstanceState?.getBoolean(StateSubscriptionEditorVisible, false) ?: false
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
@@ -140,7 +145,6 @@ class MainActivity : ComponentActivity() {
             store,
         ) { System.currentTimeMillis() / 1000L }
         subscription = repository.current()
-        showSubscriptionInput = subscription == null
         snapshot = TunnelStateBus.lastSnapshot ?: ConnectionSnapshot()
         TunnelStateBus.listener = { serviceSnapshot ->
             mainHandler.post {
@@ -163,6 +167,7 @@ class MainActivity : ComponentActivity() {
                     settingsVisible = false
                 } else {
                     settingsPage = SettingsPage.Home
+                    subscriptionEditorVisible = false
                 }
             }
             val brandGlyph = painterResource(R.drawable.ic_tunnel_glyph)
@@ -222,13 +227,7 @@ class MainActivity : ComponentActivity() {
                 quotaUnavailable = stringResource(R.string.quota_unavailable),
                 endpointsTitle = stringResource(R.string.endpoints_title),
                 noEndpointsYet = stringResource(R.string.no_endpoints_yet),
-                subscriptionInputTitle = stringResource(R.string.subscription_input_title),
-                subscriptionUrlLabel = stringResource(R.string.subscription_url_label),
-                paste = stringResource(R.string.paste),
                 importSubscription = stringResource(R.string.import_subscription),
-                importing = stringResource(R.string.importing),
-                cancel = stringResource(R.string.cancel),
-                changeSubscription = stringResource(R.string.change_subscription),
                 subscriptionReady = stringResource(R.string.subscription_ready),
                 refresh = stringResource(R.string.refresh),
                 refreshing = stringResource(R.string.refreshing),
@@ -275,11 +274,60 @@ class MainActivity : ComponentActivity() {
                 openSystemVpnSettings = stringResource(R.string.open_system_vpn_settings),
                 subscriptionTitle = stringResource(R.string.settings_subscription),
                 changeSubscription = stringResource(R.string.manage_subscription),
+                addSubscription = stringResource(R.string.import_subscription),
+                saveSubscription = stringResource(R.string.save_subscription),
+                deleteSubscription = stringResource(R.string.delete_subscription),
+                deleteSubscriptionConfirmTitle = stringResource(R.string.delete_subscription_confirm_title),
+                deleteSubscriptionConfirmBody = stringResource(R.string.delete_subscription_confirm_body),
+                subscriptionInputTitle = stringResource(R.string.subscription_input_title),
+                subscriptionUrlLabel = stringResource(R.string.subscription_url_label),
+                paste = stringResource(R.string.paste),
+                importing = stringResource(R.string.importing),
+                cancel = stringResource(R.string.cancel),
+                noSubscription = stringResource(R.string.no_subscription),
                 accountTitle = stringResource(R.string.settings_account),
                 deleteAccountTitle = stringResource(R.string.delete_account),
                 deleteAccountSummary = stringResource(R.string.delete_account_summary),
                 enabled = stringResource(R.string.enabled),
                 disabled = stringResource(R.string.disabled),
+            )
+            val endpointCount = currentSubscription?.endpoints?.size ?: 0
+            val endpointCountText = resources.getQuantityString(
+                R.plurals.endpoint_count,
+                endpointCount,
+                endpointCount,
+            )
+            val subscriptionTitleText = currentSubscription?.profileTitle
+                ?: currentSubscription?.let { fallbackProfileTitle }
+            val subscriptionSettingsState = SubscriptionSettingsUiState(
+                installed = currentSubscription != null,
+                title = subscriptionTitleText,
+                summary = if (currentSubscription == null) {
+                    stringResource(R.string.no_subscription)
+                } else {
+                    listOfNotNull(subscriptionTitleText, endpointCountText).joinToString(" · ")
+                },
+                details = if (currentSubscription == null) {
+                    emptyList()
+                } else {
+                    buildList {
+                        add(endpointCountText)
+                        add(quotaText)
+                        currentSubscription.fetchedAtEpochSeconds?.let { fetchedAt ->
+                            add(stringResource(R.string.subscription_last_updated, formatEpochSeconds(fetchedAt)))
+                        }
+                        add(
+                            stringResource(
+                                R.string.subscription_auto_refresh_hours,
+                                currentSubscription.updateIntervalHours ?: DefaultSubscriptionUpdateHours,
+                            ),
+                        )
+                        add(stringResource(R.string.subscription_auto_refresh_note))
+                    }
+                },
+                importing = importingSubscription,
+                errorMessage = subscriptionError?.let { stringResource(subscriptionErrorResource(it)) },
+                editorVisible = subscriptionEditorVisible,
             )
             val activeFeatureText = listOfNotNull(
                 if (settingsState.splitTunnelEnabled && settingsState.splitTunnelExclusions.isNotEmpty()) {
@@ -305,14 +353,19 @@ class MainActivity : ComponentActivity() {
                         onSplitTunnelAppToggle = ::setSplitTunnelAppExcluded,
                         onKillSwitchEnabledChange = ::setKillSwitchEnabled,
                         onOpenSystemVpnSettings = ::openSystemVpnSettings,
-                        onChangeSubscription = {
-                            settingsVisible = false
-                            errorMessage = null
-                            showSubscriptionInput = true
+                        subscriptionState = subscriptionSettingsState,
+                        onSubscriptionEditorVisibilityChange = { visible ->
+                            subscriptionEditorVisible = visible
+                            if (visible) subscriptionError = null
                         },
+                        onImportSubscription = ::importSubscription,
+                        onDeleteSubscription = ::deleteSubscription,
                         onDeleteAccount = ::openAccountDeletion,
                         page = settingsPage,
-                        onPageChange = { settingsPage = it },
+                        onPageChange = { page ->
+                            settingsPage = page
+                            if (page != SettingsPage.Subscription) subscriptionEditorVisible = false
+                        },
                     )
                 } else {
                     MainConnectScreen(
@@ -321,8 +374,7 @@ class MainActivity : ComponentActivity() {
                         errorMessage = errorMessage,
                         endpoints = displayEndpoints,
                         selectedEndpointId = currentSubscription?.selectedEndpointId,
-                        showSubscriptionInput = showSubscriptionInput,
-                        importingSubscription = importingSubscription,
+                        hasSubscription = currentSubscription != null,
                         refreshingSubscription = refreshingSubscription,
                         profileTitle = currentSubscription?.profileTitle ?: currentSubscription?.let { fallbackProfileTitle },
                         quotaText = quotaText,
@@ -332,11 +384,11 @@ class MainActivity : ComponentActivity() {
                         activeFeatureText = activeFeatureText,
                         onConnectClick = ::toggleTunnel,
                         onSelectEndpoint = ::selectEndpoint,
-                        onImportSubscription = ::importSubscription,
-                        onCancelSubscriptionInput = { showSubscriptionInput = false },
-                        onChangeSubscription = {
-                            errorMessage = null
-                            showSubscriptionInput = true
+                        onOpenSubscriptionSettings = {
+                            settingsPage = SettingsPage.Subscription
+                            subscriptionEditorVisible = currentSubscription == null
+                            subscriptionError = null
+                            settingsVisible = true
                         },
                         onRefreshSubscription = ::refreshSubscription,
                         onSettingsClick = {
@@ -389,6 +441,7 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
         outState.putBoolean(StateSettingsVisible, settingsVisible)
         outState.putString(StateSettingsPage, settingsPage.name)
+        outState.putBoolean(StateSubscriptionEditorVisible, subscriptionEditorVisible)
     }
 
     override fun onDestroy() {
@@ -510,18 +563,40 @@ class MainActivity : ComponentActivity() {
     private fun importSubscription(url: String) {
         if (importingSubscription) return
         importingSubscription = true
-        errorMessage = null
+        subscriptionError = null
         scope.launch {
             val result = withContext(Dispatchers.IO) { repository.importSubscription(url) }
             importingSubscription = false
             if (result.success) {
+                val reconnectTunnel = snapshot.phase.isTunnelActive()
                 subscription = result.snapshot
                 refreshError = null
-                showSubscriptionInput = false
+                subscriptionError = null
+                subscriptionEditorVisible = false
+                if (reconnectTunnel) {
+                    settingsVisible = false
+                    settingsPage = SettingsPage.Home
+                    connectTunnel()
+                }
             } else {
-                errorMessage = subscriptionErrorText(result.error)
+                subscriptionError = result.error
             }
         }
+    }
+
+    private fun deleteSubscription() {
+        if (!repository.removeSubscription()) {
+            subscriptionError = SubscriptionError.StorageUnavailable
+            return
+        }
+        if (snapshot.phase.isTunnelActive()) {
+            startService(Intent(this, PlexusVpnService::class.java).setAction(PlexusVpnService.ActionStop))
+        }
+        subscription = null
+        subscriptionEditorVisible = false
+        subscriptionError = null
+        refreshError = null
+        errorMessage = null
     }
 
     private fun refreshSubscription() {
@@ -533,7 +608,7 @@ class MainActivity : ComponentActivity() {
             if (result.snapshot != null) subscription = result.snapshot
             refreshError = result.error
             if (result.error == SubscriptionError.NoSubscription) {
-                showSubscriptionInput = true
+                subscription = null
             }
         }
     }
@@ -649,9 +724,6 @@ class MainActivity : ComponentActivity() {
         SubscriptionError.StorageUnavailable -> R.string.error_storage_unavailable
     }
 
-    private fun subscriptionErrorText(error: SubscriptionError?): String =
-        getString(subscriptionErrorResource(error ?: SubscriptionError.InvalidSubscription))
-
     private fun connectErrorText(code: String?, failureClass: ConnectFailureClass? = null): String = getString(
         when {
             code == TunnelErrorCodes.VpnConsentDenied -> R.string.error_vpn_consent
@@ -669,6 +741,10 @@ class MainActivity : ComponentActivity() {
             else -> R.string.error_unexpected
         },
     )
+
+    private fun formatEpochSeconds(epochSeconds: Long): String =
+        DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, Locale.getDefault())
+            .format(Date(epochSeconds * 1000L))
 
     private fun formatBytes(bytes: Long): String {
         val abs = kotlin.math.abs(bytes.toDouble())
@@ -693,6 +769,8 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val StateSettingsVisible = "settings_visible"
         private const val StateSettingsPage = "settings_page"
+        private const val StateSubscriptionEditorVisible = "subscription_editor_visible"
+        private const val DefaultSubscriptionUpdateHours = 12
         private const val DebugEndpointInjectionFile = "control-plane-test-endpoint.txt"
         private const val PolicyPrefsName = "policy-prefs"
         private const val VpnDisclosureAcceptedKey = "vpn-disclosure-accepted"

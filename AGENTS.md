@@ -24,6 +24,11 @@ do not erode those boundaries inside this repository.
   tokens otherwise negotiate an empty 500 instead of the intended 404.
 - Connect uses the persisted selected `Endpoint` through `XrayConfigCompiler`;
   never reintroduce positional subscription indexing as route selection.
+- Subscription add/replace/delete management lives on the Settings subscription
+  page. The main connect page only exposes subscription refresh and a no-profile
+  entry point into Settings. Deleting the local subscription stops an active
+  tunnel; replacing it while connected reconnects so the active tunnel matches
+  the stored profile.
 - Every xray config passed to the engine must keep the defensive log normalization
   (`logLevel`, `access:none`, `dnsLog:false`).
 
