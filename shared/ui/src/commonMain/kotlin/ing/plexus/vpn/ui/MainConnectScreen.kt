@@ -42,6 +42,7 @@ import ing.plexus.design.PlexusTypography
 import ing.plexus.vpn.core.control.ConnectionPhase
 import ing.plexus.vpn.core.control.ConnectionSnapshot
 import ing.plexus.vpn.core.domain.Endpoint
+import ing.plexus.vpn.core.domain.EndpointHealth
 import ing.plexus.vpn.core.domain.TransportProtocol
 
 @Composable
@@ -73,14 +74,25 @@ fun MainConnectScreen(
     var subscriptionInput by remember { mutableStateOf("") }
     val clipboard = LocalClipboardManager.current
     val selectedEndpoint = endpoints.firstOrNull { it.id == selectedEndpointId } ?: endpoints.firstOrNull()
+    val activeEndpoint = endpoints.firstOrNull { it.id == snapshot.endpointId }
+    val shownEndpoint = when (snapshot.phase) {
+        ConnectionPhase.Connecting,
+        ConnectionPhase.Connected,
+        ConnectionPhase.Degraded,
+        ConnectionPhase.Reconnecting,
+        ConnectionPhase.Selecting,
+        -> activeEndpoint ?: selectedEndpoint
+        else -> selectedEndpoint
+    }
     val buttonLabel = when (snapshot.phase) {
-        ConnectionPhase.Connected -> strings.stop
-        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting -> strings.connecting
+        ConnectionPhase.Connected, ConnectionPhase.Degraded -> strings.stop
+        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting, ConnectionPhase.Selecting -> strings.connecting
         else -> strings.connect
     }
     val status = when (snapshot.phase) {
         ConnectionPhase.Connected -> strings.connected
-        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting -> strings.connecting
+        ConnectionPhase.Degraded -> strings.degraded
+        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting, ConnectionPhase.Selecting -> strings.connecting
         ConnectionPhase.Error -> strings.connectionFailed
         else -> strings.disconnected
     }
@@ -154,12 +166,21 @@ fun MainConnectScreen(
                 fontWeight = PlexusTypography.Headline.fontWeight,
             )
             Text(
-                text = selectedEndpoint?.title ?: strings.noSubscription,
+                text = shownEndpoint?.title ?: strings.noSubscription,
                 modifier = Modifier.padding(top = 4.dp),
                 color = colors.textMuted,
                 fontSize = PlexusTypography.BodySmall.fontSize,
                 lineHeight = PlexusTypography.BodySmall.lineHeight,
             )
+            snapshot.detail?.takeIf { it.isNotBlank() }?.let { detail ->
+                Text(
+                    text = detail,
+                    modifier = Modifier.padding(top = 4.dp),
+                    color = colors.textMuted,
+                    fontSize = PlexusTypography.Caption.fontSize,
+                    lineHeight = PlexusTypography.Caption.lineHeight,
+                )
+            }
             if (!activeFeatureText.isNullOrBlank()) {
                 Surface(
                     modifier = Modifier.padding(top = 10.dp),
@@ -269,8 +290,13 @@ fun MainConnectScreen(
                             EndpointRow(
                                 endpoint = endpoint,
                                 selected = endpoint.id == selectedEndpoint?.id,
-                                latencyText = strings.latencyUnknown,
-                                healthText = strings.healthUnknown,
+                                latencyText = endpoint.latencyMs?.let { "$it ms" } ?: strings.latencyUnknown,
+                                healthText = when (endpoint.health) {
+                                    EndpointHealth.Good -> strings.healthGood
+                                    EndpointHealth.Degraded -> strings.healthDegraded
+                                    EndpointHealth.Down -> strings.healthDown
+                                    EndpointHealth.Unknown -> strings.healthUnknown
+                                },
                                 summaryText = when (endpoint.protocol) {
                                     TransportProtocol.VlessXhttp -> strings.endpointSummaryXhttp
                                     TransportProtocol.Unsupported -> strings.endpointUnsupported

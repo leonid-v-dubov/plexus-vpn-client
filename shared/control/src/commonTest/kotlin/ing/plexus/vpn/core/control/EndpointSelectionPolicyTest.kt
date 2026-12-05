@@ -1,0 +1,123 @@
+package ing.plexus.vpn.core.control
+
+import ing.plexus.vpn.core.domain.Endpoint
+import ing.plexus.vpn.core.domain.EndpointRouteClass
+import ing.plexus.vpn.core.domain.TransportProtocol
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class EndpointSelectionPolicyTest {
+    private val network = "wifi:test"
+
+    @Test
+    fun connectLevelFailureRateDominatesStaticRelayPreference() {
+        val store = MemoryHealthStore()
+        var now = 1_000L
+        val health = EndpointHealthRepository(store, nowEpochSeconds = { now })
+        val msk = endpoint("msk", EndpointRouteClass.MskRelay, title = "Moscow")
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland")
+        repeat(7) {
+            health.recordConnectSuccess(msk.id, network, 180)
+            now++
+        }
+        repeat(3) {
+            health.recordConnectFailure(msk.id, network, ConnectFailureClass.ConnectTimeout)
+            now++
+        }
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(msk, direct),
+            records = health.all(),
+            preferredEndpointId = null,
+            networkKey = network,
+        )
+
+        assertEquals(listOf(direct.id, msk.id), ranked.map { it.endpoint.id })
+        assertEquals(10, ranked.first { it.endpoint.id == msk.id }.assessment.connectAttempts)
+        assertEquals(0.3, ranked.first { it.endpoint.id == msk.id }.assessment.connectFailureRate, 0.0001)
+    }
+
+    @Test
+    fun perNetworkHealthDoesNotLeakIntoAnotherNetwork() {
+        val store = MemoryHealthStore()
+        val health = EndpointHealthRepository(store, nowEpochSeconds = { 100 })
+        val msk = endpoint("msk", EndpointRouteClass.MskRelay, title = "Moscow")
+        repeat(4) { health.recordConnectFailure(msk.id, "wifi:home", ConnectFailureClass.ConnectTimeout) }
+
+        val cellularRank = EndpointSelectionPolicy.rank(
+            endpoints = listOf(msk),
+            records = health.all(),
+            preferredEndpointId = null,
+            networkKey = "cellular",
+        )
+
+        assertEquals(0, cellularRank.single().assessment.connectAttempts)
+        assertEquals(0.0, cellularRank.single().assessment.connectFailureRate, 0.0001)
+    }
+
+    @Test
+    fun reconnectHysteresisKeepsCurrentEndpointWhenChallengerIsOnlySlightlyBetter() {
+        val store = MemoryHealthStore()
+        val health = EndpointHealthRepository(store, nowEpochSeconds = { 100 })
+        val msk = endpoint("msk", EndpointRouteClass.MskRelay, title = "Moscow")
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland")
+        health.recordPassiveSuccess(direct.id, network, 1_500)
+        health.recordPassiveSuccess(msk.id, network, 200)
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(msk, direct),
+            records = health.all(),
+            preferredEndpointId = null,
+            networkKey = network,
+            currentEndpointId = direct.id,
+        )
+
+        assertEquals(direct.id, ranked.first().endpoint.id)
+    }
+
+    @Test
+    fun manualPreferenceOverridesCurrentEndpointStickiness() {
+        val msk = endpoint("msk", EndpointRouteClass.MskRelay, title = "Moscow")
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland")
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(msk, direct),
+            records = emptyList(),
+            preferredEndpointId = direct.id,
+            networkKey = network,
+            currentEndpointId = msk.id,
+        )
+
+        assertEquals(direct.id, ranked.first().endpoint.id)
+    }
+
+    @Test
+    fun reconnectHysteresisYieldsWhenCurrentEndpointIsClearlyWorse() {
+        val store = MemoryHealthStore()
+        val health = EndpointHealthRepository(store, nowEpochSeconds = { 100 })
+        val msk = endpoint("msk", EndpointRouteClass.MskRelay, title = "Moscow")
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland")
+        repeat(3) { health.recordConnectFailure(direct.id, network, ConnectFailureClass.ConnectTimeout) }
+        repeat(7) { health.recordConnectSuccess(direct.id, network, 200) }
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(msk, direct),
+            records = health.all(),
+            preferredEndpointId = msk.id,
+            networkKey = network,
+            currentEndpointId = direct.id,
+        )
+
+        assertEquals(msk.id, ranked.first().endpoint.id)
+    }
+
+    private fun endpoint(id: String, routeClass: EndpointRouteClass, title: String) = Endpoint(
+        id = id,
+        title = title,
+        protocol = TransportProtocol.VlessReality,
+        server = "vpn.example",
+        port = 443,
+        uuid = "11111111-2222-3333-4444-555555555555",
+        routeClass = routeClass,
+    )
+}
