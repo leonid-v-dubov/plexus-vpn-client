@@ -52,6 +52,12 @@ object EndpointSelectionPolicy {
         )
     }
 
+    /** [tiebreakSalt] is a stable per-device random string. Endpoints scoring
+     * equal are ordered by a hash of salt+id rather than alphabetically, so a
+     * fleet of fresh clients spreads across same-priority relays instead of
+     * all piling onto the alphabetically first one. Null keeps the legacy
+     * deterministic title ordering (tests, single-endpoint deployments). The
+     * salt is local-only ordering input and must never be transmitted. */
     fun rank(
         endpoints: List<Endpoint>,
         records: List<EndpointHealthRecord>,
@@ -59,6 +65,7 @@ object EndpointSelectionPolicy {
         networkKey: String,
         currentEndpointId: String? = null,
         config: Config = Config(),
+        tiebreakSalt: String? = null,
     ): List<ScoredEndpoint> {
         val healthById = records
             .filter { it.networkKey == networkKey }
@@ -115,7 +122,11 @@ object EndpointSelectionPolicy {
                 }
                 ScoredEndpoint(endpoint, score, assessment, reasons)
             }
-            .sortedWith(compareByDescending<ScoredEndpoint> { it.score }.thenBy { it.endpoint.title })
+            .sortedWith(
+                compareByDescending<ScoredEndpoint> { it.score }
+                    .thenBy { tiebreakKey(it.endpoint.id, tiebreakSalt) }
+                    .thenBy { it.endpoint.title },
+            )
             .toMutableList()
         applyHysteresis(scored, currentEndpointId, preferredEndpointId, config)
         return scored.take(config.maxCandidates)
@@ -142,6 +153,16 @@ object EndpointSelectionPolicy {
             scored.removeAt(currentIndex)
             scored.add(0, current)
         }
+    }
+
+    private fun tiebreakKey(endpointId: String, salt: String?): Long {
+        if (salt == null) return 0L
+        var hash = -3750763034362895579L
+        for (byte in (salt + "\u001f" + endpointId).encodeToByteArray()) {
+            hash = hash xor (byte.toLong() and 0xff)
+            hash *= 1099511628211L
+        }
+        return hash
     }
 
     private fun staticPriority(endpoint: Endpoint): Int = when (endpoint.routeClass) {

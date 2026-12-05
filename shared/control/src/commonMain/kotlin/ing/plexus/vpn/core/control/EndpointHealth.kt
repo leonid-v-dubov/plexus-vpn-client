@@ -111,6 +111,21 @@ data class EndpointHealthRecord(
     }
 }
 
+/** Single-event journal envelope. Appending one event per line instead of the
+ * whole record keeps the journal write volume flat instead of growing with the
+ * embedded event window; compaction snapshots still write full record lines. */
+@Serializable
+data class EndpointHealthEventLine(
+    val endpointId: String,
+    val networkKey: String,
+    val event: EndpointHealthEvent,
+)
+
+sealed interface EndpointHealthJournalLine {
+    data class Snapshot(val record: EndpointHealthRecord) : EndpointHealthJournalLine
+    data class Event(val line: EndpointHealthEventLine) : EndpointHealthJournalLine
+}
+
 object EndpointHealthCodec {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -123,19 +138,60 @@ object EndpointHealthCodec {
     fun decode(line: String): EndpointHealthRecord? = runCatching {
         json.decodeFromString(EndpointHealthRecord.serializer(), line)
     }.getOrNull()
+
+    fun encodeEvent(line: EndpointHealthEventLine): String =
+        json.encodeToString(EndpointHealthEventLine.serializer(), line)
+
+    /** Journal lines are either full-record snapshots or single-event envelopes.
+     * The envelope check must come first: envelopes also carry endpointId and
+     * networkKey, so they would otherwise parse as a record with an empty event
+     * window and wipe replayed state. */
+    fun decodeLine(line: String): EndpointHealthJournalLine? {
+        val element = runCatching { json.parseToJsonElement(line) }.getOrNull()
+            as? kotlinx.serialization.json.JsonObject ?: return null
+        return if (element.containsKey("event")) {
+            runCatching {
+                json.decodeFromString(EndpointHealthEventLine.serializer(), line)
+            }.getOrNull()?.let(EndpointHealthJournalLine::Event)
+        } else {
+            decode(line)?.let(EndpointHealthJournalLine::Snapshot)
+        }
+    }
+}
+
+object EndpointHealthJournal {
+    /** Replays a mixed journal of snapshot and event lines in order. Event lines
+     * fold into the current state through the same windowed [EndpointHealthRecord.withEvent]
+     * the runtime uses, so the reloaded state matches the pre-restart one. */
+    fun replay(lines: Sequence<String>, windowSize: Int): List<EndpointHealthRecord> {
+        val latest = linkedMapOf<String, EndpointHealthRecord>()
+        for (line in lines) {
+            when (val decoded = EndpointHealthCodec.decodeLine(line)) {
+                is EndpointHealthJournalLine.Snapshot -> latest[decoded.record.key] = decoded.record
+                is EndpointHealthJournalLine.Event -> {
+                    val key = "${decoded.line.networkKey}|${decoded.line.endpointId}"
+                    val current = latest[key]
+                        ?: EndpointHealthRecord(decoded.line.endpointId, decoded.line.networkKey)
+                    latest[key] = current.withEvent(decoded.line.event, windowSize)
+                }
+                null -> Unit
+            }
+        }
+        return latest.values.toList()
+    }
 }
 
 /** Append-oriented platform port. Implementations may compact old lines, but
  * every mutation must be durable before returning so health survives process death. */
 interface EndpointHealthStore {
     fun load(): List<EndpointHealthRecord>
-    fun append(record: EndpointHealthRecord)
+    fun appendEvent(endpointId: String, networkKey: String, event: EndpointHealthEvent)
 }
 
 class EndpointHealthRepository(
     private val store: EndpointHealthStore,
     private val nowEpochSeconds: () -> Long,
-    private val windowSize: Int = 20,
+    private val windowSize: Int = DefaultWindowSize,
 ) {
     private val records = linkedMapOf<String, EndpointHealthRecord>()
 
@@ -180,10 +236,24 @@ class EndpointHealthRepository(
             failureClass = if (success) null else failureClass,
             latencyMs = latencyMs,
         )
-        val updated = (records[key] ?: EndpointHealthRecord(endpointId, networkKey)).withEvent(event, windowSize)
+        val previous = records[key]
+        val updated = (previous ?: EndpointHealthRecord(endpointId, networkKey)).withEvent(event, windowSize)
         records[key] = updated
-        runCatching { store.append(updated) }
+        try {
+            store.appendEvent(endpointId, networkKey, event)
+        } catch (_: Throwable) {
+            // The store contract is durable-before-return; a failed append must
+            // not split memory from disk, so the in-memory update rolls back too.
+            if (previous == null) records.remove(key) else records[key] = previous
+            return previous ?: updated
+        }
         return updated
+    }
+
+    companion object {
+        /** Storage-window default shared with journal replay implementations so
+         * folded-on-load state matches the runtime window. */
+        const val DefaultWindowSize = 20
     }
 }
 
