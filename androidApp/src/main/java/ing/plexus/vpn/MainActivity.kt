@@ -3,6 +3,7 @@ package ing.plexus.vpn
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -244,6 +245,9 @@ class MainActivity : ComponentActivity() {
                 openSystemVpnSettings = stringResource(R.string.open_system_vpn_settings),
                 subscriptionTitle = stringResource(R.string.settings_subscription),
                 changeSubscription = stringResource(R.string.manage_subscription),
+                accountTitle = stringResource(R.string.settings_account),
+                deleteAccountTitle = stringResource(R.string.delete_account),
+                deleteAccountSummary = stringResource(R.string.delete_account_summary),
                 enabled = stringResource(R.string.enabled),
                 disabled = stringResource(R.string.disabled),
             )
@@ -276,6 +280,7 @@ class MainActivity : ComponentActivity() {
                             errorMessage = null
                             showSubscriptionInput = true
                         },
+                        onDeleteAccount = ::openAccountDeletion,
                         page = settingsPage,
                         onPageChange = { settingsPage = it },
                     )
@@ -430,6 +435,10 @@ class MainActivity : ComponentActivity() {
     private fun setKillSwitchEnabled(enabled: Boolean) {
         settingsStore.setKillSwitchEnabled(enabled)
         settingsState = settingsState.copy(killSwitchEnabled = enabled)
+    }
+
+    private fun openAccountDeletion() {
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://vpn.plexus.ing/delete-account")))
     }
 
     private fun openSystemVpnSettings() {

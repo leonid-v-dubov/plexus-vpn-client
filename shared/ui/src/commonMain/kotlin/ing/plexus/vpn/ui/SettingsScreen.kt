@@ -61,6 +61,7 @@ fun SettingsScreen(
     onKillSwitchEnabledChange: (Boolean) -> Unit,
     onOpenSystemVpnSettings: () -> Unit,
     onChangeSubscription: () -> Unit,
+    onDeleteAccount: () -> Unit,
     page: SettingsPage,
     onPageChange: (SettingsPage) -> Unit,
     modifier: Modifier = Modifier,
@@ -76,6 +77,7 @@ fun SettingsScreen(
             onOpenSplitTunneling = { onPageChange(SettingsPage.SplitTunneling) },
             onOpenKillSwitch = { onPageChange(SettingsPage.KillSwitch) },
             onChangeSubscription = onChangeSubscription,
+            onDeleteAccount = onDeleteAccount,
             modifier = modifier,
         )
         SettingsPage.SplitTunneling -> SplitTunnelingSettingsScreen(
@@ -110,6 +112,7 @@ private fun SettingsHomeScreen(
     onOpenSplitTunneling: () -> Unit,
     onOpenKillSwitch: () -> Unit,
     onChangeSubscription: () -> Unit,
+    onDeleteAccount: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     SettingsScaffold(
@@ -176,6 +179,15 @@ private fun SettingsHomeScreen(
                     Text(strings.changeSubscription)
                 }
             }
+        }
+
+        SettingsSection(title = strings.accountTitle) {
+            SettingsNavigationRow(
+                title = strings.deleteAccountTitle,
+                summary = strings.deleteAccountSummary,
+                enabled = true,
+                onClick = onDeleteAccount,
+            )
         }
     }
 }

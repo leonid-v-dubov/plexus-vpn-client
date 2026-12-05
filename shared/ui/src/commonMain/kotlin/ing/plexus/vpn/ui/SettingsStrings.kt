@@ -35,6 +35,9 @@ data class SettingsScreenStrings(
     val openSystemVpnSettings: String,
     val subscriptionTitle: String,
     val changeSubscription: String,
+    val accountTitle: String,
+    val deleteAccountTitle: String,
+    val deleteAccountSummary: String,
     val enabled: String,
     val disabled: String,
 )
