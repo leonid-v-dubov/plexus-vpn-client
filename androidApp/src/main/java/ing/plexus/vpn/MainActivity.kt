@@ -379,6 +379,7 @@ class MainActivity : ComponentActivity() {
                     SignInScreen(
                         googleClientId = authGoogleClientId,
                         busy = authBusy,
+                        provisioning = authBusy && authSignedIn,
                         error = authFailed,
                         provisioningError = provisionFailed,
                         onPasswordSignIn = ::passwordSignIn,
