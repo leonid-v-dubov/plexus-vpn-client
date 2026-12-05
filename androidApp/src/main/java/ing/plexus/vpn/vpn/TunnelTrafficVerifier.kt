@@ -28,12 +28,28 @@ class TunnelTrafficVerifier {
         return Result(false)
     }
 
+    /** Failure is counted only when every target is unreachable: a tunnel
+     * reconnect cannot fix an unreachable destination, so single-target
+     * probing would tear down healthy tunnels during a target-side incident
+     * and make the whole fleet failover in lockstep. In the healthy case only
+     * the first target is probed, so steady-state probe traffic is unchanged. */
     fun verifyOnce(timeoutMs: Long): Result {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        for (url in ProbeUrls) {
+            val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+            if (remainingMs <= 0) break
+            val result = probeOnce(url, remainingMs)
+            if (result.success) return result
+        }
+        return Result(false)
+    }
+
+    private fun probeOnce(url: String, timeoutMs: Long): Result {
         val started = System.nanoTime()
         return runCatching {
-            val connection = URL(ProbeUrl).openConnection() as HttpURLConnection
-            connection.connectTimeout = minOf(4_000L, timeoutMs).toInt().coerceAtLeast(1)
-            connection.readTimeout = minOf(5_000L, timeoutMs).toInt().coerceAtLeast(1)
+            val connection = URL(url).openConnection() as HttpURLConnection
+            connection.connectTimeout = minOf(3_000L, timeoutMs).toInt().coerceAtLeast(1)
+            connection.readTimeout = minOf(4_000L, timeoutMs).toInt().coerceAtLeast(1)
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("User-Agent", "plexus-vpn-android/0.1")
             try {
@@ -47,6 +63,13 @@ class TunnelTrafficVerifier {
     }
 
     companion object {
-        private const val ProbeUrl = "https://www.cloudflare.com/cdn-cgi/trace"
+        // Independent failure domains. Both endpoints are the standard
+        // connectivity probes major platforms already use, so this traffic is
+        // indistinguishable from ordinary system noise; probe results expose
+        // only status/latency and bodies are never read or logged.
+        private val ProbeUrls = listOf(
+            "https://www.cloudflare.com/cdn-cgi/trace",
+            "https://connectivitycheck.gstatic.com/generate_204",
+        )
     }
 }
