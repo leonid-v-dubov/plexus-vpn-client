@@ -35,10 +35,15 @@ class TunnelTrafficVerifier {
      * the first target is probed, so steady-state probe traffic is unchanged. */
     fun verifyOnce(timeoutMs: Long): Result {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-        for (url in ProbeUrls) {
+        for ((index, url) in ProbeUrls.withIndex()) {
             val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
             if (remainingMs <= 0) break
-            val result = probeOnce(url, remainingMs)
+            // Every target gets a guaranteed fair share of the budget: without
+            // the cap a primary that accepts TCP and then stalls (middlebox-style
+            // blackhole) could eat the whole budget and the failure would again
+            // be counted on single-target evidence — exactly what this guards against.
+            val shareMs = remainingMs / (ProbeUrls.size - index)
+            val result = probeOnce(url, shareMs)
             if (result.success) return result
         }
         return Result(false)
