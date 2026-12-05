@@ -72,6 +72,19 @@ android {
         }
     }
 
+    splits {
+        abi {
+            // The direct-distribution ("full") flavor ships as APKs from the website:
+            // a universal APK carries a ~33 MB native xray core per ABI, so it is split
+            // per architecture to keep the metered download small. The play flavor is
+            // distributed as an AAB, where Play performs its own ABI delivery.
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = true
+        }
+    }
+
     buildFeatures {
         compose = true
     }
