@@ -137,4 +137,14 @@
     <string name="vpn_disclosure_continue">Fortfahren</string>
     <string name="vpn_disclosure_not_now">Nicht jetzt</string>
     <string name="privacy_policy">Datenschutzerklärung</string>
+    <string name="sign_in_title">Bei Plexus VPN anmelden</string>
+    <string name="sign_in_explanation">Bei der ersten Anmeldung wird das enthaltene VPN-Europe-Profil automatisch vorbereitet.</string>
+    <string name="sign_in_google">Mit Google fortfahren</string>
+    <string name="sign_in_email">E-Mail</string>
+    <string name="sign_in_password">Passwort</string>
+    <string name="sign_in_action">Anmelden</string>
+    <string name="sign_in_failed">Anmeldung oder VPN-Vorbereitung fehlgeschlagen. Prüfe die Zugangsdaten und versuche es erneut.</string>
+    <string name="sign_out">Abmelden</string>
+    <string name="sign_out_summary">Entfernt die gespeicherte Sitzung und das lokale VPN-Profil</string>
+    <string name="quota_daily_used">heute %1$s von %2$s</string>
 </resources>
