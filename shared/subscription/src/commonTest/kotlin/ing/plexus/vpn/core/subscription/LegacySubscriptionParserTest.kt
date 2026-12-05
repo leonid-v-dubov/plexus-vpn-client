@@ -66,6 +66,33 @@ class LegacySubscriptionParserTest {
     }
 
     @Test
+    fun endpointIdSurvivesThrottleLanePortChange() {
+        val fastLane = realityLink
+        val slowLane = realityLink.replace("@vpn.example:8443", "@vpn.example:9443")
+        val fast = assertIs<SubscriptionParseResult.Success>(
+            LegacySubscriptionParser.parseEndpoints(fastLane),
+        ).endpoints.single()
+        val slow = assertIs<SubscriptionParseResult.Success>(
+            LegacySubscriptionParser.parseEndpoints(slowLane),
+        ).endpoints.single()
+        assertEquals(8443, fast.port)
+        assertEquals(9443, slow.port)
+        assertEquals(fast.id, slow.id)
+    }
+
+    @Test
+    fun distinctHostsStillProduceDistinctIds() {
+        val otherHost = realityLink.replace("@vpn.example:8443", "@relay.example:8443")
+        val first = assertIs<SubscriptionParseResult.Success>(
+            LegacySubscriptionParser.parseEndpoints(realityLink),
+        ).endpoints.single()
+        val second = assertIs<SubscriptionParseResult.Success>(
+            LegacySubscriptionParser.parseEndpoints(otherHost),
+        ).endpoints.single()
+        assertTrue(first.id != second.id)
+    }
+
+    @Test
     fun stripsInternalRelayMechanicsFromLegacyFallbackTitles() {
         val internal = realityLink.substringBefore('#') + "#plexus-vless-msk-exit-phone_1"
         val result = LegacySubscriptionParser.parseEndpoints(internal)
