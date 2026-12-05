@@ -18,22 +18,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -52,8 +45,7 @@ fun MainConnectScreen(
     errorMessage: String?,
     endpoints: List<Endpoint>,
     selectedEndpointId: String?,
-    showSubscriptionInput: Boolean,
-    importingSubscription: Boolean,
+    hasSubscription: Boolean,
     refreshingSubscription: Boolean,
     profileTitle: String?,
     quotaText: String,
@@ -63,16 +55,12 @@ fun MainConnectScreen(
     activeFeatureText: String?,
     onConnectClick: () -> Unit,
     onSelectEndpoint: (String) -> Unit,
-    onImportSubscription: (String) -> Unit,
-    onCancelSubscriptionInput: () -> Unit,
-    onChangeSubscription: () -> Unit,
+    onOpenSubscriptionSettings: () -> Unit,
     onRefreshSubscription: () -> Unit,
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = plexusSemanticColors()
-    var subscriptionInput by remember { mutableStateOf("") }
-    val clipboard = LocalClipboardManager.current
     val selectedEndpoint = endpoints.firstOrNull { it.id == selectedEndpointId } ?: endpoints.firstOrNull()
     val activeEndpoint = endpoints.firstOrNull { it.id == snapshot.endpointId }
     val shownEndpoint = when (snapshot.phase) {
@@ -135,11 +123,6 @@ fun MainConnectScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (!showSubscriptionInput) {
-                    TextButton(onClick = onChangeSubscription) {
-                        Text(strings.changeSubscription, maxLines = 1)
-                    }
-                }
                 IconButton(onClick = onSettingsClick) {
                     Icon(
                         imageVector = Icons.Default.Settings,
@@ -199,57 +182,7 @@ fun MainConnectScreen(
                     )
                 }
             }
-            if (showSubscriptionInput) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 20.dp),
-                    shape = RoundedCornerShape(PlexusRadius.Card),
-                    color = colors.surface,
-                    border = BorderStroke(1.dp, colors.border),
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            text = strings.subscriptionInputTitle,
-                            color = colors.textPrimary,
-                            fontSize = PlexusTypography.BodySmall.fontSize,
-                            lineHeight = PlexusTypography.BodySmall.lineHeight,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        OutlinedTextField(
-                            value = subscriptionInput,
-                            onValueChange = { subscriptionInput = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text(strings.subscriptionUrlLabel) },
-                            singleLine = true,
-                            enabled = !importingSubscription,
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            TextButton(
-                                onClick = { subscriptionInput = clipboard.getText()?.text.orEmpty() },
-                                enabled = !importingSubscription,
-                            ) {
-                                Text(strings.paste)
-                            }
-                            if (!showSubscriptionInput || endpoints.isNotEmpty()) {
-                                TextButton(onClick = onCancelSubscriptionInput, enabled = !importingSubscription) {
-                                    Text(strings.cancel)
-                                }
-                            }
-                            Button(
-                                onClick = { onImportSubscription(subscriptionInput) },
-                                enabled = subscriptionInput.isNotBlank() && !importingSubscription,
-                            ) {
-                                Text(if (importingSubscription) strings.importing else strings.importSubscription)
-                            }
-                        }
-                    }
-                }
-            }
+
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -271,7 +204,7 @@ fun MainConnectScreen(
                             lineHeight = PlexusTypography.BodySmall.lineHeight,
                             fontWeight = FontWeight.SemiBold,
                         )
-                        if (!showSubscriptionInput) {
+                        if (hasSubscription) {
                             TextButton(onClick = onRefreshSubscription, enabled = !refreshingSubscription) {
                                 Text(if (refreshingSubscription) strings.refreshing else strings.refresh)
                             }
@@ -284,6 +217,16 @@ fun MainConnectScreen(
                             fontSize = PlexusTypography.Caption.fontSize,
                             lineHeight = PlexusTypography.Caption.lineHeight,
                         )
+                        if (!hasSubscription) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                            ) {
+                                TextButton(onClick = onOpenSubscriptionSettings) {
+                                    Text(strings.importSubscription)
+                                }
+                            }
+                        }
                     } else {
                         endpoints.forEach { endpoint ->
                             val supported = endpoint.protocol != TransportProtocol.Unsupported
@@ -307,12 +250,14 @@ fun MainConnectScreen(
                             )
                         }
                     }
-                    Text(
-                        text = listOfNotNull(profileTitle, quotaText).joinToString(" · "),
-                        color = colors.textMuted,
-                        fontSize = PlexusTypography.Caption.fontSize,
-                        lineHeight = PlexusTypography.Caption.lineHeight,
-                    )
+                    if (hasSubscription) {
+                        Text(
+                            text = listOfNotNull(profileTitle, quotaText).joinToString(" · "),
+                            color = colors.textMuted,
+                            fontSize = PlexusTypography.Caption.fontSize,
+                            lineHeight = PlexusTypography.Caption.lineHeight,
+                        )
+                    }
                     if (!refreshNotice.isNullOrBlank()) {
                         Text(
                             text = refreshNotice,
