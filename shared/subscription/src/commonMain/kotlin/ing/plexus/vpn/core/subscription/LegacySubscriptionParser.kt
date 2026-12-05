@@ -84,8 +84,13 @@ object LegacySubscriptionParser {
         val shortId = query["sid"]
         val fingerprint = query["fp"]
         val packetEncoding = query["packetEncoding"] ?: query["packetencoding"]
+        // The port is deliberately excluded: throttling moves the same logical
+        // endpoint between the fast and slow lanes of the same host, and the
+        // endpoint id must survive that transition so health history and the
+        // user's manual selection are not reset twice a day. Distinct services
+        // never share host+uuid+transport parameters while differing only in port.
         val canonical = listOf(
-            uuid, host, port.toString(), security, normalizedTransport, sni.orEmpty(),
+            uuid, host, security, normalizedTransport, sni.orEmpty(),
             publicKey.orEmpty(), shortId.orEmpty(), flow.orEmpty(), path.orEmpty(), hostHeader.orEmpty(),
         ).joinToString("|")
         return Endpoint(
