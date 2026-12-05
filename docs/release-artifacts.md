@@ -11,12 +11,17 @@ matters for `full`.
 `./gradlew :androidApp:assembleFullRelease` writes to
 `androidApp/build/outputs/apk/full/release/`:
 
-| File | Audience | Approx. size |
-| --- | --- | --- |
-| `androidApp-full-arm64-v8a-release.apk` | default download — virtually every modern Android device (2018+) | ~45-50 MB |
-| `androidApp-full-armeabi-v7a-release.apk` | legacy 32-bit-only devices | ~45 MB |
-| `androidApp-full-x86_64-release.apk` | emulators, ChromeOS, x86 tablets | ~48 MB |
-| `androidApp-full-universal-release.apk` | fallback for exotic devices and for users unsure what to pick | ~148 MB |
+| File | Audience |
+| --- | --- |
+| `androidApp-full-arm64-v8a-release.apk` | default download — virtually every modern Android device (2018+) |
+| `androidApp-full-armeabi-v7a-release.apk` | legacy 32-bit-only devices |
+| `androidApp-full-x86_64-release.apk` | emulators, ChromeOS, x86 tablets |
+| `androidApp-full-universal-release.apk` | fallback for exotic devices and for users unsure what to pick |
+
+Sizes drift with every release and are therefore not part of this contract;
+measure at build time (the 0.1.x line measured roughly 42/41/44 MB per-abi
+versus 141 MB universal). The download page should read byte sizes and
+checksums from the published files themselves, never from documentation.
 
 x86 (32-bit) is intentionally not produced: emulators and ChromeOS devices
 all run x86_64.
