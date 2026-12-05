@@ -453,13 +453,23 @@ class MainActivity : ComponentActivity() {
     private fun migrateLegacyPlaintextSubscription(store: EncryptedSubscriptionStore) {
         val legacy = File(filesDir, "subscription-url.txt")
         if (!legacy.exists()) return
-        runCatching {
+        // The plaintext file is deleted only after its content provably reached
+        // encrypted storage (save commits synchronously and throws on failure);
+        // otherwise the migration retries on the next launch instead of losing
+        // the user's only subscription copy. Non-https or already-migrated
+        // content needs no retry and is dropped immediately.
+        val settled = runCatching {
             val url = legacy.readText().trim()
-            if (url.startsWith("https://") && store.load() == null) {
-                store.save(SubscriptionSnapshot(subscriptionUrl = url))
+            when {
+                !url.startsWith("https://") -> true
+                store.load() != null -> true
+                else -> {
+                    store.save(SubscriptionSnapshot(subscriptionUrl = url))
+                    true
+                }
             }
-        }
-        runCatching { legacy.delete() }
+        }.getOrDefault(false)
+        if (settled) runCatching { legacy.delete() }
     }
 
     private fun loadSplitTunnelApps() {
