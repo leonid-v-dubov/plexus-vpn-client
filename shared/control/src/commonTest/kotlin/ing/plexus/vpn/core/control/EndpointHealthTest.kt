@@ -82,16 +82,77 @@ class EndpointHealthTest {
         val record = health.recordFor("endpoint", "wifi:test")
         assertEquals(5, record?.events?.size)
         assertEquals(2L, record?.events?.first()?.atEpochSeconds)
-        assertEquals(7, store.appended.size)
+        assertEquals(7, store.appendedEvents.size)
+    }
+    @Test
+    fun replayFoldsEventLinesIntoSnapshotState() {
+        val snapshot = EndpointHealthRecord(
+            endpointId = "endpoint",
+            networkKey = "wifi:test",
+            events = listOf(EndpointHealthEvent(1, HealthEventKind.ConnectAttempt, true)),
+            lastSuccessAtEpochSeconds = 1,
+        )
+        val eventLines = (2..5).map { at ->
+            EndpointHealthCodec.encodeEvent(
+                EndpointHealthEventLine(
+                    "endpoint",
+                    "wifi:test",
+                    EndpointHealthEvent(at.toLong(), HealthEventKind.PassiveVerification, true, latencyMs = 100),
+                ),
+            )
+        }
+        val journal = sequenceOf(EndpointHealthCodec.encode(snapshot)) + eventLines.asSequence()
+
+        val replayed = EndpointHealthJournal.replay(journal, windowSize = 20)
+
+        val record = replayed.single()
+        assertEquals(5, record.events.size)
+        assertEquals(5L, record.lastSuccessAtEpochSeconds)
+        assertEquals(100L, record.lastLatencyMs)
+    }
+
+    @Test
+    fun eventEnvelopeNeverDecodesAsEmptySnapshot() {
+        val envelope = EndpointHealthCodec.encodeEvent(
+            EndpointHealthEventLine(
+                "endpoint",
+                "wifi:test",
+                EndpointHealthEvent(7, HealthEventKind.PassiveVerification, false, ConnectFailureClass.TunnelVerification),
+            ),
+        )
+
+        val decoded = EndpointHealthCodec.decodeLine(envelope)
+
+        assert(decoded is EndpointHealthJournalLine.Event) { "envelope decoded as $decoded" }
+    }
+
+    @Test
+    fun replayToleratesCorruptLinesAndAppliesWindow() {
+        val events = (1..30).map { at ->
+            EndpointHealthCodec.encodeEvent(
+                EndpointHealthEventLine(
+                    "endpoint",
+                    "wifi:test",
+                    EndpointHealthEvent(at.toLong(), HealthEventKind.PassiveVerification, true),
+                ),
+            )
+        }
+        val journal = events.asSequence() + sequenceOf("not json at all", "{\"broken\":")
+
+        val replayed = EndpointHealthJournal.replay(journal, windowSize = 20)
+
+        val record = replayed.single()
+        assertEquals(20, record.events.size)
+        assertEquals(30L, record.events.last().atEpochSeconds)
     }
 }
 
 class MemoryHealthStore : EndpointHealthStore {
-    val appended = mutableListOf<EndpointHealthRecord>()
+    val appendedEvents = mutableListOf<EndpointHealthEvent>()
 
     override fun load(): List<EndpointHealthRecord> = emptyList()
 
-    override fun append(record: EndpointHealthRecord) {
-        appended += record
+    override fun appendEvent(endpointId: String, networkKey: String, event: EndpointHealthEvent) {
+        appendedEvents += event
     }
 }

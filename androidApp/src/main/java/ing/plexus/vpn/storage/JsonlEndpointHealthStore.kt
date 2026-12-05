@@ -2,43 +2,54 @@ package ing.plexus.vpn.storage
 
 import android.content.Context
 import ing.plexus.vpn.core.control.EndpointHealthCodec
+import ing.plexus.vpn.core.control.EndpointHealthEvent
+import ing.plexus.vpn.core.control.EndpointHealthEventLine
+import ing.plexus.vpn.core.control.EndpointHealthJournal
 import ing.plexus.vpn.core.control.EndpointHealthRecord
+import ing.plexus.vpn.core.control.EndpointHealthRepository
 import ing.plexus.vpn.core.control.EndpointHealthStore
 import java.io.File
 
 /** Append-first local health journal. Lines contain only endpoint hash ids,
  * coarse/hashed network keys, timestamps, latency and failure classes — never
- * endpoint addresses, UUIDs, subscription URLs or other credential material. */
-class JsonlEndpointHealthStore(context: Context) : EndpointHealthStore {
+ * endpoint addresses, UUIDs, subscription URLs or other credential material.
+ * Mutations append single-event lines so per-write volume stays flat instead
+ * of growing with the embedded event window; full record lines appear only as
+ * compaction snapshots, and replay folds both shapes in file order. */
+class JsonlEndpointHealthStore(
+    context: Context,
+    private val windowSize: Int = EndpointHealthRepository.DefaultWindowSize,
+) : EndpointHealthStore {
     private val file = File(context.filesDir, FileName)
 
     override fun load(): List<EndpointHealthRecord> = synchronized(Lock) {
         if (!file.exists()) return@synchronized emptyList()
-        val latest = linkedMapOf<String, EndpointHealthRecord>()
-        runCatching {
-            file.forEachLine { line ->
-                EndpointHealthCodec.decode(line)?.let { record -> latest[record.key] = record }
-            }
-        }
-        latest.values.toList()
+        EndpointHealthJournal.replay(readLinesLocked().asSequence(), windowSize)
     }
 
-    override fun append(record: EndpointHealthRecord) {
+    override fun appendEvent(endpointId: String, networkKey: String, event: EndpointHealthEvent) {
         synchronized(Lock) {
-            file.appendText(EndpointHealthCodec.encode(record) + "\n", Charsets.UTF_8)
+            file.appendText(
+                EndpointHealthCodec.encodeEvent(EndpointHealthEventLine(endpointId, networkKey, event)) + "\n",
+                Charsets.UTF_8,
+            )
             if (file.length() > CompactBytes) compactLocked()
         }
     }
 
     private fun compactLocked() {
-        val latest = load().associateBy { it.key }
+        val records = EndpointHealthJournal.replay(readLinesLocked().asSequence(), windowSize)
+        val body = records.joinToString("") { EndpointHealthCodec.encode(it) + "\n" }
         val temp = File(file.parentFile, "$FileName.tmp")
-        temp.writeText(latest.values.joinToString("") { EndpointHealthCodec.encode(it) + "\n" }, Charsets.UTF_8)
+        temp.writeText(body, Charsets.UTF_8)
         if (!temp.renameTo(file)) {
-            file.writeText(latest.values.joinToString("") { EndpointHealthCodec.encode(it) + "\n" }, Charsets.UTF_8)
+            file.writeText(body, Charsets.UTF_8)
             temp.delete()
         }
     }
+
+    private fun readLinesLocked(): List<String> =
+        runCatching { file.readLines() }.getOrDefault(emptyList())
 
     companion object {
         private const val FileName = "endpoint-health.jsonl"
