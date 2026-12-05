@@ -8,21 +8,30 @@ import kotlin.io.encoding.ExperimentalEncodingApi
  * are expected to be lowercase; absent or malformed values simply stay absent. */
 object SubscriptionMetadataParser {
     fun quota(headers: Map<String, String>): QuotaSnapshot {
-        val userinfo = headers["subscription-userinfo"] ?: return QuotaSnapshot()
-        val fields = userinfo.split(';')
+        val fields = userinfoFields(headers["subscription-userinfo"]) ?: return QuotaSnapshot()
+        val upload = fields["upload"] ?: 0L
+        val download = fields["download"] ?: 0L
+        val dailyFields = userinfoFields(headers["subscription-userinfo-daily"])
+        val dailyUsed = dailyFields?.let { (it["upload"] ?: 0L) + (it["download"] ?: 0L) }
+        return QuotaSnapshot(
+            usedBytes = upload + download,
+            totalBytes = fields["total"],
+            expiresAtEpochSeconds = fields["expire"],
+            dailyUsedBytes = dailyUsed,
+            dailyTotalBytes = dailyFields?.get("total"),
+            dailyResetAtEpochSeconds = dailyFields?.get("reset"),
+        )
+    }
+
+    private fun userinfoFields(header: String?): Map<String, Long>? {
+        if (header == null) return null
+        return header.split(';')
             .mapNotNull {
                 val key = it.substringBefore('=').trim().lowercase()
                 val value = it.substringAfter('=', "").trim().toLongOrNull()
                 if (key.isBlank() || value == null) null else key to value
             }
             .toMap()
-        val upload = fields["upload"] ?: 0L
-        val download = fields["download"] ?: 0L
-        return QuotaSnapshot(
-            usedBytes = upload + download,
-            totalBytes = fields["total"],
-            expiresAtEpochSeconds = fields["expire"],
-        )
     }
 
     @OptIn(ExperimentalEncodingApi::class)

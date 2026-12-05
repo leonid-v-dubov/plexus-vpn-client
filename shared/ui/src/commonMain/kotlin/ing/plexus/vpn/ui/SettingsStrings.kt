@@ -49,6 +49,8 @@ data class SettingsScreenStrings(
     val accountTitle: String,
     val deleteAccountTitle: String,
     val deleteAccountSummary: String,
+    val signOutTitle: String,
+    val signOutSummary: String,
     val enabled: String,
     val disabled: String,
 )

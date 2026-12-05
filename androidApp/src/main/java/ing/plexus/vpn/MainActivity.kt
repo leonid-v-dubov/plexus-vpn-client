@@ -29,6 +29,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.view.WindowInsetsControllerCompat
 import ing.plexus.vpn.api.AndroidSubscriptionTransport
+import ing.plexus.vpn.auth.EncryptedAuthStore
+import ing.plexus.vpn.auth.SignInScreen
+import ing.plexus.vpn.auth.VpnAuthClient
 import ing.plexus.vpn.core.api.SubscriptionApi
 import ing.plexus.vpn.core.control.ConnectFailureClass
 import ing.plexus.vpn.core.control.ConnectionPhase
@@ -41,6 +44,7 @@ import ing.plexus.vpn.core.domain.SubscriptionSnapshot
 import ing.plexus.vpn.core.domain.TransportProtocol
 import ing.plexus.vpn.core.subscription.LegacySubscriptionRepository
 import ing.plexus.vpn.core.subscription.SubscriptionError
+import ing.plexus.vpn.core.subscription.SubscriptionOperationResult
 import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
 import ing.plexus.vpn.platform.AndroidCapabilityMatrix
 import ing.plexus.vpn.settings.VpnSettingsStore
@@ -66,6 +70,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -77,6 +83,7 @@ class MainActivity : ComponentActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val stateMachine = ConnectionStateMachine()
     private lateinit var repository: LegacySubscriptionRepository
+    private lateinit var authClient: VpnAuthClient
     private lateinit var settingsStore: VpnSettingsStore
     private lateinit var healthStore: JsonlEndpointHealthStore
     private lateinit var networkIdentityProvider: AndroidNetworkIdentityProvider
@@ -88,6 +95,11 @@ class MainActivity : ComponentActivity() {
     private var importingSubscription by mutableStateOf(false)
     private var subscriptionError by mutableStateOf<SubscriptionError?>(null)
     private var refreshingSubscription by mutableStateOf(false)
+    private var authSignedIn by mutableStateOf(false)
+    private var authBusy by mutableStateOf(false)
+    private var authFailed by mutableStateOf(false)
+    private var provisionFailed by mutableStateOf(false)
+    private var authGoogleClientId by mutableStateOf<String?>(null)
     private var refreshError by mutableStateOf<SubscriptionError?>(null)
     private var settingsVisible by mutableStateOf(false)
     private var settingsPage by mutableStateOf(SettingsPage.Home)
@@ -145,6 +157,13 @@ class MainActivity : ComponentActivity() {
             store,
         ) { System.currentTimeMillis() / 1000L }
         subscription = repository.current()
+        authClient = VpnAuthClient(EncryptedAuthStore(applicationContext))
+        authSignedIn = authClient.signedIn
+        if (authSignedIn && subscription == null) {
+            bootstrapProvisionedSubscription()
+        } else if (!authSignedIn) {
+            loadAuthProviders()
+        }
         snapshot = TunnelStateBus.lastSnapshot ?: ConnectionSnapshot()
         TunnelStateBus.listener = { serviceSnapshot ->
             mainHandler.post {
@@ -155,8 +174,13 @@ class MainActivity : ComponentActivity() {
                     hardLockdownEnabled = TunnelStateBus.hardLockdownEnabled,
                 )
                 when (serviceSnapshot.phase) {
-                    ConnectionPhase.Connected -> errorMessage = null
-                    ConnectionPhase.Error -> errorMessage = connectErrorText(serviceSnapshot.error, serviceSnapshot.failureClass)
+                    ConnectionPhase.Connected -> {
+                        errorMessage = null
+                    }
+                    ConnectionPhase.Error -> {
+                        errorMessage = connectErrorText(serviceSnapshot.error, serviceSnapshot.failureClass)
+                        refreshSubscriptionAfterTunnelFailure()
+                    }
                     else -> Unit
                 }
             }
@@ -196,7 +220,7 @@ class MainActivity : ComponentActivity() {
             }
             val usedBytes = currentSubscription?.quota?.usedBytes
             val totalBytes = currentSubscription?.quota?.totalBytes
-            val quotaText = when {
+            val monthlyQuotaText = when {
                 usedBytes != null && totalBytes != null -> stringResource(
                     R.string.quota_used,
                     formatBytes(usedBytes),
@@ -204,6 +228,17 @@ class MainActivity : ComponentActivity() {
                 )
                 usedBytes != null -> stringResource(R.string.quota_used_no_total, formatBytes(usedBytes))
                 else -> stringResource(R.string.quota_unavailable)
+            }
+            val dailyUsedBytes = currentSubscription?.quota?.dailyUsedBytes
+            val dailyTotalBytes = currentSubscription?.quota?.dailyTotalBytes
+            val quotaText = if (dailyUsedBytes != null && dailyTotalBytes != null) {
+                monthlyQuotaText + " · " + stringResource(
+                    R.string.quota_daily_used,
+                    formatBytes(dailyUsedBytes),
+                    formatBytes(dailyTotalBytes),
+                )
+            } else {
+                monthlyQuotaText
             }
             val strings = ConnectScreenStrings(
                 appName = stringResource(R.string.app_name),
@@ -288,6 +323,8 @@ class MainActivity : ComponentActivity() {
                 accountTitle = stringResource(R.string.settings_account),
                 deleteAccountTitle = stringResource(R.string.delete_account),
                 deleteAccountSummary = stringResource(R.string.delete_account_summary),
+                signOutTitle = stringResource(R.string.sign_out),
+                signOutSummary = stringResource(R.string.sign_out_summary),
                 enabled = stringResource(R.string.enabled),
                 disabled = stringResource(R.string.disabled),
             )
@@ -338,7 +375,19 @@ class MainActivity : ComponentActivity() {
                 if (settingsState.killSwitchEnabled) stringResource(R.string.kill_switch_active_short) else null,
             ).joinToString(" · ").ifBlank { null }
             PlexusVpnTheme(themeMode = settingsState.themeMode) {
-                if (settingsVisible) {
+                if (subscription == null && (!authSignedIn || authFailed || provisionFailed)) {
+                    SignInScreen(
+                        googleClientId = authGoogleClientId,
+                        busy = authBusy,
+                        provisioning = authBusy && authSignedIn,
+                        error = authFailed,
+                        provisioningError = provisionFailed,
+                        onPasswordSignIn = ::passwordSignIn,
+                        onGoogleToken = ::googleSignIn,
+                        onGoogleFailure = { authFailed = true },
+                        onRetryProvisioning = ::retryProvisioning,
+                    )
+                } else if (settingsVisible) {
                     SettingsScreen(
                         strings = settingsStrings,
                         state = settingsState.copy(
@@ -361,6 +410,7 @@ class MainActivity : ComponentActivity() {
                         onImportSubscription = ::importSubscription,
                         onDeleteSubscription = ::deleteSubscription,
                         onDeleteAccount = ::openAccountDeletion,
+                        onSignOut = ::signOutAndWipeLocalProfile,
                         page = settingsPage,
                         onPageChange = { page ->
                             settingsPage = page
@@ -499,6 +549,85 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun loadAuthProviders() {
+        scope.launch {
+            val clientId = withContext(Dispatchers.IO) { authClient.googleClientId() }
+            authGoogleClientId = clientId
+        }
+    }
+
+    private fun passwordSignIn(email: String, password: String) {
+        authenticate { authClient.login(email, password) }
+    }
+
+    private fun googleSignIn(idToken: String) {
+        authenticate { authClient.google(idToken) }
+    }
+
+    private fun authenticate(action: () -> Boolean) {
+        if (authBusy) return
+        authBusy = true
+        authFailed = false
+        scope.launch {
+            val success = withContext(Dispatchers.IO) { action() }
+            if (success) {
+                authSignedIn = true
+                bootstrapProvisionedSubscription()
+            } else {
+                authBusy = false
+                authFailed = true
+            }
+        }
+    }
+
+    private fun bootstrapProvisionedSubscription() {
+        authBusy = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                // plexus-auth grants VPN_BASE synchronously, while core's cached
+                // permission projection may lag for a few seconds. Retry the
+                // bootstrap briefly before surfacing a false provisioning error.
+                var last: SubscriptionOperationResult? = null
+                repeat(3) { attempt ->
+                    last = authClient.provision()?.let { repository.importSubscription(it) }
+                    if (last?.success != true && attempt < 2) delay(2_000)
+                }
+                last
+            }
+            authBusy = false
+            if (result?.success == true) {
+                subscription = result.snapshot
+                authFailed = false
+                provisionFailed = false
+                subscriptionError = null
+            } else {
+                provisionFailed = true
+            }
+        }
+    }
+
+    private fun retryProvisioning() {
+        if (!authSignedIn || subscription != null) return
+        provisionFailed = false
+        bootstrapProvisionedSubscription()
+    }
+
+    private fun signOutAndWipeLocalProfile() {
+        if (snapshot.phase.isTunnelActive()) {
+            startService(Intent(this, PlexusVpnService::class.java).setAction(PlexusVpnService.ActionStop))
+        }
+        scope.launch {
+            withContext(Dispatchers.IO) { authClient.logout() }
+            repository.removeSubscription()
+            subscription = null
+            authSignedIn = false
+            authFailed = false
+            provisionFailed = false
+            settingsVisible = false
+            loadAuthProviders()
+        }
+    }
+
     private fun selectedEndpoint(): Endpoint? {
         val current = subscription ?: return null
         return current.endpoints.firstOrNull { it.id == current.selectedEndpointId }
@@ -607,6 +736,36 @@ class MainActivity : ComponentActivity() {
         subscriptionError = null
         refreshError = null
         errorMessage = null
+    }
+
+    /** Throttle lane changes invalidate cached endpoint ports. A total tunnel
+     * failure therefore refreshes the subscription immediately and then retries
+     * with exponential backoff; a successful refresh reconnects the tunnel. */
+    private fun refreshSubscriptionAfterTunnelFailure() {
+        if (subscription == null || refreshingSubscription) return
+        refreshingSubscription = true
+        scope.launch {
+            var backoffMs = 60_000L
+            while (isActive && subscription != null && snapshot.phase == ConnectionPhase.Error) {
+                val result = withContext(Dispatchers.IO) { repository.refresh() }
+                if (result.success) {
+                    subscription = result.snapshot
+                    refreshError = null
+                    if (snapshot.phase == ConnectionPhase.Error) {
+                        beginVpnConsent()
+                    }
+                    break
+                }
+                refreshError = result.error
+                if (result.error == SubscriptionError.NoSubscription) {
+                    subscription = null
+                    break
+                }
+                delay(backoffMs)
+                backoffMs = (backoffMs * 2).coerceAtMost(30 * 60_000L)
+            }
+            refreshingSubscription = false
+        }
     }
 
     private fun refreshSubscription() {

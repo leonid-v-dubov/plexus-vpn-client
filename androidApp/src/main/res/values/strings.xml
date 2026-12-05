@@ -137,4 +137,26 @@
     <string name="vpn_disclosure_continue">Continue</string>
     <string name="vpn_disclosure_not_now">Not now</string>
     <string name="privacy_policy">Privacy policy</string>
+    <string name="sign_in_title">Sign in to Plexus VPN</string>
+    <string name="sign_in_explanation">Your first sign-in automatically prepares the included VPN Europe profile.</string>
+    <string name="sign_in_google">Continue with Google</string>
+    <string name="sign_in_email">Email</string>
+    <string name="sign_in_password">Password</string>
+    <string name="sign_in_action">Sign in</string>
+    <string name="sign_in_failed">Sign-in or VPN preparation failed. Check the credentials and try again.</string>
+    <string name="sign_out">Sign out</string>
+    <string name="sign_out_summary">Removes the saved session and local VPN profile</string>
+    <string name="quota_daily_used">today %1$s of %2$s</string>
+    <string name="sign_in_terms_prefix">I accept the</string>
+    <string name="sign_in_terms_link">Terms of Service</string>
+    <string name="provisioning_failed">VPN preparation failed. Check the connection and retry.</string>
+    <string name="retry_provisioning">Retry VPN preparation</string>
+    <string name="create_account">Create account</string>
+    <string name="sign_in_progress">Signing in…</string>
+    <string name="provisioning_progress">Preparing your subscription…</string>
+    <string name="sign_in_or_email">or by email</string>
+    <string name="sign_in_terms_notice">By continuing you accept the</string>
+    <string name="show_password">Show password</string>
+    <string name="hide_password">Hide</string>
+    <string name="sign_in_no_account">No account?</string>
 </resources>
