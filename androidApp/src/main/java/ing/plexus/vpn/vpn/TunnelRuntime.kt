@@ -1,18 +1,19 @@
 package ing.plexus.vpn.vpn
 
 import ing.plexus.vpn.core.control.ConnectionSnapshot
+import ing.plexus.vpn.core.domain.Endpoint
 
 /** In-process Android tunnel handoff. This is the deliberate Android
  * non-uniformity from the module architecture: unlike Windows, the privileged
- * tunnel host is the app's own foreground VpnService process. The config is
- * memory-only credential material and is never logged. */
+ * tunnel host is the app's own foreground VpnService process. Endpoint material
+ * stays memory-only in this handoff and is never logged. */
 object TunnelRuntime {
     @Volatile var pendingStart: PendingTunnelStart? = null
 }
 
 data class PendingTunnelStart(
-    val endpointId: String,
-    val clientConfigJson: String,
+    val preferredEndpointId: String,
+    val endpoints: List<Endpoint>,
 )
 
 object TunnelStateBus {
@@ -34,5 +35,6 @@ object TunnelErrorCodes {
     const val VpnEstablishFailed = "vpn-establish-failed"
     const val EngineStartFailed = "engine-start-failed"
     const val TrafficCheckFailed = "traffic-check-failed"
+    const val ConnectFailed = "connect-failed"
     const val Unexpected = "unexpected"
 }

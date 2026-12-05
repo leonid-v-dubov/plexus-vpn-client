@@ -16,29 +16,103 @@ data class ConnectionSnapshot(
     val endpointId: String? = null,
     val sinceEpochSeconds: Long? = null,
     val error: String? = null,
+    val endpointTitle: String? = null,
+    val detail: String? = null,
+    val failureClass: ConnectFailureClass? = null,
+    val attemptNumber: Int = 0,
+    val maxAttempts: Int = 0,
 )
 
 class ConnectionStateMachine(
     var snapshot: ConnectionSnapshot = ConnectionSnapshot(),
 ) {
-    fun selecting(endpointId: String) {
-        snapshot = ConnectionSnapshot(ConnectionPhase.Selecting, endpointId)
+    fun selecting(endpointId: String, endpointTitle: String? = null, detail: String? = null) {
+        snapshot = ConnectionSnapshot(
+            phase = ConnectionPhase.Selecting,
+            endpointId = endpointId,
+            endpointTitle = endpointTitle,
+            detail = detail,
+        )
     }
 
-    fun connecting(endpointId: String) {
-        snapshot = ConnectionSnapshot(ConnectionPhase.Connecting, endpointId)
+    fun connecting(
+        endpointId: String,
+        endpointTitle: String? = null,
+        detail: String? = null,
+        attemptNumber: Int = 0,
+        maxAttempts: Int = 0,
+    ) {
+        snapshot = ConnectionSnapshot(
+            phase = ConnectionPhase.Connecting,
+            endpointId = endpointId,
+            endpointTitle = endpointTitle,
+            detail = detail,
+            attemptNumber = attemptNumber,
+            maxAttempts = maxAttempts,
+        )
     }
 
-    fun connected(endpointId: String, sinceEpochSeconds: Long) {
-        snapshot = ConnectionSnapshot(ConnectionPhase.Connected, endpointId, sinceEpochSeconds)
+    fun connected(endpointId: String, sinceEpochSeconds: Long, endpointTitle: String? = null, detail: String? = null) {
+        snapshot = ConnectionSnapshot(
+            phase = ConnectionPhase.Connected,
+            endpointId = endpointId,
+            sinceEpochSeconds = sinceEpochSeconds,
+            endpointTitle = endpointTitle,
+            detail = detail,
+        )
     }
 
-    fun failed(endpointId: String?, error: String) {
-        snapshot = ConnectionSnapshot(ConnectionPhase.Error, endpointId, error = error)
+    fun degraded(endpointId: String, endpointTitle: String? = null, detail: String? = null) {
+        snapshot = snapshot.copy(
+            phase = ConnectionPhase.Degraded,
+            endpointId = endpointId,
+            endpointTitle = endpointTitle,
+            detail = detail,
+            error = null,
+            failureClass = null,
+        )
     }
 
-    fun stopped(endpointId: String?) {
-        snapshot = ConnectionSnapshot(ConnectionPhase.Stopped, endpointId)
+    fun reconnecting(
+        endpointId: String?,
+        endpointTitle: String? = null,
+        detail: String? = null,
+        attemptNumber: Int = 0,
+        maxAttempts: Int = 0,
+    ) {
+        snapshot = ConnectionSnapshot(
+            phase = ConnectionPhase.Reconnecting,
+            endpointId = endpointId,
+            endpointTitle = endpointTitle,
+            detail = detail,
+            attemptNumber = attemptNumber,
+            maxAttempts = maxAttempts,
+        )
+    }
+
+    fun failed(
+        endpointId: String?,
+        error: String,
+        endpointTitle: String? = null,
+        failureClass: ConnectFailureClass? = null,
+        detail: String? = null,
+    ) {
+        snapshot = ConnectionSnapshot(
+            phase = ConnectionPhase.Error,
+            endpointId = endpointId,
+            error = error,
+            endpointTitle = endpointTitle,
+            failureClass = failureClass,
+            detail = detail,
+        )
+    }
+
+    fun stopped(endpointId: String?, endpointTitle: String? = null) {
+        snapshot = ConnectionSnapshot(
+            phase = ConnectionPhase.Stopped,
+            endpointId = endpointId,
+            endpointTitle = endpointTitle,
+        )
     }
 }
 

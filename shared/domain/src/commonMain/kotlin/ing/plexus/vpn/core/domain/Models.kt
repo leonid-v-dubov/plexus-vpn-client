@@ -15,6 +15,13 @@ enum class EndpointHealth {
     Unknown,
 }
 
+enum class EndpointRouteClass {
+    MskRelay,
+    Direct,
+    XhttpFallback,
+    Unknown,
+}
+
 /** Platform-neutral endpoint model. The connection fields are credential-bearing
  * configuration input, not diagnostics: they must never be written to logs. */
 data class Endpoint(
@@ -37,6 +44,7 @@ data class Endpoint(
     val path: String? = null,
     val hostHeader: String? = null,
     val packetEncoding: String? = null,
+    val routeClass: EndpointRouteClass = EndpointRouteClass.Unknown,
 )
 
 data class QuotaSnapshot(

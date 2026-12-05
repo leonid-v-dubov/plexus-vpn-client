@@ -39,12 +39,13 @@ fun ConnectButton(
     val ringColor = when (phase) {
         ConnectionPhase.Connected -> colors.success
         ConnectionPhase.Error -> colors.error
-        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting -> colors.accentPrimary
+        ConnectionPhase.Degraded -> colors.warning
+        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting, ConnectionPhase.Selecting -> colors.accentPrimary
         else -> colors.textMuted
     }
     val glyphAlpha = when (phase) {
         ConnectionPhase.Connected -> 1f
-        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting -> 0.82f
+        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting, ConnectionPhase.Selecting -> 0.82f
         else -> 0.68f
     }
     val glyphColorFilter = if (phase == ConnectionPhase.Connected) {
@@ -79,7 +80,7 @@ fun ConnectButton(
                     style = Stroke(width = 4.dp.toPx()),
                 )
             }
-            if (phase == ConnectionPhase.Connecting || phase == ConnectionPhase.Reconnecting) {
+            if (phase == ConnectionPhase.Connecting || phase == ConnectionPhase.Reconnecting || phase == ConnectionPhase.Selecting) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(140.dp),
                     color = ringColor,

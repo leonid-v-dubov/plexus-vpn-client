@@ -3,9 +3,11 @@ package ing.plexus.vpn.vpn
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
+import android.content.res.Configuration
 import android.net.VpnService
 import android.os.Build
 import android.os.Handler
@@ -14,25 +16,66 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import ing.plexus.vpn.R
 import ing.plexus.vpn.core.config.XrayConfigCompiler
+import ing.plexus.vpn.core.control.BackoffPolicy
+import ing.plexus.vpn.core.control.ConnectFailureClass
+import ing.plexus.vpn.core.control.ConnectFailureClassifier
+import ing.plexus.vpn.core.control.ConnectOrchestrator
+import ing.plexus.vpn.core.control.ConnectPlan
+import ing.plexus.vpn.core.control.ConnectProgress
+import ing.plexus.vpn.core.control.ConnectRunResult
 import ing.plexus.vpn.core.control.ConnectionStateMachine
+import ing.plexus.vpn.core.control.EndpointHealthRepository
 import ing.plexus.vpn.core.control.EngineStartRequest
+import ing.plexus.vpn.core.control.ReconnectPolicy
+import ing.plexus.vpn.core.control.StageResult
+import ing.plexus.vpn.core.control.TunnelOperations
+import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.engine.xray.AndroidXrayTransportEngine
+import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
 import ing.plexus.vpn.settings.VpnSettingsStore
-import java.net.HttpURLConnection
-import java.net.URL
+import ing.plexus.vpn.storage.JsonlEndpointHealthStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.ConnectException
+import java.net.InetSocketAddress
+import java.net.NoRouteToHostException
+import java.net.Socket
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.Locale
+import javax.net.ssl.SSLHandshakeException
 
 class PlexusVpnService : VpnService() {
     private val engine = AndroidXrayTransportEngine()
     private val stateMachine = ConnectionStateMachine()
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var settingsStore: VpnSettingsStore
+    private lateinit var healthRepository: EndpointHealthRepository
+    private lateinit var networkIdentityProvider: AndroidNetworkIdentityProvider
+    private val verifier = TunnelTrafficVerifier()
+    private var connectJob: Job? = null
     private var splitTunnelSettingsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
     private val splitTunnelRestartRunnable = Runnable {
-        if (tunnel != null) startTunnel()
+        if (tunnel != null) {
+            forceInterfaceRebuild = true
+            startTunnel()
+        }
     }
+    private val tunnelLock = Any()
     private var tunnel: ParcelFileDescriptor? = null
     private var endpointId: String? = null
     private var generation = 0
+    private var activeRequest: PendingTunnelStart? = null
+    private var activeNetworkKey = "unknown"
+    private var connectedEndpoint: Endpoint? = null
+    private var forceInterfaceRebuild = false
     private val debugLogging: Boolean by lazy {
         (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
     }
@@ -40,6 +83,11 @@ class PlexusVpnService : VpnService() {
     override fun onCreate() {
         super.onCreate()
         settingsStore = VpnSettingsStore(applicationContext)
+        healthRepository = EndpointHealthRepository(
+            JsonlEndpointHealthStore(applicationContext),
+            nowEpochSeconds = { System.currentTimeMillis() / 1000L },
+        )
+        networkIdentityProvider = AndroidNetworkIdentityProvider(applicationContext)
         splitTunnelSettingsListener = settingsStore.registerSplitTunnelChangeListener(::scheduleSplitTunnelRestart)
     }
 
@@ -55,6 +103,8 @@ class PlexusVpnService : VpnService() {
         mainHandler.removeCallbacks(splitTunnelRestartRunnable)
         splitTunnelSettingsListener?.let(settingsStore::unregisterSplitTunnelChangeListener)
         generation++
+        connectJob?.cancel()
+        serviceScope.cancel()
         closeTunnel()
         TunnelStateBus.hardLockdownEnabled = null
         super.onDestroy()
@@ -63,56 +113,289 @@ class PlexusVpnService : VpnService() {
     private fun startTunnel() {
         mainHandler.removeCallbacks(splitTunnelRestartRunnable)
         val pending = TunnelRuntime.pendingStart
-        endpointId = pending?.endpointId
-        generation++
-        val startGeneration = generation
-        closeTunnel()
-        if (pending == null) {
+        if (pending != null) TunnelRuntime.pendingStart = null
+        val request = pending ?: activeRequest
+        if (request == null) {
             stateMachine.failed(endpointId, TunnelErrorCodes.MissingClientConfig)
             publishState()
             stopSelf()
             return
         }
-        var failureCode = TunnelErrorCodes.Unexpected
-        try {
-            stateMachine.connecting(pending.endpointId)
-            publishState()
-            startForeground(NotificationId, notification())
-            failureCode = TunnelErrorCodes.VpnEstablishFailed
-            val builder = Builder()
-                .setSession(getString(R.string.app_name))
-                .setMtu(1500)
-                .addAddress("10.0.0.2", 32)
-                .addAddress("fd00::2", 128)
-                .addDnsServer("1.1.1.1")
-                .addRoute("0.0.0.0", 0)
-                .addRoute("::", 0)
-            applySplitTunneling(builder)
-            val established = builder.establish() ?: throw IllegalStateException("vpn interface unavailable")
-            tunnel = established
-            TunnelStateBus.hardLockdownEnabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                isLockdownEnabled
-            } else {
-                null
-            }
-            failureCode = TunnelErrorCodes.EngineStartFailed
-            val compiled = XrayConfigCompiler.androidTunConfig(pending.clientConfigJson, established.fd)
-            engine.start(EngineStartRequest(compiled) { fd -> protect(fd) })
-            verifyTrafficAsync(startGeneration)
-        } catch (_: Throwable) {
-            val preserveBlackhole = tunnel != null && settingsStore.killSwitchEnabled()
-            if (preserveBlackhole) {
-                runCatching { engine.stop() }
-            } else {
-                closeTunnel()
-            }
-            stateMachine.failed(endpointId, failureCode)
-            publishState()
-            if (!preserveBlackhole) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+        activeRequest = request
+        activeNetworkKey = networkIdentityProvider.currentNetworkKey()
+        startForeground(NotificationId, notification())
+        if (forceInterfaceRebuild) {
+            forceInterfaceRebuild = false
+            closeTunnel()
+        }
+        connectJob?.cancel()
+        generation++
+        val startGeneration = generation
+        val preferred = request.endpoints.firstOrNull { it.id == request.preferredEndpointId }
+            ?: request.endpoints.firstOrNull()
+        endpointId = preferred?.id
+        stateMachine.selecting(
+            preferred?.id ?: "unknown",
+            preferred?.let(::localizedEndpointTitle),
+            text(R.string.status_selecting_route),
+        )
+        publishState()
+        connectJob = serviceScope.launch {
+            val result = runConnect(request, startGeneration, currentEndpointId = connectedEndpoint?.id)
+            if (startGeneration != generation) return@launch
+            when (result) {
+                is ConnectRunResult.Success -> {
+                    connectedEndpoint = result.endpoint
+                    endpointId = result.endpoint.id
+                    stateMachine.connected(
+                        result.endpoint.id,
+                        System.currentTimeMillis() / 1000L,
+                        localizedEndpointTitle(result.endpoint),
+                    )
+                    publishState()
+                    monitorLoop(request, startGeneration)
+                }
+                is ConnectRunResult.Failure -> finishConnectFailure(result, startGeneration)
+                ConnectRunResult.NoEndpoints -> finishNoEndpoints(startGeneration)
             }
         }
+    }
+
+    private suspend fun runConnect(
+        request: PendingTunnelStart,
+        startGeneration: Int,
+        currentEndpointId: String?,
+    ): ConnectRunResult {
+        val orchestrator = ConnectOrchestrator(
+            health = healthRepository,
+            backoffPolicy = BackoffPolicy(),
+        )
+        val operations = AndroidTunnelOperations()
+        return orchestrator.connect(
+            plan = ConnectPlan(
+                endpoints = request.endpoints,
+                preferredEndpointId = request.preferredEndpointId,
+                networkKey = activeNetworkKey,
+                currentEndpointId = currentEndpointId,
+            ),
+            operations = operations,
+        ) { progress ->
+            if (startGeneration == generation) publishProgress(progress)
+        }
+    }
+
+    private fun publishProgress(progress: ConnectProgress) {
+        when (progress) {
+            is ConnectProgress.CandidatesOrdered -> Unit
+            is ConnectProgress.AttemptStarted -> {
+                endpointId = progress.endpoint.id
+                val title = localizedEndpointTitle(progress.endpoint)
+                val detail = if (progress.retryOfEndpoint) {
+                    text(R.string.status_retrying_endpoint, title)
+                } else {
+                    text(R.string.status_trying_endpoint, title)
+                }
+                stateMachine.connecting(
+                    progress.endpoint.id,
+                    title,
+                    detail,
+                    progress.attemptNumber,
+                    progress.maxAttempts,
+                )
+                publishState()
+            }
+            is ConnectProgress.AttemptFailed -> {
+                val title = localizedEndpointTitle(progress.endpoint)
+                val reason = failureDescription(progress.failureClass)
+                val nextEndpoint = progress.nextEndpoint
+                val detail = when {
+                    nextEndpoint == null -> text(R.string.status_endpoint_failed, title, reason)
+                    nextEndpoint.id == progress.endpoint.id ->
+                        text(R.string.status_endpoint_failed_retrying, title, reason)
+                    else -> text(
+                        R.string.status_endpoint_failed_switching,
+                        title,
+                        reason,
+                        localizedEndpointTitle(nextEndpoint),
+                    )
+                }
+                stateMachine.connecting(
+                    progress.endpoint.id,
+                    title,
+                    detail,
+                    maxAttempts = stateMachine.snapshot.maxAttempts,
+                )
+                publishState()
+            }
+            is ConnectProgress.Backoff -> {
+                if (progress.delayMs > 0) {
+                    val seconds = ((progress.delayMs + 999L) / 1000L).toInt()
+                    stateMachine.connecting(
+                        endpointId ?: progress.nextEndpoint?.id ?: "unknown",
+                        stateMachine.snapshot.endpointTitle,
+                        text(R.string.status_waiting_retry, seconds),
+                        maxAttempts = stateMachine.snapshot.maxAttempts,
+                    )
+                    publishState()
+                }
+            }
+            is ConnectProgress.AttemptSucceeded -> Unit
+        }
+    }
+
+    private suspend fun monitorLoop(request: PendingTunnelStart, startGeneration: Int) {
+        var consecutiveFailures = 0
+        var reconnectRound = 0
+        while (true) {
+            delay(MonitorIntervalMs)
+            if (startGeneration != generation) return
+            val endpoint = connectedEndpoint ?: return
+            activeNetworkKey = networkIdentityProvider.currentNetworkKey()
+            val engineRunning = withContext(Dispatchers.IO) {
+                runCatching { engine.isRunning() }.getOrDefault(false)
+            }
+            val probe = if (engineRunning) {
+                withContext(Dispatchers.IO) { verifier.verifyOnce(MonitorProbeTimeoutMs) }
+            } else {
+                TunnelTrafficVerifier.Result(false)
+            }
+            if (engineRunning && probe.success) {
+                healthRepository.recordPassiveSuccess(endpoint.id, activeNetworkKey, probe.latencyMs)
+                if (consecutiveFailures > 0) {
+                    stateMachine.connected(
+                        endpoint.id,
+                        System.currentTimeMillis() / 1000L,
+                        localizedEndpointTitle(endpoint),
+                    )
+                    publishState()
+                }
+                consecutiveFailures = 0
+                continue
+            }
+
+            val failureClass = if (engineRunning) {
+                ConnectFailureClass.TunnelVerification
+            } else {
+                ConnectFailureClass.EngineCrash
+            }
+            healthRepository.recordPassiveFailure(endpoint.id, activeNetworkKey, failureClass)
+            consecutiveFailures++
+            if (!ReconnectPolicy.shouldReconnect(consecutiveFailures)) {
+                stateMachine.degraded(
+                    endpoint.id,
+                    localizedEndpointTitle(endpoint),
+                    text(R.string.status_connection_degraded),
+                )
+                publishState()
+                continue
+            }
+
+            consecutiveFailures = 0
+            reconnectRound++
+            stateMachine.reconnecting(
+                endpoint.id,
+                localizedEndpointTitle(endpoint),
+                text(R.string.status_reconnecting),
+            )
+            publishState()
+            delay(ReconnectPolicy.backoffMs(reconnectRound))
+            if (startGeneration != generation) return
+            val reconnectResult = runConnect(request, startGeneration, currentEndpointId = endpoint.id)
+            if (startGeneration != generation) return
+            when (reconnectResult) {
+                is ConnectRunResult.Success -> {
+                    connectedEndpoint = reconnectResult.endpoint
+                    endpointId = reconnectResult.endpoint.id
+                    stateMachine.connected(
+                        reconnectResult.endpoint.id,
+                        System.currentTimeMillis() / 1000L,
+                        localizedEndpointTitle(reconnectResult.endpoint),
+                    )
+                    publishState()
+                }
+                is ConnectRunResult.Failure -> {
+                    finishConnectFailure(reconnectResult, startGeneration)
+                    return
+                }
+                ConnectRunResult.NoEndpoints -> {
+                    finishNoEndpoints(startGeneration)
+                    return
+                }
+            }
+        }
+    }
+
+    private fun finishConnectFailure(result: ConnectRunResult.Failure, startGeneration: Int) {
+        if (startGeneration != generation) return
+        connectedEndpoint = null
+        val endpoint = result.endpoint
+        endpointId = endpoint?.id
+        val preserveBlackhole = tunnel != null && settingsStore.killSwitchEnabled()
+        if (preserveBlackhole) {
+            runCatching { engine.stop() }
+        } else {
+            closeTunnel()
+        }
+        val errorCode = when (result.failureClass) {
+            ConnectFailureClass.ConfigInvalid -> TunnelErrorCodes.EndpointConfigInvalid
+            ConnectFailureClass.VpnInterface -> TunnelErrorCodes.VpnEstablishFailed
+            ConnectFailureClass.EngineCrash -> TunnelErrorCodes.EngineStartFailed
+            ConnectFailureClass.TunnelVerification -> TunnelErrorCodes.TrafficCheckFailed
+            else -> TunnelErrorCodes.ConnectFailed
+        }
+        val title = endpoint?.let(::localizedEndpointTitle)
+        val detail = endpoint?.let {
+            text(R.string.status_endpoint_failed, title, failureDescription(result.failureClass))
+        }
+        stateMachine.failed(endpoint?.id, errorCode, title, result.failureClass, detail)
+        publishState()
+        if (!preserveBlackhole) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    private fun finishNoEndpoints(startGeneration: Int) {
+        if (startGeneration != generation) return
+        connectedEndpoint = null
+        closeTunnel()
+        stateMachine.failed(endpointId, TunnelErrorCodes.NoEndpoints)
+        publishState()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun text(resourceId: Int, vararg args: Any?): String =
+        localizedContext().getString(resourceId, *args)
+
+    private fun localizedContext(): Context {
+        val languageTag = VpnSettingsStore.languageTag(applicationContext) ?: return this
+        val locale = Locale.forLanguageTag(languageTag)
+        val configuration = Configuration(applicationContext.resources.configuration)
+        configuration.setLocale(locale)
+        configuration.setLayoutDirection(locale)
+        return createConfigurationContext(configuration)
+    }
+
+    private fun failureDescription(failureClass: ConnectFailureClass): String = text(
+        when (failureClass) {
+            ConnectFailureClass.ConnectRefused -> R.string.failure_connect_refused
+            ConnectFailureClass.ConnectTimeout -> R.string.failure_connect_timeout
+            ConnectFailureClass.NetworkUnreachable -> R.string.failure_network_unreachable
+            ConnectFailureClass.TlsHandshake -> R.string.failure_tls_handshake
+            ConnectFailureClass.TunnelVerification -> R.string.failure_tunnel_verification
+            ConnectFailureClass.EngineCrash -> R.string.failure_engine_crash
+            ConnectFailureClass.ConfigInvalid -> R.string.failure_config_invalid
+            ConnectFailureClass.VpnInterface -> R.string.failure_vpn_interface
+            ConnectFailureClass.Cancelled -> R.string.failure_cancelled
+            ConnectFailureClass.Unknown -> R.string.failure_unknown
+        },
+    )
+
+    private fun localizedEndpointTitle(endpoint: Endpoint): String = when (endpoint.title.lowercase()) {
+        "finland" -> text(R.string.endpoint_finland)
+        "moscow" -> text(R.string.endpoint_moscow)
+        else -> endpoint.title
     }
 
     private fun applySplitTunneling(builder: Builder) {
@@ -130,15 +413,23 @@ class PlexusVpnService : VpnService() {
 
     private fun stopTunnel() {
         generation++
+        connectJob?.cancel()
+        connectedEndpoint = null
         closeTunnel()
-        stateMachine.stopped(endpointId)
+        stateMachine.stopped(endpointId, stateMachine.snapshot.endpointTitle)
         publishState()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     private fun closeTunnel() {
-        runCatching { engine.stop() }
+        synchronized(tunnelLock) {
+            runCatching { engine.stop() }
+            closeInterfaceLocked()
+        }
+    }
+
+    private fun closeInterfaceLocked() {
         runCatching { tunnel?.close() }
         tunnel = null
     }
@@ -147,53 +438,123 @@ class PlexusVpnService : VpnService() {
         TunnelStateBus.publish(stateMachine.snapshot)
     }
 
-    private fun verifyTrafficAsync(startGeneration: Int) {
-        Thread {
-            val outcome = verifyTraffic()
-            mainHandler.post {
-                if (startGeneration != generation || tunnel == null) return@post
-                if (outcome != null) {
-                    stateMachine.connected(endpointId ?: "unknown", System.currentTimeMillis() / 1000)
-                    publishState()
-                    // Credential-free verification evidence only: no subscription URL,
-                    // endpoint address, peer id, config or response body.
-                    if (debugLogging) Log.i(ProofLogTag, "verification_https_status=$outcome")
-                } else {
-                    val preserveBlackhole = settingsStore.killSwitchEnabled()
-                    if (preserveBlackhole) {
-                        runCatching { engine.stop() }
-                    } else {
-                        closeTunnel()
-                    }
-                    stateMachine.failed(endpointId, TunnelErrorCodes.TrafficCheckFailed)
-                    publishState()
-                    if (debugLogging) Log.i(ProofLogTag, "verification_https_error")
-                    if (!preserveBlackhole) {
-                        stopForeground(STOP_FOREGROUND_REMOVE)
-                        stopSelf()
-                    }
+    private inner class AndroidTunnelOperations : TunnelOperations {
+        override suspend fun preflightConnect(endpoint: Endpoint, timeoutMs: Long): StageResult =
+            withContext(Dispatchers.IO) {
+                if (endpoint.server.isBlank() || endpoint.port !in 1..65535) {
+                    return@withContext StageResult(false, ConnectFailureClass.ConfigInvalid)
+                }
+                var socket: Socket? = null
+                try {
+                    socket = Socket()
+                    if (tunnel != null) protect(socket)
+                    socket.connect(InetSocketAddress(endpoint.server, endpoint.port), timeoutMs.toInt())
+                    StageResult(true)
+                } catch (error: Throwable) {
+                    StageResult(false, classifyNetworkFailure(error))
+                } finally {
+                    runCatching { socket?.close() }
                 }
             }
-        }.start()
+
+        override suspend fun startTunnel(endpoint: Endpoint, timeoutMs: Long): StageResult =
+            withContext(Dispatchers.IO) {
+                val clientConfig = runCatching { XrayConfigCompiler.clientConfig(endpoint) }.getOrElse {
+                    return@withContext StageResult(false, ConnectFailureClass.ConfigInvalid)
+                }
+                startEngineWithInterface(endpoint, clientConfig)
+            }
+
+        override suspend fun verifyTunnel(endpoint: Endpoint, timeoutMs: Long): StageResult =
+            withContext(Dispatchers.IO) {
+                val result = verifier.verify(timeoutMs, attempts = 2)
+                if (result.success && result.httpStatus != null) {
+                    // Credential-free verification evidence only: no subscription URL,
+                    // endpoint address, peer id, config or response body.
+                    if (debugLogging) Log.i(ProofLogTag, "verification_https_status=${result.httpStatus}")
+                } else if (!result.success) {
+                    if (debugLogging) Log.i(ProofLogTag, "verification_https_error")
+                }
+                StageResult(result.success, if (result.success) null else ConnectFailureClass.TunnelVerification, result.latencyMs)
+            }
+
+        override suspend fun teardownTunnel() {
+            synchronized(tunnelLock) {
+                runCatching { engine.stop() }
+                if (!settingsStore.killSwitchEnabled()) closeInterfaceLocked()
+            }
+        }
+
+        private fun startEngineWithInterface(endpoint: Endpoint, clientConfig: String): StageResult {
+            val reusedBlackhole = settingsStore.killSwitchEnabled() && tunnel != null
+            val first = runCatching {
+                val established = establishInterface()
+                val compiled = XrayConfigCompiler.androidTunConfig(clientConfig, established.fd)
+                engine.start(EngineStartRequest(compiled) { fd -> protect(fd) })
+            }
+            if (first.isSuccess) return StageResult(true)
+            if (!reusedBlackhole) return StageResult(false, classifyEngineFailure(first.exceptionOrNull()))
+
+            closeTunnel()
+            val second = runCatching {
+                val established = establishInterface()
+                val compiled = XrayConfigCompiler.androidTunConfig(clientConfig, established.fd)
+                engine.start(EngineStartRequest(compiled) { fd -> protect(fd) })
+            }
+            return if (second.isSuccess) {
+                StageResult(true)
+            } else {
+                StageResult(false, classifyEngineFailure(second.exceptionOrNull()))
+            }
+        }
+
+        private fun establishInterface(): ParcelFileDescriptor = synchronized(tunnelLock) {
+            if (settingsStore.killSwitchEnabled() && tunnel != null) return@synchronized tunnel!!
+            closeInterfaceLocked()
+            val builder = Builder()
+                .setSession(text(R.string.app_name))
+                .setMtu(1500)
+                .addAddress("10.0.0.2", 32)
+                .addAddress("fd00::2", 128)
+                .addDnsServer("1.1.1.1")
+                .addRoute("0.0.0.0", 0)
+                .addRoute("::", 0)
+            applySplitTunneling(builder)
+            val established = builder.establish() ?: throw IllegalStateException("vpn interface unavailable")
+            tunnel = established
+            TunnelStateBus.hardLockdownEnabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                isLockdownEnabled
+            } else {
+                null
+            }
+            established
+        }
     }
 
-    private fun verifyTraffic(): Int? {
-        repeat(2) { attempt ->
-            if (attempt > 0) Thread.sleep(1_000)
-            val outcome = runCatching {
-                val connection = URL("https://www.cloudflare.com/cdn-cgi/trace").openConnection() as HttpURLConnection
-                connection.connectTimeout = 5_000
-                connection.readTimeout = 8_000
-                connection.setRequestProperty("User-Agent", "plexus-vpn-android/0.1")
-                try {
-                    connection.responseCode
-                } finally {
-                    connection.disconnect()
-                }
-            }.getOrNull()
-            if (outcome != null && outcome in 200..399) return outcome
+    private fun classifyNetworkFailure(error: Throwable): ConnectFailureClass = when (error) {
+        is SocketTimeoutException -> ConnectFailureClass.ConnectTimeout
+        is UnknownHostException, is NoRouteToHostException -> ConnectFailureClass.NetworkUnreachable
+        is ConnectException -> {
+            val classified = ConnectFailureClassifier.classifyMessage(error.message)
+            if (classified == ConnectFailureClass.Unknown) ConnectFailureClass.ConnectRefused else classified
         }
-        return null
+        is SSLHandshakeException -> ConnectFailureClass.TlsHandshake
+        else -> {
+            val classified = ConnectFailureClassifier.classifyMessage(error.message)
+            if (classified == ConnectFailureClass.Unknown) ConnectFailureClass.ConnectTimeout else classified
+        }
+    }
+
+    private fun classifyEngineFailure(error: Throwable?): ConnectFailureClass {
+        val classified = ConnectFailureClassifier.classifyMessage(error?.message)
+        return when (classified) {
+            ConnectFailureClass.TlsHandshake,
+            ConnectFailureClass.ConnectRefused,
+            ConnectFailureClass.ConnectTimeout,
+            ConnectFailureClass.NetworkUnreachable,
+            -> classified
+            else -> ConnectFailureClass.EngineCrash
+        }
     }
 
     private fun notification(): Notification {
@@ -202,7 +563,7 @@ class PlexusVpnService : VpnService() {
             manager.createNotificationChannel(
                 NotificationChannel(
                     NotificationChannelId,
-                    getString(R.string.notification_channel_name),
+                    text(R.string.notification_channel_name),
                     NotificationManager.IMPORTANCE_LOW,
                 ),
             )
@@ -213,8 +574,8 @@ class PlexusVpnService : VpnService() {
             Notification.Builder(this)
         }
         return builder
-            .setContentTitle(getString(R.string.app_name))
-            .setContentText(getString(R.string.notification_text))
+            .setContentTitle(text(R.string.app_name))
+            .setContentText(text(R.string.notification_text))
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setOngoing(true)
             .build()
@@ -227,5 +588,7 @@ class PlexusVpnService : VpnService() {
         private const val NotificationChannelId = "vpn-status"
         private const val ProofLogTag = "PlexusVpnProof"
         private const val SplitTunnelRestartDebounceMs = 750L
+        private const val MonitorIntervalMs = 15_000L
+        private const val MonitorProbeTimeoutMs = 5_000L
     }
 }

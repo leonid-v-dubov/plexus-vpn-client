@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import ing.plexus.vpn.core.domain.Endpoint
+import ing.plexus.vpn.core.domain.EndpointRouteClass
 import ing.plexus.vpn.core.domain.QuotaSnapshot
 import ing.plexus.vpn.core.domain.SubscriptionSnapshot
 import ing.plexus.vpn.core.domain.TransportProtocol
@@ -119,6 +120,7 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore {
                     putNullable("path", endpoint.path)
                     putNullable("hostHeader", endpoint.hostHeader)
                     putNullable("packetEncoding", endpoint.packetEncoding)
+                    put("routeClass", endpoint.routeClass.name)
                 })
             }
         })
@@ -150,6 +152,8 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore {
                 path = item.optNullableString("path"),
                 hostHeader = item.optNullableString("hostHeader"),
                 packetEncoding = item.optNullableString("packetEncoding"),
+                routeClass = runCatching { EndpointRouteClass.valueOf(item.optString("routeClass")) }
+                    .getOrDefault(EndpointRouteClass.Unknown),
             )
         }
         return SubscriptionSnapshot(
