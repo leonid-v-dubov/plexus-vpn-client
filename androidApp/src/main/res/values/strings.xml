@@ -94,4 +94,9 @@
     <string name="settings_account">Account</string>
     <string name="delete_account">Delete account</string>
     <string name="delete_account_summary">Opens the secure Plexus deletion page</string>
+    <string name="vpn_disclosure_title">VPN connection disclosure</string>
+    <string name="vpn_disclosure_body">Plexus VPN uses Android VpnService to create an encrypted device-level tunnel to the VPN endpoint you select. Your network traffic is proxied through user-managed Plexus servers so it can reach the internet through that endpoint. The app does not collect telemetry, browsing history or personal data and does not share traffic data with third parties. Android will next ask for VPN permission.</string>
+    <string name="vpn_disclosure_continue">Continue</string>
+    <string name="vpn_disclosure_not_now">Not now</string>
+    <string name="privacy_policy">Privacy policy</string>
 </resources>

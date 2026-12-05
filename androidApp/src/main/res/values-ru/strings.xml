@@ -96,4 +96,9 @@
     <string name="settings_account">Аккаунт</string>
     <string name="delete_account">Удалить аккаунт</string>
     <string name="delete_account_summary">Открывает защищённую страницу удаления Plexus</string>
+    <string name="vpn_disclosure_title">Уведомление о VPN-подключении</string>
+    <string name="vpn_disclosure_body">Plexus VPN использует Android VpnService, чтобы создать зашифрованный туннель уровня устройства до выбранной вами точки подключения VPN. Ваш сетевой трафик проходит через управляемые пользователем серверы Plexus и выходит в интернет через эту точку подключения. Приложение не собирает телеметрию, историю просмотров или персональные данные и не передаёт данные трафика третьим лицам. Далее Android запросит разрешение на VPN.</string>
+    <string name="vpn_disclosure_continue">Продолжить</string>
+    <string name="vpn_disclosure_not_now">Не сейчас</string>
+    <string name="privacy_policy">Политика конфиденциальности</string>
 </resources>

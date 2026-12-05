@@ -1,7 +1,24 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     kotlin("plugin.compose")
 }
+
+val localProperties = Properties()
+val localPropertiesFile = rootProject.file("local.properties")
+if (localPropertiesFile.exists()) {
+    localPropertiesFile.inputStream().use { localProperties.load(it) }
+}
+
+fun signingValue(environmentName: String, propertyName: String): String? =
+    System.getenv(environmentName)?.takeIf { it.isNotBlank() }
+        ?: localProperties.getProperty(propertyName)?.takeIf { it.isNotBlank() }
+
+val uploadStoreFile = signingValue("PLEXUS_VPN_UPLOAD_STORE_FILE", "plexus.vpn.uploadStoreFile")
+val uploadStorePassword = signingValue("PLEXUS_VPN_UPLOAD_STORE_PASSWORD", "plexus.vpn.uploadStorePassword")
+val uploadKeyAlias = signingValue("PLEXUS_VPN_UPLOAD_KEY_ALIAS", "plexus.vpn.uploadKeyAlias")
+val uploadKeyPassword = signingValue("PLEXUS_VPN_UPLOAD_KEY_PASSWORD", "plexus.vpn.uploadKeyPassword")
 
 android {
     namespace = "ing.plexus.vpn"
@@ -16,7 +33,43 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 1
-        versionName = "0.1.0-proof"
+        versionName = "0.1.0"
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("play") {
+            dimension = "distribution"
+        }
+        create("full") {
+            dimension = "distribution"
+            versionNameSuffix = "-full"
+        }
+    }
+
+    signingConfigs {
+        if (!uploadStoreFile.isNullOrBlank() && !uploadStorePassword.isNullOrBlank() && !uploadKeyAlias.isNullOrBlank() && !uploadKeyPassword.isNullOrBlank()) {
+            create("upload") {
+                storeFile = file(uploadStoreFile)
+                storePassword = uploadStorePassword
+                keyAlias = uploadKeyAlias
+                keyPassword = uploadKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            isShrinkResources = false
+            signingConfig = signingConfigs.findByName("upload")
+        }
+    }
+
+    bundle {
+        language {
+            enableSplit = false
+        }
     }
 
     buildFeatures {
@@ -30,7 +83,7 @@ android {
 
     packaging {
         jniLibs {
-            useLegacyPackaging = true
+            useLegacyPackaging = false
         }
     }
 }

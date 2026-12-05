@@ -15,6 +15,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -76,6 +81,7 @@ class MainActivity : ComponentActivity() {
     private var settingsVisible by mutableStateOf(false)
     private var settingsPage by mutableStateOf(SettingsPage.Home)
     private var settingsState by mutableStateOf(VpnSettingsUiState())
+    private var showVpnDisclosure by mutableStateOf(false)
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val vpnConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -319,6 +325,34 @@ class MainActivity : ComponentActivity() {
                         },
                     )
                 }
+                if (showVpnDisclosure) {
+                    AlertDialog(
+                        onDismissRequest = { showVpnDisclosure = false },
+                        title = { Text(stringResource(R.string.vpn_disclosure_title)) },
+                        text = {
+                            Column {
+                                Text(stringResource(R.string.vpn_disclosure_body))
+                                TextButton(onClick = ::openPrivacyPolicy) {
+                                    Text(stringResource(R.string.privacy_policy))
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            Button(onClick = {
+                                acceptVpnDisclosure()
+                                showVpnDisclosure = false
+                                beginVpnConsent()
+                            }) {
+                                Text(stringResource(R.string.vpn_disclosure_continue))
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showVpnDisclosure = false }) {
+                                Text(stringResource(R.string.vpn_disclosure_not_now))
+                            }
+                        },
+                    )
+                }
             }
         }
         val installed = subscription
@@ -489,10 +523,32 @@ class MainActivity : ComponentActivity() {
                     errorMessage = connectErrorText(TunnelErrorCodes.NoEndpoints)
                     return
                 }
-                val consent = VpnService.prepare(this)
-                if (consent == null) connectTunnel() else vpnConsent.launch(consent)
+                if (!vpnDisclosureAccepted()) {
+                    showVpnDisclosure = true
+                } else {
+                    beginVpnConsent()
+                }
             }
         }
+    }
+
+    private fun beginVpnConsent() {
+        val consent = VpnService.prepare(this)
+        if (consent == null) connectTunnel() else vpnConsent.launch(consent)
+    }
+
+    private fun vpnDisclosureAccepted(): Boolean =
+        getSharedPreferences(PolicyPrefsName, MODE_PRIVATE).getBoolean(VpnDisclosureAcceptedKey, false)
+
+    private fun acceptVpnDisclosure() {
+        getSharedPreferences(PolicyPrefsName, MODE_PRIVATE)
+            .edit()
+            .putBoolean(VpnDisclosureAcceptedKey, true)
+            .apply()
+    }
+
+    private fun openPrivacyPolicy() {
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PrivacyPolicyUrl)))
     }
 
     private fun connectTunnel() {
@@ -578,5 +634,8 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val StateSettingsVisible = "settings_visible"
         private const val StateSettingsPage = "settings_page"
+        private const val PolicyPrefsName = "policy-prefs"
+        private const val VpnDisclosureAcceptedKey = "vpn-disclosure-accepted"
+        private const val PrivacyPolicyUrl = "https://vpn.plexus.ing/datenschutz"
     }
 }
