@@ -1,6 +1,7 @@
 package ing.plexus.vpn.core.subscription
 
 import ing.plexus.vpn.core.domain.Endpoint
+import ing.plexus.vpn.core.domain.EndpointRouteClass
 import ing.plexus.vpn.core.domain.TransportProtocol
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -104,7 +105,20 @@ object LegacySubscriptionParser {
             path = path,
             hostHeader = hostHeader,
             packetEncoding = packetEncoding,
+            routeClass = routeClass(fragment, protocol),
         )
+    }
+
+    private fun routeClass(fragment: String, protocol: TransportProtocol): EndpointRouteClass {
+        val decoded = percentDecode(fragment).lowercase()
+        return when {
+            "msk" in decoded || "moscow" in decoded || "ru-exit" in decoded ||
+                ((decoded.startsWith("plexus-vless") || decoded.startsWith("plexus-vpn")) && "exit" in decoded) ->
+                EndpointRouteClass.MskRelay
+            protocol == TransportProtocol.VlessXhttp || decoded.startsWith("plexus-cf") -> EndpointRouteClass.XhttpFallback
+            protocol == TransportProtocol.VlessReality || protocol == TransportProtocol.VlessTls -> EndpointRouteClass.Direct
+            else -> EndpointRouteClass.Unknown
+        }
     }
 
     /** The server-supplied fragment is user-facing, while legacy fallback tags

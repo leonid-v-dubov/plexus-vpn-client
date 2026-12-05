@@ -30,18 +30,22 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.core.view.WindowInsetsControllerCompat
 import ing.plexus.vpn.api.AndroidSubscriptionTransport
 import ing.plexus.vpn.core.api.SubscriptionApi
-import ing.plexus.vpn.core.config.XrayConfigCompiler
+import ing.plexus.vpn.core.control.ConnectFailureClass
 import ing.plexus.vpn.core.control.ConnectionPhase
 import ing.plexus.vpn.core.control.ConnectionSnapshot
 import ing.plexus.vpn.core.control.ConnectionStateMachine
+import ing.plexus.vpn.core.control.EndpointHealthRecord
 import ing.plexus.vpn.core.domain.Endpoint
+import ing.plexus.vpn.core.domain.EndpointRouteClass
 import ing.plexus.vpn.core.domain.SubscriptionSnapshot
 import ing.plexus.vpn.core.domain.TransportProtocol
 import ing.plexus.vpn.core.subscription.LegacySubscriptionRepository
 import ing.plexus.vpn.core.subscription.SubscriptionError
+import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
 import ing.plexus.vpn.platform.AndroidCapabilityMatrix
 import ing.plexus.vpn.settings.VpnSettingsStore
 import ing.plexus.vpn.storage.EncryptedSubscriptionStore
+import ing.plexus.vpn.storage.JsonlEndpointHealthStore
 import ing.plexus.vpn.ui.ConnectScreenStrings
 import ing.plexus.vpn.ui.MainConnectScreen
 import ing.plexus.vpn.ui.PlexusLanguage
@@ -71,8 +75,11 @@ class MainActivity : ComponentActivity() {
     private val stateMachine = ConnectionStateMachine()
     private lateinit var repository: LegacySubscriptionRepository
     private lateinit var settingsStore: VpnSettingsStore
+    private lateinit var healthStore: JsonlEndpointHealthStore
+    private lateinit var networkIdentityProvider: AndroidNetworkIdentityProvider
     private var snapshot by mutableStateOf(ConnectionSnapshot())
     private var subscription by mutableStateOf<SubscriptionSnapshot?>(null)
+    private var healthRecords by mutableStateOf<List<EndpointHealthRecord>>(emptyList())
     private var errorMessage by mutableStateOf<String?>(null)
     private var showSubscriptionInput by mutableStateOf(true)
     private var importingSubscription by mutableStateOf(false)
@@ -120,6 +127,9 @@ class MainActivity : ComponentActivity() {
             window.isNavigationBarContrastEnforced = false
         }
         settingsStore = VpnSettingsStore(applicationContext)
+        healthStore = JsonlEndpointHealthStore(applicationContext)
+        networkIdentityProvider = AndroidNetworkIdentityProvider(applicationContext)
+        healthRecords = healthStore.load()
         settingsState = settingsStore.load()
         applySystemBarAppearance(settingsState.themeMode)
         loadSplitTunnelApps()
@@ -135,13 +145,14 @@ class MainActivity : ComponentActivity() {
         TunnelStateBus.listener = { serviceSnapshot ->
             mainHandler.post {
                 snapshot = serviceSnapshot
+                healthRecords = healthStore.load()
                 settingsState = settingsState.copy(
                     tunnelActive = serviceSnapshot.phase.isTunnelActive(),
                     hardLockdownEnabled = TunnelStateBus.hardLockdownEnabled,
                 )
                 when (serviceSnapshot.phase) {
                     ConnectionPhase.Connected -> errorMessage = null
-                    ConnectionPhase.Error -> errorMessage = connectErrorText(serviceSnapshot.error)
+                    ConnectionPhase.Error -> errorMessage = connectErrorText(serviceSnapshot.error, serviceSnapshot.failureClass)
                     else -> Unit
                 }
             }
@@ -162,12 +173,21 @@ class MainActivity : ComponentActivity() {
             val refreshFailedTemplate = stringResource(R.string.refresh_failed)
             val refreshReason = refreshError?.let { stringResource(subscriptionErrorResource(it)) }
             val currentSubscription = subscription
+            val networkKey = networkIdentityProvider.currentNetworkKey()
+            val healthByEndpoint = healthRecords
+                .filter { it.networkKey == networkKey }
+                .associateBy { it.endpointId }
             val displayEndpoints = currentSubscription?.endpoints.orEmpty().map { endpoint ->
-                when (endpoint.title.lowercase()) {
+                val localized = when (endpoint.title.lowercase()) {
                     "finland" -> endpoint.copy(title = finland)
                     "moscow" -> endpoint.copy(title = moscow)
                     else -> endpoint
                 }
+                val health = healthByEndpoint[endpoint.id]
+                localized.copy(
+                    health = health?.displayHealth(10) ?: localized.health,
+                    latencyMs = health?.lastLatencyMs?.toInt() ?: localized.latencyMs,
+                )
             }
             val usedBytes = currentSubscription?.quota?.usedBytes
             val totalBytes = currentSubscription?.quota?.totalBytes
@@ -187,6 +207,7 @@ class MainActivity : ComponentActivity() {
                 connect = stringResource(R.string.connect),
                 connecting = stringResource(R.string.connecting),
                 connected = stringResource(R.string.connected),
+                degraded = stringResource(R.string.degraded),
                 stop = stringResource(R.string.stop),
                 disconnected = stringResource(R.string.disconnected),
                 connectionFailed = stringResource(R.string.connection_failed),
@@ -194,6 +215,9 @@ class MainActivity : ComponentActivity() {
                 endpointSummaryXhttp = stringResource(R.string.endpoint_summary_xhttp),
                 endpointUnsupported = stringResource(R.string.endpoint_unsupported),
                 healthUnknown = stringResource(R.string.health_unknown),
+                healthGood = stringResource(R.string.health_good),
+                healthDegraded = stringResource(R.string.health_degraded),
+                healthDown = stringResource(R.string.health_down),
                 latencyUnknown = stringResource(R.string.latency_unknown),
                 quotaUnavailable = stringResource(R.string.quota_unavailable),
                 endpointsTitle = stringResource(R.string.endpoints_title),
@@ -512,7 +536,12 @@ class MainActivity : ComponentActivity() {
 
     private fun toggleTunnel() {
         when (snapshot.phase) {
-            ConnectionPhase.Connected, ConnectionPhase.Connecting, ConnectionPhase.Reconnecting -> {
+            ConnectionPhase.Connected,
+            ConnectionPhase.Connecting,
+            ConnectionPhase.Degraded,
+            ConnectionPhase.Reconnecting,
+            ConnectionPhase.Selecting,
+            -> {
                 startService(Intent(this, PlexusVpnService::class.java).setAction(PlexusVpnService.ActionStop))
             }
             else -> {
@@ -552,36 +581,55 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun connectTunnel() {
+        val current = subscription
         val endpoint = selectedEndpoint()
-        if (endpoint == null || endpoint.protocol == TransportProtocol.Unsupported) {
+        val usableEndpoints = current?.endpoints.orEmpty().filter { it.protocol != TransportProtocol.Unsupported }
+        if (endpoint == null || endpoint.protocol == TransportProtocol.Unsupported || usableEndpoints.isEmpty()) {
             stateMachine.failed(endpoint?.id, TunnelErrorCodes.NoEndpoints)
             snapshot = stateMachine.snapshot
             errorMessage = connectErrorText(TunnelErrorCodes.NoEndpoints)
             return
         }
-        stateMachine.connecting(endpoint.id)
+        stateMachine.connecting(endpoint.id, endpoint.title)
         snapshot = stateMachine.snapshot
         errorMessage = null
-        scope.launch {
-            val failure = withContext(Dispatchers.IO) {
-                runCatching {
-                    val clientConfig = XrayConfigCompiler.clientConfig(endpoint)
-                    TunnelRuntime.pendingStart = PendingTunnelStart(endpoint.id, clientConfig)
-                }
-            }.exceptionOrNull()
-            if (failure != null) {
-                stateMachine.failed(endpoint.id, TunnelErrorCodes.EndpointConfigInvalid)
-                snapshot = stateMachine.snapshot
-                errorMessage = connectErrorText(TunnelErrorCodes.EndpointConfigInvalid)
-                return@launch
-            }
-            val intent = Intent(this@MainActivity, PlexusVpnService::class.java).setAction(PlexusVpnService.ActionStart)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(intent)
-            } else {
-                startService(intent)
-            }
+        val (preferredEndpointId, orderedEndpoints) = debugEndpointInjection(endpoint, usableEndpoints)
+        TunnelRuntime.pendingStart = PendingTunnelStart(
+            preferredEndpointId = preferredEndpointId,
+            endpoints = orderedEndpoints,
+        )
+        val intent = Intent(this@MainActivity, PlexusVpnService::class.java).setAction(PlexusVpnService.ActionStart)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(intent)
+        } else {
+            startService(intent)
         }
+    }
+
+    /** Debug-only validation hook for control-plane failover proof. The file
+     * carries only host:port for a synthetic unreachable endpoint; the real
+     * endpoint supplies the confidential transport shape in memory and is never
+     * written back to disk. Release builds ignore the hook completely. */
+    private fun debugEndpointInjection(
+        selected: Endpoint,
+        usableEndpoints: List<Endpoint>,
+    ): Pair<String, List<Endpoint>> {
+        val debuggable = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+        if (!debuggable) return selected.id to usableEndpoints
+        val spec = runCatching {
+            File(filesDir, DebugEndpointInjectionFile).takeIf { it.exists() }?.readText()?.trim()
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: return selected.id to usableEndpoints
+        val host = spec.substringBeforeLast(':').takeIf { it.isNotBlank() } ?: return selected.id to usableEndpoints
+        val port = spec.substringAfterLast(':', "").toIntOrNull()?.takeIf { it in 1..65535 }
+            ?: return selected.id to usableEndpoints
+        val injected = selected.copy(
+            id = "debug-unreachable-$host-$port",
+            title = "Debug unreachable",
+            server = host,
+            port = port,
+            routeClass = EndpointRouteClass.MskRelay,
+        )
+        return injected.id to listOf(injected) + usableEndpoints
     }
 
     private fun subscriptionErrorResource(error: SubscriptionError): Int = when (error) {
@@ -600,14 +648,20 @@ class MainActivity : ComponentActivity() {
     private fun subscriptionErrorText(error: SubscriptionError?): String =
         getString(subscriptionErrorResource(error ?: SubscriptionError.InvalidSubscription))
 
-    private fun connectErrorText(code: String?): String = getString(
-        when (code) {
-            TunnelErrorCodes.VpnConsentDenied -> R.string.error_vpn_consent
-            TunnelErrorCodes.NoEndpoints -> R.string.error_no_endpoints
-            TunnelErrorCodes.EndpointConfigInvalid, TunnelErrorCodes.MissingClientConfig -> R.string.error_endpoint_config
-            TunnelErrorCodes.VpnEstablishFailed -> R.string.error_vpn_establish
-            TunnelErrorCodes.EngineStartFailed -> R.string.error_engine_start
-            TunnelErrorCodes.TrafficCheckFailed -> R.string.error_traffic_check
+    private fun connectErrorText(code: String?, failureClass: ConnectFailureClass? = null): String = getString(
+        when {
+            code == TunnelErrorCodes.VpnConsentDenied -> R.string.error_vpn_consent
+            code == TunnelErrorCodes.NoEndpoints -> R.string.error_no_endpoints
+            failureClass == ConnectFailureClass.ConnectRefused -> R.string.error_endpoint_refused
+            failureClass == ConnectFailureClass.ConnectTimeout -> R.string.error_endpoint_timeout
+            failureClass == ConnectFailureClass.NetworkUnreachable -> R.string.error_endpoint_unreachable
+            failureClass == ConnectFailureClass.TlsHandshake -> R.string.error_tls_handshake
+            failureClass == ConnectFailureClass.EngineCrash -> R.string.error_engine_start
+            failureClass == ConnectFailureClass.TunnelVerification -> R.string.error_traffic_check
+            code == TunnelErrorCodes.EndpointConfigInvalid || code == TunnelErrorCodes.MissingClientConfig -> R.string.error_endpoint_config
+            code == TunnelErrorCodes.VpnEstablishFailed -> R.string.error_vpn_establish
+            code == TunnelErrorCodes.EngineStartFailed -> R.string.error_engine_start
+            code == TunnelErrorCodes.TrafficCheckFailed -> R.string.error_traffic_check
             else -> R.string.error_unexpected
         },
     )
@@ -627,6 +681,7 @@ class MainActivity : ComponentActivity() {
         ConnectionPhase.Connected,
         ConnectionPhase.Degraded,
         ConnectionPhase.Reconnecting,
+        ConnectionPhase.Selecting,
         -> true
         else -> false
     }
@@ -634,6 +689,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val StateSettingsVisible = "settings_visible"
         private const val StateSettingsPage = "settings_page"
+        private const val DebugEndpointInjectionFile = "control-plane-test-endpoint.txt"
         private const val PolicyPrefsName = "policy-prefs"
         private const val VpnDisclosureAcceptedKey = "vpn-disclosure-accepted"
         private const val PrivacyPolicyUrl = "https://vpn.plexus.ing/datenschutz"

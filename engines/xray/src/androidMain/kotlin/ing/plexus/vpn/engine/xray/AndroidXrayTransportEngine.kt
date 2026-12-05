@@ -36,7 +36,15 @@ class AndroidXrayTransportEngine : TransportEngine {
         }
     }
 
-    override fun isRunning(): Boolean = running
+    override fun isRunning(): Boolean {
+        if (!running) return false
+        val state = runCatching {
+            val response = invoke("getXrayState", "{}")
+            response.optJSONObject("data")?.optBoolean("running")
+        }.getOrNull()
+        if (state == false) running = false
+        return state ?: running
+    }
 
     private fun stopLocked() {
         runCatching { invoke("stopXray", "{}") }
