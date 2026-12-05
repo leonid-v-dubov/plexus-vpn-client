@@ -93,4 +93,7 @@
     <string name="kill_switch_active_short">Kill switch включён</string>
     <string name="notification_channel_name">Статус VPN</string>
     <string name="notification_text">Туннель Plexus VPN активен</string>
+    <string name="settings_account">Аккаунт</string>
+    <string name="delete_account">Удалить аккаунт</string>
+    <string name="delete_account_summary">Открывает защищённую страницу удаления Plexus</string>
 </resources>
