@@ -32,3 +32,8 @@ Requirements: JDK 21, Android SDK with the API 37.1 minor platform. The Android 
 ## Privacy posture
 
 No analytics or telemetry dependencies are permitted. Diagnostics are local-only and must never contain credential material, subscription URLs, endpoint secrets or user traffic metadata.
+
+## License
+
+GPL-3.0-only — see [LICENSE](LICENSE). Bundled third-party components keep
+their own licenses: libXray/xray-core is MPL-2.0 (xtls).
