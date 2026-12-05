@@ -17,7 +17,7 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
 
     fun googleClientId(): String? {
         val json = request("GET", "/api/auth/providers", null, csrf = false) ?: return null
-        return JSONObject(json).optString("googleClientId").ifBlank { null }
+        return runCatching { JSONObject(json).optString("googleClientId").ifBlank { null } }.getOrNull()
     }
 
     fun login(email: String, password: String): Boolean {
@@ -34,8 +34,8 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
 
     fun provision(): String? {
         csrf()
-        val response = request("POST", "/api/vpn/provision", "{}", csrf = true) ?: return null
-        return JSONObject(response).optString("subscriptionUrl").ifBlank { null }
+        val response = request("POST", "/api/vpn/provision", "{\"aup\":true}", csrf = true) ?: return null
+        return runCatching { JSONObject(response).optString("subscriptionUrl").ifBlank { null } }.getOrNull()
     }
 
     fun logout() {
@@ -77,6 +77,8 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
         connection.setRequestProperty("Accept", "application/json")
         connection.setRequestProperty("User-Agent", "plexus-vpn-android/0.2")
         val cookieHeader = cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        // vpn.plexus.ing and ru.vpn.plexus.ing are two names of the same first-party
+        // product surface; carrying the session across the mirror is deliberate.
         if (cookieHeader.isNotBlank()) connection.setRequestProperty("Cookie", cookieHeader)
         if (csrf) cookies["XSRF-TOKEN"]?.let { connection.setRequestProperty("X-XSRF-TOKEN", it) }
         if (body != null) {
@@ -86,6 +88,10 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
         }
         val code = connection.responseCode
         captureCookies(connection)
+        if (code >= 500) {
+            connection.disconnect()
+            throw IOException("vpn host unavailable: $code")
+        }
         if (code !in 200..299) {
             connection.disconnect()
             return null
@@ -96,7 +102,9 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
     }
 
     private fun captureCookies(connection: HttpURLConnection) {
-        val values = connection.headerFields?.get("Set-Cookie").orEmpty()
+        val values = connection.headerFields.orEmpty()
+            .filterKeys { it.equals("Set-Cookie", ignoreCase = true) }
+            .values.flatten()
         var changed = false
         val next = cookies.toMutableMap()
         values.forEach { header ->

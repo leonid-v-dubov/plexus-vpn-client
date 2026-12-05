@@ -15,6 +15,15 @@ do not erode those boundaries inside this repository.
 
 ## Android subscription flow
 
+- First-run sign-in lives in `androidApp/auth`: Google Credential Manager plus
+  email/password against the same-origin `vpn.*`/`ru.vpn.*` auth rows, then the
+  server-side `/api/vpn/provision` bootstrap. The UI must require explicit Terms
+  acceptance before either path because provisioning sends `{"aup":true}` as
+  abuse-handling evidence. Session cookies are credential material: only
+  `EncryptedAuthStore` may persist them, with the same Android Keystore AES-GCM
+  discipline as subscription snapshots. A total tunnel failure triggers the
+  rate-limited subscription refresh loop in `MainActivity` because throttle-lane
+  changes invalidate cached endpoint ports.
 - Subscription URLs, endpoint UUIDs and cached transport parameters are credential
   material. Only `EncryptedSubscriptionStore` may persist subscription snapshots;
   it uses a non-exportable Android Keystore AES-GCM key with randomized encryption.
