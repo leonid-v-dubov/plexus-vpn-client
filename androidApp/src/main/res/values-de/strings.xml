@@ -159,4 +159,19 @@
     <string name="show_password">Passwort anzeigen</string>
     <string name="hide_password">Verbergen</string>
     <string name="sign_in_no_account">Noch kein Konto?</string>
+    <string name="register_title">Konto erstellen</string>
+    <string name="register_name">Anzeigename</string>
+    <string name="register_handle">Handle (optional)</string>
+    <string name="register_repeat">Passwort wiederholen</string>
+    <string name="register_pw_policy">Mindestens 10 Zeichen: Buchstaben plus Ziffern oder Symbole.</string>
+    <string name="register_pw_mismatch">Die Passwörter stimmen nicht überein.</string>
+    <string name="register_consent_prefix">Ich akzeptiere die</string>
+    <string name="register_terms">Nutzungsbedingungen</string>
+    <string name="register_and">und</string>
+    <string name="register_privacy">Datenschutzerklärung</string>
+    <string name="register_sent_title">Posteingang prüfen</string>
+    <string name="register_sent_body">Wenn diese Adresse verwendet werden kann, ist eine Registrierungs-E-Mail unterwegs. Bestätige die Adresse und melde dich dann an.</string>
+    <string name="register_failed">Die Anfrage konnte nicht abgeschlossen werden. Bitte versuche es erneut.</string>
+    <string name="register_progress">Konto wird abgesichert…</string>
+    <string name="back_to_sign_in">Zurück zur Anmeldung</string>
 </resources>

@@ -159,4 +159,19 @@
     <string name="show_password">Show password</string>
     <string name="hide_password">Hide</string>
     <string name="sign_in_no_account">No account?</string>
+    <string name="register_title">Create account</string>
+    <string name="register_name">Display name</string>
+    <string name="register_handle">Handle (optional)</string>
+    <string name="register_repeat">Repeat password</string>
+    <string name="register_pw_policy">At least 10 characters with letters plus digits or symbols.</string>
+    <string name="register_pw_mismatch">The passwords do not match.</string>
+    <string name="register_consent_prefix">I agree to the</string>
+    <string name="register_terms">Terms of Use</string>
+    <string name="register_and">and</string>
+    <string name="register_privacy">Privacy Policy</string>
+    <string name="register_sent_title">Check your email</string>
+    <string name="register_sent_body">If this address can be used, a registration email is on its way. Confirm the address, then sign in.</string>
+    <string name="register_failed">The request could not be completed. Please try again.</string>
+    <string name="register_progress">Securing your account…</string>
+    <string name="back_to_sign_in">Back to sign in</string>
 </resources>

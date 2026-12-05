@@ -38,6 +38,25 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
         return runCatching { JSONObject(response).optString("subscriptionUrl").ifBlank { null } }.getOrNull()
     }
 
+    fun altchaChallenge(): String? {
+        return request("GET", "/api/altcha/challenge", null, csrf = false)
+    }
+
+    /** Registers a new central account. The server answers uniformly to avoid
+     * account enumeration, so success only means the verification email is on
+     * its way — the user still confirms the address before the first sign-in. */
+    fun register(email: String, password: String, name: String, handle: String, altchaPayload: String): Boolean {
+        csrf()
+        val body = JSONObject()
+            .put("email", email)
+            .put("password", password)
+            .put("name", name)
+            .put("handle", handle)
+            .put("altcha", altchaPayload)
+            .toString()
+        return request("POST", "/api/auth/registration", body, csrf = true) != null
+    }
+
     fun logout() {
         csrf()
         request("POST", "/api/auth/logout", "{}", csrf = true)
