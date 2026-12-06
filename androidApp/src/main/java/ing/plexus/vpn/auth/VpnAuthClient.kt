@@ -5,42 +5,45 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** Small same-origin client for the vpn.* auth/provisioning surface. Uses platform
- * TLS validation and never follows redirects: login responses must not be replayed
- * to a redirect-chosen host. */
+/** Small client for the machine-API host family (api.plexus.ing): sign-in and
+ * provisioning rows live there so the vpn.* web host can ride the Cloudflare proxy.
+ * Uses platform TLS validation and never follows redirects: login responses must
+ * not be replayed to a redirect-chosen host. The edge rewrites the bare product
+ * namespaces onto the backend rows: /auth/... is central auth, /vpn/... the core's
+ * client API. */
 class VpnAuthClient(private val store: EncryptedAuthStore) {
-    private val hosts = listOf("https://vpn.plexus.ing", "https://ru.vpn.plexus.ing")
+    private val hosts = listOf("https://api.plexus.ing", "https://ru.api.plexus.ing")
     @Volatile private var hostIndex = 0
     @Volatile private var cookies = store.load()
 
     val signedIn: Boolean get() = cookies.containsKey("SESSION") || cookies.containsKey("JSESSIONID")
 
     fun googleClientId(): String? {
-        val json = request("GET", "/api/auth/providers", null, csrf = false) ?: return null
+        val json = request("GET", "/auth/providers", null, csrf = false) ?: return null
         return runCatching { JSONObject(json).optString("googleClientId").ifBlank { null } }.getOrNull()
     }
 
     fun login(email: String, password: String): Boolean {
         csrf()
         val body = JSONObject().put("email", email).put("password", password).toString()
-        return request("POST", "/api/auth/login", body, csrf = true) != null
+        return request("POST", "/auth/login", body, csrf = true) != null
     }
 
     fun google(idToken: String): Boolean {
         csrf()
         val body = JSONObject().put("idToken", idToken).toString()
-        return request("POST", "/api/auth/google", body, csrf = true) != null
+        return request("POST", "/auth/google", body, csrf = true) != null
     }
 
     fun provision(): String? {
         csrf()
-        val response = request("POST", "/api/vpn/provision", "{\"aup\":true}", csrf = true) ?: return null
+        val response = request("POST", "/vpn/provision", "{\"aup\":true}", csrf = true) ?: return null
         return runCatching { JSONObject(response).optString("subscriptionUrl").ifBlank { null } }.getOrNull()
     }
 
     fun logout() {
         csrf()
-        request("POST", "/api/auth/logout", "{}", csrf = true)
+        request("POST", "/auth/logout", "{}", csrf = true)
         clear()
     }
 
@@ -50,7 +53,7 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
     }
 
     private fun csrf() {
-        request("GET", "/api/auth/csrf", null, csrf = false)
+        request("GET", "/auth/csrf", null, csrf = false)
     }
 
     private fun request(method: String, path: String, body: String?, csrf: Boolean): String? {
@@ -77,8 +80,8 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
         connection.setRequestProperty("Accept", "application/json")
         connection.setRequestProperty("User-Agent", "plexus-vpn-android/0.2")
         val cookieHeader = cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
-        // vpn.plexus.ing and ru.vpn.plexus.ing are two names of the same first-party
-        // product surface; carrying the session across the mirror is deliberate.
+        // api.plexus.ing and ru.api.plexus.ing are two names of the same first-party
+        // machine surface; carrying the session across the mirror is deliberate.
         if (cookieHeader.isNotBlank()) connection.setRequestProperty("Cookie", cookieHeader)
         if (csrf) cookies["XSRF-TOKEN"]?.let { connection.setRequestProperty("X-XSRF-TOKEN", it) }
         if (body != null) {
