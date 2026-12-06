@@ -173,4 +173,20 @@
     <string name="subscription_caption">Тариф</string>
     <string name="account_caption">Управление</string>
     <string name="subscription_active_pill">Активна</string>
+    <string name="update_available_title">Доступно обновление %1$s</string>
+    <string name="update_available_body">Готова новая сборка Plexus VPN. APK скачивается с сервера обновлений Plexus и проверяется перед установкой.</string>
+    <string name="update_download">Скачать</string>
+    <string name="update_downloading">Скачиваем обновление…</string>
+    <string name="update_downloading_progress">Скачано %1$s из %2$s</string>
+    <string name="update_downloading_progress_unknown">Скачано %1$s</string>
+    <string name="update_verifying">Проверяем обновление…</string>
+    <string name="update_ready_title">Обновление готово</string>
+    <string name="update_ready_body">Версия %1$s скачана и проверена. Android попросит подтвердить установку.</string>
+    <string name="update_install">Установить</string>
+    <string name="update_failed_title">Не удалось обновить</string>
+    <string name="update_failed_body">Обновление не удалось скачать или проверить. Никаких изменений не внесено.</string>
+    <string name="update_retry">Повторить</string>
+    <string name="update_permission_title">Разрешить обновления</string>
+    <string name="update_permission_body">Android требует разрешение на установку обновлений. Разрешите его один раз для Plexus VPN и вернитесь сюда.</string>
+    <string name="update_permission_action">Открыть настройки</string>
 </resources>

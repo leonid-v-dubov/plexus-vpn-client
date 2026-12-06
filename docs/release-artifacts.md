@@ -29,7 +29,31 @@ all run x86_64.
 Each APK carries `versionName` with the `-full` suffix and the shared
 `versionCode`. ABI splits do not get distinct version codes: direct
 distribution has no store-side upgrade ordering across ABIs, and the in-app
-update flow (when it lands) picks artifacts by exact ABI anyway.
+updater picks artifacts by exact ABI in `Build.SUPPORTED_ABIS` preference
+order, falling back to `universal` when nothing matches.
+
+## In-app direct updates
+
+Only the `full` flavor polls updates. At startup it GETs
+`https://api.plexus.ing/downloads/latest.json` (falling back to
+`https://ru.api.plexus.ing/downloads/latest.json`) with redirects disabled.
+The `play` flavor never enables this flow and does not carry the install
+permission or update `FileProvider` entries.
+
+The manifest parser is strict because the file steers a binary install:
+`version` and positive `versionCode` are required, artifact file names must
+be bare versioned file names matching the published `-full-*.apk` shape;
+every artifact must carry a 64-hex `sha256` and a positive `sizeBytes`.
+Unknown extra fields are ignored so the manifest can grow without breaking older clients.
+
+When `versionCode` is newer than the installed build the main page shows an
+update card. Downloading is delegated to Android `DownloadManager` into the
+app-specific external download directory; after completion the client checks
+exact byte size and SHA-256 before enabling installation. The install action
+uses the full-flavor-only `FileProvider` and first sends the user to Android's
+unknown-apps permission screen when required. A stored interrupted download is
+resumed/reconciled on the next launch; a failed or corrupted download can be
+retried explicitly and never installs.
 
 ## Publishing contract for the website
 
@@ -51,14 +75,14 @@ Recommended publishing scheme on the host:
   "versionCode": 3,
   "publishedAt": "2026-12-05",
   "artifacts": {
-    "arm64-v8a": { "file": "plexus-vpn-0.2.0-full-arm64-v8a.apk", "sha256": "..." },
-    "armeabi-v7a": { "file": "plexus-vpn-0.2.0-full-armeabi-v7a.apk", "sha256": "..." },
-    "x86_64": { "file": "plexus-vpn-0.2.0-full-x86_64.apk", "sha256": "..." },
-    "universal": { "file": "plexus-vpn-0.2.0-full-universal.apk", "sha256": "..." }
+    "arm64-v8a": { "file": "plexus-vpn-0.2.0-full-arm64-v8a.apk", "sha256": "...", "sizeBytes": 44100000 },
+    "armeabi-v7a": { "file": "plexus-vpn-0.2.0-full-armeabi-v7a.apk", "sha256": "...", "sizeBytes": 43400000 },
+    "x86_64": { "file": "plexus-vpn-0.2.0-full-x86_64.apk", "sha256": "...", "sizeBytes": 46500000 },
+    "universal": { "file": "plexus-vpn-0.2.0-full-universal.apk", "sha256": "...", "sizeBytes": 148000000 }
   }
 }
 ```
 
-`sha256sum` is computed at upload time on the exact bytes being served.
-The APK files themselves live outside any git repository (see the landing
-runbook in the `mind` repository for the serving layout).
+`sha256sum` and the exact byte size are computed at upload time on the exact
+bytes being served. The APK files themselves live outside any git repository
+(see the landing runbook in the `mind` repository for the serving layout).
