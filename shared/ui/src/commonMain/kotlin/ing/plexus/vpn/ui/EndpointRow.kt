@@ -32,8 +32,12 @@ fun EndpointRow(
     endpoint: Endpoint,
     selected: Boolean,
     latencyText: String,
+    latencyMs: Int?,
     healthText: String,
     summaryText: String,
+    speedTestState: SpeedTestRowState,
+    speedTestContentDescription: String,
+    onSpeedTestClick: () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
@@ -86,10 +90,16 @@ fun EndpointRow(
             }
             Text(
                 text = latencyText,
-                color = colors.textMuted,
+                color = latencyColor(colors, latencyMs),
                 fontSize = PlexusTypography.Label.fontSize,
                 lineHeight = PlexusTypography.Label.lineHeight,
                 fontWeight = PlexusTypography.Label.fontWeight,
+            )
+            SpeedTestAction(
+                state = speedTestState,
+                enabled = enabled,
+                contentDescription = speedTestContentDescription,
+                onClick = onSpeedTestClick,
             )
             Surface(
                 shape = RoundedCornerShape(PlexusRadius.Pill),
@@ -107,4 +117,13 @@ fun EndpointRow(
             }
         }
     }
+}
+
+/** Latency color coding: green under 120 ms, yellow under 300 ms, red beyond —
+ *  matching the thresholds a user actually feels on interactive traffic. */
+private fun latencyColor(colors: ing.plexus.design.PlexusSemanticColors, latencyMs: Int?): Color = when {
+    latencyMs == null -> colors.textMuted
+    latencyMs < 120 -> colors.success
+    latencyMs < 300 -> colors.warning
+    else -> colors.error
 }

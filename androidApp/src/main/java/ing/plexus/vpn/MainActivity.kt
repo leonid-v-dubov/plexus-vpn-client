@@ -46,6 +46,7 @@ import ing.plexus.vpn.core.subscription.LegacySubscriptionRepository
 import ing.plexus.vpn.core.subscription.SubscriptionError
 import ing.plexus.vpn.core.subscription.SubscriptionOperationResult
 import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
+import ing.plexus.vpn.net.TunnelSpeedTester
 import ing.plexus.vpn.platform.AndroidCapabilityMatrix
 import ing.plexus.vpn.settings.VpnSettingsStore
 import ing.plexus.vpn.storage.EncryptedSubscriptionStore
@@ -59,6 +60,7 @@ import ing.plexus.vpn.ui.SettingsPage
 import ing.plexus.vpn.ui.SettingsScreen
 import ing.plexus.vpn.ui.SettingsScreenStrings
 import ing.plexus.vpn.ui.SplitTunnelAppChoice
+import ing.plexus.vpn.ui.SpeedTestRowState
 import ing.plexus.vpn.ui.SubscriptionSettingsUiState
 import ing.plexus.vpn.ui.VpnSettingsUiState
 import ing.plexus.vpn.vpn.PendingTunnelStart
@@ -105,6 +107,10 @@ class MainActivity : ComponentActivity() {
     private var settingsPage by mutableStateOf(SettingsPage.Home)
     private var settingsState by mutableStateOf(VpnSettingsUiState())
     private var showVpnDisclosure by mutableStateOf(false)
+    private var speedTestStates by mutableStateOf<Map<String, SpeedTestRowState>>(emptyMap())
+    private var speedTestSizeBytes by mutableStateOf(DefaultSpeedTestBytes)
+    private var pendingSpeedTestEndpointId: String? = null
+    private var speedTestJob: kotlinx.coroutines.Job? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val vpnConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -169,6 +175,17 @@ class MainActivity : ComponentActivity() {
             mainHandler.post {
                 snapshot = serviceSnapshot
                 healthRecords = healthStore.load()
+                val pendingId = pendingSpeedTestEndpointId
+                if (pendingId != null && serviceSnapshot.phase == ConnectionPhase.Connected) {
+                    pendingSpeedTestEndpointId = null
+                    runSpeedTest(pendingId)
+                }
+                if (serviceSnapshot.phase == ConnectionPhase.Error) {
+                    pendingSpeedTestEndpointId?.let { failedId ->
+                        pendingSpeedTestEndpointId = null
+                        speedTestStates = speedTestStates + (failedId to SpeedTestRowState.Failed)
+                    }
+                }
                 settingsState = settingsState.copy(
                     tunnelActive = serviceSnapshot.phase.isTunnelActive(),
                     hardLockdownEnabled = TunnelStateBus.hardLockdownEnabled,
@@ -267,6 +284,11 @@ class MainActivity : ComponentActivity() {
                 refresh = stringResource(R.string.refresh),
                 refreshing = stringResource(R.string.refreshing),
                 noSubscription = stringResource(R.string.no_subscription),
+                measureSpeed = stringResource(R.string.measure_speed),
+                speedTestTitle = stringResource(R.string.speed_test_title),
+                speedTestBodyActive = stringResource(R.string.speed_test_body_active),
+                speedTestBodyConnect = stringResource(R.string.speed_test_body_connect),
+                speedTestStart = stringResource(R.string.speed_test_start),
             )
             val splitTunnelExclusionCount = settingsState.splitTunnelExclusions.size
             val splitTunnelSelectedSummary = resources.getQuantityString(
@@ -278,6 +300,11 @@ class MainActivity : ComponentActivity() {
                 title = stringResource(R.string.settings),
                 back = stringResource(R.string.back),
                 appearanceTitle = stringResource(R.string.settings_appearance),
+                appearanceCaption = stringResource(R.string.appearance_caption),
+                vpnFeaturesCaption = stringResource(R.string.vpn_features_caption),
+                subscriptionCaption = stringResource(R.string.subscription_caption),
+                accountCaption = stringResource(R.string.account_caption),
+                subscriptionActivePill = stringResource(R.string.subscription_active_pill),
                 themeTitle = stringResource(R.string.settings_theme),
                 themeSystem = stringResource(R.string.theme_system),
                 themeLight = stringResource(R.string.theme_light),
@@ -432,6 +459,11 @@ class MainActivity : ComponentActivity() {
                         brandGlyph = brandGlyph,
                         connectGlyph = connectGlyph,
                         activeFeatureText = activeFeatureText,
+                        speedTestStates = speedTestStates,
+                        speedTestSizeBytes = speedTestSizeBytes,
+                        speedTestSizeChoices = speedTestSizeChoices(),
+                        onSpeedTestSizeChange = { speedTestSizeBytes = it },
+                        onStartSpeedTest = ::startSpeedTest,
                         onConnectClick = ::toggleTunnel,
                         onSelectEndpoint = ::selectEndpoint,
                         onOpenSubscriptionSettings = {
@@ -625,6 +657,54 @@ class MainActivity : ComponentActivity() {
             provisionFailed = false
             settingsVisible = false
             loadAuthProviders()
+        }
+    }
+
+    private fun speedTestSizeChoices(): List<Pair<Long, String>> = listOf(
+        1L * 1024 * 1024 to formatBytes(1L * 1024 * 1024),
+        5L * 1024 * 1024 to formatBytes(5L * 1024 * 1024),
+        25L * 1024 * 1024 to formatBytes(25L * 1024 * 1024),
+        100L * 1024 * 1024 to formatBytes(100L * 1024 * 1024),
+    )
+
+    /** Entry point of a per-endpoint measurement. An already-running tunnel on
+     *  this endpoint measures immediately; otherwise the tunnel first (re)connects
+     *  to the target and the measurement fires once Connected — the pending arm is
+     *  consumed in the snapshot listener. */
+    private fun startSpeedTest(endpointId: String) {
+        if (speedTestJob?.isActive == true) return
+        val activeHere = snapshot.phase.isTunnelActive() && snapshot.endpointId == endpointId
+        speedTestStates = speedTestStates + (endpointId to SpeedTestRowState.Connecting)
+        if (activeHere) {
+            runSpeedTest(endpointId)
+            return
+        }
+        pendingSpeedTestEndpointId = endpointId
+        if (subscription?.selectedEndpointId != endpointId) {
+            selectEndpoint(endpointId)
+        }
+        if (!snapshot.phase.isTunnelActive()) {
+            if (!vpnDisclosureAccepted()) {
+                showVpnDisclosure = true
+            } else {
+                beginVpnConsent()
+            }
+        }
+    }
+
+    private fun runSpeedTest(endpointId: String) {
+        speedTestJob?.cancel()
+        speedTestJob = scope.launch {
+            speedTestStates = speedTestStates + (endpointId to SpeedTestRowState.Measuring(0f))
+            val result = runCatching {
+                TunnelSpeedTester.measure(speedTestSizeBytes) { progress ->
+                    speedTestStates = speedTestStates + (endpointId to SpeedTestRowState.Measuring(progress))
+                }
+            }
+            speedTestStates = speedTestStates + (endpointId to result.fold(
+                onSuccess = { SpeedTestRowState.Result(it.mbps) },
+                onFailure = { SpeedTestRowState.Failed },
+            ))
         }
     }
 
@@ -944,5 +1024,6 @@ class MainActivity : ComponentActivity() {
         private const val PolicyPrefsName = "policy-prefs"
         private const val VpnDisclosureAcceptedKey = "vpn-disclosure-accepted"
         private const val PrivacyPolicyUrl = "https://vpn.plexus.ing/datenschutz"
+        private const val DefaultSpeedTestBytes = 5L * 1024 * 1024
     }
 }

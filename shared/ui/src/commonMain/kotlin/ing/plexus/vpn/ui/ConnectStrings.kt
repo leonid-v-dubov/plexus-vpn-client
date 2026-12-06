@@ -27,4 +27,9 @@ data class ConnectScreenStrings(
     val refresh: String,
     val refreshing: String,
     val noSubscription: String,
+    val measureSpeed: String,
+    val speedTestTitle: String,
+    val speedTestBodyActive: String,
+    val speedTestBodyConnect: String,
+    val speedTestStart: String,
 )
