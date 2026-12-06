@@ -169,4 +169,20 @@
     <string name="subscription_caption">Tarif</string>
     <string name="account_caption">Verwaltung</string>
     <string name="subscription_active_pill">Aktiv</string>
+    <string name="update_available_title">Update %1$s verfügbar</string>
+    <string name="update_available_body">Ein neuer Plexus-VPN-Build ist bereit. Die APK wird vom Plexus-Update-Server geladen und vor der Installation geprüft.</string>
+    <string name="update_download">Herunterladen</string>
+    <string name="update_downloading">Update wird geladen…</string>
+    <string name="update_downloading_progress">%1$s von %2$s geladen</string>
+    <string name="update_downloading_progress_unknown">%1$s geladen</string>
+    <string name="update_verifying">Update wird geprüft…</string>
+    <string name="update_ready_title">Update bereit</string>
+    <string name="update_ready_body">Version %1$s wurde geladen und geprüft. Android fragt dich nun nach der Installation.</string>
+    <string name="update_install">Installieren</string>
+    <string name="update_failed_title">Update fehlgeschlagen</string>
+    <string name="update_failed_body">Das Update konnte nicht geladen oder geprüft werden. Es wurden keine Änderungen vorgenommen.</string>
+    <string name="update_retry">Wiederholen</string>
+    <string name="update_permission_title">App-Updates erlauben</string>
+    <string name="update_permission_body">Android verlangt eine Erlaubnis für App-Updates. Erlaube sie einmal für Plexus VPN und kehre dann hierher zurück.</string>
+    <string name="update_permission_action">Einstellungen öffnen</string>
 </resources>

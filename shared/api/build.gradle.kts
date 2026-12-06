@@ -19,5 +19,13 @@ kotlin {
             jvmTarget.set(JvmTarget.JVM_17)
         }
     }
+    sourceSets {
+        commonMain.dependencies {
+            implementation(libs.kotlinx.serialization.json)
+        }
+        commonTest.dependencies {
+            implementation(kotlin("test"))
+        }
+    }
 
 }

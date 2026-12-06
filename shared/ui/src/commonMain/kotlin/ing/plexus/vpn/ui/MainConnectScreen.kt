@@ -57,6 +57,10 @@ fun MainConnectScreen(
     brandGlyph: Painter,
     connectGlyph: Painter,
     activeFeatureText: String?,
+    appUpdateState: AppUpdateUiState?,
+    appUpdateStrings: AppUpdateStrings,
+    onAppUpdatePrimaryClick: () -> Unit,
+    onAppUpdateCancelClick: () -> Unit,
     speedTestStates: Map<String, SpeedTestRowState>,
     speedTestSizeBytes: Long,
     speedTestSizeChoices: List<Pair<Long, String>>,
@@ -193,10 +197,20 @@ fun MainConnectScreen(
                 }
             }
 
+            if (appUpdateState != null) {
+                AppUpdateCard(
+                    state = appUpdateState,
+                    strings = appUpdateStrings,
+                    onPrimaryClick = onAppUpdatePrimaryClick,
+                    onCancelClick = onAppUpdateCancelClick,
+                    modifier = Modifier.padding(top = 20.dp),
+                )
+            }
+
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 20.dp, bottom = 24.dp),
+                    .padding(top = if (appUpdateState == null) 20.dp else 12.dp, bottom = 24.dp),
                 shape = RoundedCornerShape(PlexusRadius.Card),
                 color = colors.surface,
                 border = BorderStroke(1.dp, colors.border),
