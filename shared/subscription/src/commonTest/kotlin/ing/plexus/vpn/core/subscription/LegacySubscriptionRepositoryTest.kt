@@ -87,6 +87,17 @@ class LegacySubscriptionRepositoryTest {
     }
 
     @Test
+    fun acceptsTheMachineApiHostSubscriptionShape() {
+        val transport = FakeTransport(successBody(first))
+        val repository = repository(transport, FakeStore())
+
+        val result = repository.importSubscription("https://api.plexus.ing/vpn/sub/abcdefgh")
+
+        assertNull(result.error)
+        assertEquals(1, transport.calls)
+    }
+
+    @Test
     fun rejectsInvalidSubscriptionUrlShapeBeforeFetching() {
         val transport = FakeTransport(successBody(first))
         val repository = repository(transport, FakeStore())
