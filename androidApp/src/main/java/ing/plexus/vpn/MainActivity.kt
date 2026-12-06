@@ -110,6 +110,7 @@ class MainActivity : ComponentActivity() {
     private var speedTestStates by mutableStateOf<Map<String, SpeedTestRowState>>(emptyMap())
     private var speedTestSizeBytes by mutableStateOf(DefaultSpeedTestBytes)
     private var pendingSpeedTestEndpointId: String? = null
+    private var pendingSpeedTestObservedReconnect = false
     private var speedTestJob: kotlinx.coroutines.Job? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -176,13 +177,24 @@ class MainActivity : ComponentActivity() {
                 snapshot = serviceSnapshot
                 healthRecords = healthStore.load()
                 val pendingId = pendingSpeedTestEndpointId
+                if (pendingId != null && serviceSnapshot.phase != ConnectionPhase.Connected && serviceSnapshot.phase != ConnectionPhase.Error) {
+                    pendingSpeedTestObservedReconnect = true
+                }
                 if (pendingId != null && serviceSnapshot.phase == ConnectionPhase.Connected) {
-                    pendingSpeedTestEndpointId = null
-                    runSpeedTest(pendingId)
+                    if (serviceSnapshot.endpointId == pendingId) {
+                        pendingSpeedTestEndpointId = null
+                        pendingSpeedTestObservedReconnect = false
+                        runSpeedTest(pendingId)
+                    } else if (pendingSpeedTestObservedReconnect) {
+                        pendingSpeedTestEndpointId = null
+                        pendingSpeedTestObservedReconnect = false
+                        speedTestStates = speedTestStates + (pendingId to SpeedTestRowState.Failed)
+                    }
                 }
                 if (serviceSnapshot.phase == ConnectionPhase.Error) {
                     pendingSpeedTestEndpointId?.let { failedId ->
                         pendingSpeedTestEndpointId = null
+                        pendingSpeedTestObservedReconnect = false
                         speedTestStates = speedTestStates + (failedId to SpeedTestRowState.Failed)
                     }
                 }
@@ -485,7 +497,7 @@ class MainActivity : ComponentActivity() {
                 }
                 if (showVpnDisclosure) {
                     AlertDialog(
-                        onDismissRequest = { showVpnDisclosure = false },
+                        onDismissRequest = ::dismissVpnDisclosure,
                         title = { Text(stringResource(R.string.vpn_disclosure_title)) },
                         text = {
                             Column {
@@ -505,7 +517,7 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         dismissButton = {
-                            TextButton(onClick = { showVpnDisclosure = false }) {
+                            TextButton(onClick = ::dismissVpnDisclosure) {
                                 Text(stringResource(R.string.vpn_disclosure_not_now))
                             }
                         },
@@ -680,6 +692,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         pendingSpeedTestEndpointId = endpointId
+        pendingSpeedTestObservedReconnect = false
         if (subscription?.selectedEndpointId != endpointId) {
             selectEndpoint(endpointId)
         }
@@ -886,6 +899,15 @@ class MainActivity : ComponentActivity() {
                     beginVpnConsent()
                 }
             }
+        }
+    }
+
+    private fun dismissVpnDisclosure() {
+        showVpnDisclosure = false
+        pendingSpeedTestEndpointId?.let { endpointId ->
+            pendingSpeedTestEndpointId = null
+            pendingSpeedTestObservedReconnect = false
+            speedTestStates = speedTestStates + (endpointId to SpeedTestRowState.Failed)
         }
     }
 

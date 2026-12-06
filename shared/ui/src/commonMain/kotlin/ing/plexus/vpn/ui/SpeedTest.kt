@@ -24,6 +24,8 @@ import ing.plexus.design.PlexusRadius
 import ing.plexus.design.PlexusTypography
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.contentDescription as semanticsContentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.Canvas
 
 /** Row-level speed test state, hoisted by the platform shell. [Measuring.progress]
@@ -105,11 +107,15 @@ fun SpeedTestAction(
         )
         is SpeedTestRowState.Failed -> SpeedometerGlyph(
             tint = colors.error,
-            modifier = modifier.clickable(enabled = enabled, onClick = onClick),
+            modifier = modifier
+                .semantics { this.semanticsContentDescription = contentDescription }
+                .clickable(enabled = enabled, onClick = onClick),
         )
         else -> SpeedometerGlyph(
             tint = if (enabled) colors.textMuted else colors.textMuted.copy(alpha = 0.5f),
-            modifier = modifier.clickable(enabled = enabled, onClick = onClick),
+            modifier = modifier
+                .semantics { this.semanticsContentDescription = contentDescription }
+                .clickable(enabled = enabled, onClick = onClick),
         )
     }
 }
