@@ -9,11 +9,11 @@ import kotlin.coroutines.coroutineContext
 
 /** Throughput measurement through whatever path the device currently routes —
  *  with the tunnel up that is the honest end-to-end speed of the connection.
- *  The payload comes from Cloudflare's anycast speed-test endpoint: it exists
- *  exactly for this, needs no auth and never touches our own servers, so the
- *  measurement burns only the user's tunnel quota, never the fleet's bandwidth
- *  beyond the encrypted transport itself. No endpoint credentials, tokens or
- *  server names are involved or logged. */
+ *  The payload is a fixed random file on the first-party machine API host, so
+ *  the measurement never depends on Cloudflare or another third-party network.
+ *  The edge serves it with no-cache/no-store; the Range request caps smaller
+ *  measurements without storing one copy per size. No endpoint credentials,
+ *  tokens or server names are involved or logged. */
 object TunnelSpeedTester {
 
     data class Result(
@@ -26,13 +26,14 @@ object TunnelSpeedTester {
     class MeasurementException(message: String) : Exception(message)
 
     suspend fun measure(sizeBytes: Long, onProgress: (Float) -> Unit): Result = withContext(Dispatchers.IO) {
-        val url = URL("https://speed.cloudflare.com/__down?bytes=$sizeBytes")
+        val url = URL("https://api.plexus.ing/vpn/speedtest.bin")
         val connection = (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = 10_000
             readTimeout = 20_000
             useCaches = false
             setRequestProperty("User-Agent", "plexus-vpn-speedtest")
             setRequestProperty("Accept", "application/octet-stream")
+            setRequestProperty("Range", "bytes=0-${sizeBytes - 1}")
         }
         try {
             connection.connect()
@@ -44,8 +45,9 @@ object TunnelSpeedTester {
             var total = 0L
             val buffer = ByteArray(64 * 1024)
             connection.inputStream.use { input ->
-                while (coroutineContext.isActive) {
-                    val read = input.read(buffer)
+                while (coroutineContext.isActive && total < sizeBytes) {
+                    val remaining = (sizeBytes - total).coerceAtMost(buffer.size.toLong()).toInt()
+                    val read = input.read(buffer, 0, remaining)
                     if (read < 0) break
                     if (firstByteAt == 0L) firstByteAt = System.nanoTime()
                     total += read
