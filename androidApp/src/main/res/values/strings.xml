@@ -169,4 +169,20 @@
     <string name="subscription_caption">Plan</string>
     <string name="account_caption">Management</string>
     <string name="subscription_active_pill">Active</string>
+    <string name="update_available_title">Update %1$s available</string>
+    <string name="update_available_body">A newer Plexus VPN build is ready. The APK is downloaded from the Plexus update server and checked before installation.</string>
+    <string name="update_download">Download</string>
+    <string name="update_downloading">Downloading update…</string>
+    <string name="update_downloading_progress">%1$s of %2$s downloaded</string>
+    <string name="update_downloading_progress_unknown">%1$s downloaded</string>
+    <string name="update_verifying">Verifying update…</string>
+    <string name="update_ready_title">Update ready</string>
+    <string name="update_ready_body">Version %1$s has been downloaded and verified. Android will ask you to confirm installation.</string>
+    <string name="update_install">Install</string>
+    <string name="update_failed_title">Update failed</string>
+    <string name="update_failed_body">The update could not be downloaded or verified. No changes were made.</string>
+    <string name="update_retry">Retry</string>
+    <string name="update_permission_title">Allow app updates</string>
+    <string name="update_permission_body">Android requires permission to install app updates. Allow it once for Plexus VPN, then return here.</string>
+    <string name="update_permission_action">Open settings</string>
 </resources>

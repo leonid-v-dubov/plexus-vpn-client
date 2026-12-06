@@ -41,6 +41,16 @@ do not erode those boundaries inside this repository.
 - Every xray config passed to the engine must keep the defensive log normalization
   (`logLevel`, `access:none`, `dnsLog:false`).
 
+## Direct-update channel
+
+- Only the `full` flavor may self-update. It polls `/downloads/latest.json` on
+  the DNS-only machine hosts (`api.plexus.ing`, then `ru.api.plexus.ing`),
+  validates the strict manifest schema, downloads the exact ABI artifact with
+  Android `DownloadManager`, verifies byte size plus SHA-256 and only then
+  opens the system installer through the full-only `FileProvider`.
+- The `play` flavor must never gain the update check, `REQUEST_INSTALL_PACKAGES`
+  or the update provider; store distribution owns updates there.
+
 ## Rules
 
 - English only in code, comments, docs, commits and PR text.
