@@ -163,4 +163,14 @@
     <string name="show_password">Показать пароль</string>
     <string name="hide_password">Скрыть</string>
     <string name="sign_in_no_account">Нет аккаунта?</string>
+    <string name="measure_speed">Измерить скорость</string>
+    <string name="speed_test_title">Замер скорости</string>
+    <string name="speed_test_body_active">Через активный туннель будет скачан тестовый объём и замерена эффективная скорость. Объём расходует вашу VPN-квоту.</string>
+    <string name="speed_test_body_connect">Туннель сначала подключится к этому серверу, затем скачает тестовый объём и замерит эффективную скорость. Объём расходует вашу VPN-квоту.</string>
+    <string name="speed_test_start">Измерить</string>
+    <string name="appearance_caption">Персонализация</string>
+    <string name="vpn_features_caption">Безопасность</string>
+    <string name="subscription_caption">Тариф</string>
+    <string name="account_caption">Управление</string>
+    <string name="subscription_active_pill">Активна</string>
 </resources>

@@ -24,6 +24,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.painter.Painter
@@ -53,6 +57,11 @@ fun MainConnectScreen(
     brandGlyph: Painter,
     connectGlyph: Painter,
     activeFeatureText: String?,
+    speedTestStates: Map<String, SpeedTestRowState>,
+    speedTestSizeBytes: Long,
+    speedTestSizeChoices: List<Pair<Long, String>>,
+    onSpeedTestSizeChange: (Long) -> Unit,
+    onStartSpeedTest: (String) -> Unit,
     onConnectClick: () -> Unit,
     onSelectEndpoint: (String) -> Unit,
     onOpenSubscriptionSettings: () -> Unit,
@@ -85,6 +94,7 @@ fun MainConnectScreen(
         else -> strings.disconnected
     }
     val connectEnabled = selectedEndpoint != null && selectedEndpoint.protocol != TransportProtocol.Unsupported
+    var speedTestTarget by remember { mutableStateOf<String?>(null) }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -234,6 +244,10 @@ fun MainConnectScreen(
                                 endpoint = endpoint,
                                 selected = endpoint.id == selectedEndpoint?.id,
                                 latencyText = endpoint.latencyMs?.let { "$it ms" } ?: strings.latencyUnknown,
+                                latencyMs = endpoint.latencyMs,
+                                speedTestState = speedTestStates[endpoint.id] ?: SpeedTestRowState.Idle,
+                                speedTestContentDescription = strings.measureSpeed,
+                                onSpeedTestClick = { speedTestTarget = endpoint.id },
                                 healthText = when (endpoint.health) {
                                     EndpointHealth.Good -> strings.healthGood
                                     EndpointHealth.Degraded -> strings.healthDegraded
@@ -285,6 +299,27 @@ fun MainConnectScreen(
                     )
                 }
             }
+        }
+    }
+    speedTestTarget?.let { targetId ->
+        val endpoint = endpoints.firstOrNull { it.id == targetId }
+        if (endpoint != null) {
+            val activeHere = snapshot.endpointId == targetId &&
+                (snapshot.phase == ConnectionPhase.Connected || snapshot.phase == ConnectionPhase.Degraded)
+            SpeedTestDialog(
+                title = strings.speedTestTitle,
+                body = if (activeHere) strings.speedTestBodyActive else strings.speedTestBodyConnect,
+                startLabel = strings.speedTestStart,
+                cancelLabel = strings.close,
+                sizeChoices = speedTestSizeChoices,
+                selectedSize = speedTestSizeBytes,
+                onSelectSize = onSpeedTestSizeChange,
+                onStart = {
+                    speedTestTarget = null
+                    onStartSpeedTest(targetId)
+                },
+                onDismiss = { speedTestTarget = null },
+            )
         }
     }
 }

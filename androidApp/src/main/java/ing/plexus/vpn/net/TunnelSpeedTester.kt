@@ -1,0 +1,65 @@
+package ing.plexus.vpn.net
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.coroutines.coroutineContext
+
+/** Throughput measurement through whatever path the device currently routes —
+ *  with the tunnel up that is the honest end-to-end speed of the connection.
+ *  The payload is a fixed random file on the first-party machine API host, so
+ *  the measurement never depends on Cloudflare or another third-party network.
+ *  The edge serves it with no-cache/no-store; the Range request caps smaller
+ *  measurements without storing one copy per size. No endpoint credentials,
+ *  tokens or server names are involved or logged. */
+object TunnelSpeedTester {
+
+    data class Result(
+        val bytes: Long,
+        val elapsedMs: Long,
+    ) {
+        val mbps: Double get() = if (elapsedMs <= 0) 0.0 else bytes * 8.0 / (elapsedMs / 1000.0) / 1_000_000.0
+    }
+
+    class MeasurementException(message: String) : Exception(message)
+
+    suspend fun measure(sizeBytes: Long, onProgress: (Float) -> Unit): Result = withContext(Dispatchers.IO) {
+        val url = URL("https://api.plexus.ing/vpn/speedtest.bin")
+        val connection = (url.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10_000
+            readTimeout = 20_000
+            useCaches = false
+            setRequestProperty("User-Agent", "plexus-vpn-speedtest")
+            setRequestProperty("Accept", "application/octet-stream")
+            setRequestProperty("Range", "bytes=0-${sizeBytes - 1}")
+        }
+        try {
+            connection.connect()
+            if (connection.responseCode !in 200..299) {
+                throw MeasurementException("http ${connection.responseCode}")
+            }
+            val startedAt = System.nanoTime()
+            var firstByteAt = 0L
+            var total = 0L
+            val buffer = ByteArray(64 * 1024)
+            connection.inputStream.use { input ->
+                while (coroutineContext.isActive && total < sizeBytes) {
+                    val remaining = (sizeBytes - total).coerceAtMost(buffer.size.toLong()).toInt()
+                    val read = input.read(buffer, 0, remaining)
+                    if (read < 0) break
+                    if (firstByteAt == 0L) firstByteAt = System.nanoTime()
+                    total += read
+                    onProgress((total.toDouble() / sizeBytes.toDouble()).toFloat().coerceAtMost(1f))
+                }
+            }
+            if (!coroutineContext.isActive) throw MeasurementException("cancelled")
+            if (total < sizeBytes / 2) throw MeasurementException("truncated")
+            val elapsedNanos = System.nanoTime() - (if (firstByteAt > 0) firstByteAt else startedAt)
+            Result(bytes = total, elapsedMs = elapsedNanos / 1_000_000)
+        } finally {
+            connection.disconnect()
+        }
+    }
+}
