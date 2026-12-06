@@ -2,7 +2,6 @@ package ing.plexus.vpn.auth
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -40,8 +39,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -67,47 +64,6 @@ import ing.plexus.vpn.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-// Auth screen palette — the dark first-run scene, independent of the app theme.
-private val BgScreen = Color(0xFF0B0D14)
-private val BgSurface = Color(0xFF141722)
-private val BorderSubtle = Color(0x1AFFFFFF)
-private val TextPrimary = Color(0xFFF3F4F6)
-private val TextSecondary = Color(0xFF9CA3AF)
-private val TextMuted = Color(0xFF6B7280)
-private val Accent = Color(0xFFF59E0B)
-private val AccentText = Color(0xFF090A0F)
-private val DisabledBg = Color(0xFF232736)
-private val ErrorRed = Color(0xFFEF4444)
-private val PillGreen = Color(0xFF34D399)
-private val PillDot = Color(0xFF10B981)
-
-@Composable
-private fun AuthBackdrop(content: @Composable () -> Unit) {
-    Box(modifier = Modifier.fillMaxSize().background(BgScreen)) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawRect(
-                Brush.radialGradient(
-                    colors = listOf(Color(0x24F59E0B), Color.Transparent),
-                    center = Offset(size.width / 2f, 0f),
-                    radius = size.height * 0.48f,
-                ),
-            )
-            val step = 36.dp.toPx()
-            val line = Color(0x06FFFFFF)
-            var x = 0f
-            while (x < size.width) {
-                drawLine(line, Offset(x, 0f), Offset(x, size.height), 1f)
-                x += step
-            }
-            var y = 0f
-            while (y < size.height) {
-                drawLine(line, Offset(0f, y), Offset(size.width, y), 1f)
-                y += step
-            }
-        }
-        content()
-    }
-}
 
 @Composable
 fun SignInScreen(
@@ -120,6 +76,7 @@ fun SignInScreen(
     onGoogleToken: (String) -> Unit,
     onGoogleFailure: () -> Unit,
     onRetryProvisioning: () -> Unit,
+    onNavigateRegister: () -> Unit,
 ) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -345,10 +302,9 @@ fun SignInScreen(
                 Text(stringResource(R.string.sign_in_no_account), fontSize = 14.sp, color = TextSecondary)
                 Spacer(Modifier.width(4.dp))
                 Surface(
-                    onClick = {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://auth.plexus.ing/")))
-                    },
+                    onClick = onNavigateRegister,
                     color = Color.Transparent,
+                    enabled = !busy,
                 ) {
                     Text(
                         stringResource(R.string.create_account),

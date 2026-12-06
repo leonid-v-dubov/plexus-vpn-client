@@ -1,5 +1,6 @@
 package ing.plexus.vpn.auth
 
+import android.os.SystemClock
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -12,6 +13,7 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
     private val hosts = listOf("https://vpn.plexus.ing", "https://ru.vpn.plexus.ing")
     @Volatile private var hostIndex = 0
     @Volatile private var cookies = store.load()
+    @Volatile private var lastTouchAt = Long.MIN_VALUE / 2
 
     val signedIn: Boolean get() = cookies.containsKey("SESSION") || cookies.containsKey("JSESSIONID")
 
@@ -36,6 +38,39 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
         csrf()
         val response = request("POST", "/api/vpn/provision", "{\"aup\":true}", csrf = true) ?: return null
         return runCatching { JSONObject(response).optString("subscriptionUrl").ifBlank { null } }.getOrNull()
+    }
+
+    /** Session keep-alive. Server sessions ride a 7-day sliding inactivity window,
+     * so any session-bearing request postpones expiry; the client touches the
+     * auth surface on use so an active user is never asked to sign in again.
+     * Throttled in memory — a process restart re-touches at most once, which is
+     * acceptable for a lightweight CSRF hit. Failures are silent: an expired or
+     * unreachable session never wipes local state. */
+    fun touchSession() {
+        if (!signedIn) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastTouchAt < TouchIntervalMillis) return
+        lastTouchAt = now
+        request("GET", "/api/auth/csrf", null, csrf = false)
+    }
+
+    fun altchaChallenge(): String? {
+        return request("GET", "/api/altcha/challenge", null, csrf = false)
+    }
+
+    /** Registers a new central account. The server answers uniformly to avoid
+     * account enumeration, so success only means the verification email is on
+     * its way — the user still confirms the address before the first sign-in. */
+    fun register(email: String, password: String, name: String, handle: String, altchaPayload: String): Boolean {
+        csrf()
+        val body = JSONObject()
+            .put("email", email)
+            .put("password", password)
+            .put("name", name)
+            .put("handle", handle)
+            .put("altcha", altchaPayload)
+            .toString()
+        return request("POST", "/api/auth/registration", body, csrf = true) != null
     }
 
     fun logout() {
@@ -122,3 +157,5 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
         }
     }
 }
+
+private const val TouchIntervalMillis = 12L * 60 * 60 * 1000

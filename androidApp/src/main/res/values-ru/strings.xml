@@ -163,4 +163,19 @@
     <string name="show_password">Показать пароль</string>
     <string name="hide_password">Скрыть</string>
     <string name="sign_in_no_account">Нет аккаунта?</string>
+    <string name="register_title">Создать аккаунт</string>
+    <string name="register_name">Имя</string>
+    <string name="register_handle">Хэндл (необязательно)</string>
+    <string name="register_repeat">Повторите пароль</string>
+    <string name="register_pw_policy">Минимум 10 символов: буквы плюс цифры или спецсимволы.</string>
+    <string name="register_pw_mismatch">Пароли не совпадают.</string>
+    <string name="register_consent_prefix">Я принимаю</string>
+    <string name="register_terms">Условия использования</string>
+    <string name="register_and">и</string>
+    <string name="register_privacy">Политику конфиденциальности</string>
+    <string name="register_sent_title">Проверьте почту</string>
+    <string name="register_sent_body">Если адрес доступен, письмо уже в пути. Подтвердите адрес, а затем войдите.</string>
+    <string name="register_failed">Не удалось завершить запрос. Попробуйте ещё раз.</string>
+    <string name="register_progress">Защищаем аккаунт…</string>
+    <string name="back_to_sign_in">Назад ко входу</string>
 </resources>

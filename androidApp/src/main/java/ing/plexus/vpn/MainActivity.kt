@@ -100,6 +100,10 @@ class MainActivity : ComponentActivity() {
     private var authFailed by mutableStateOf(false)
     private var provisionFailed by mutableStateOf(false)
     private var authGoogleClientId by mutableStateOf<String?>(null)
+    private var registrationVisible by mutableStateOf(false)
+    private var registrationBusy by mutableStateOf(false)
+    private var registrationSent by mutableStateOf(false)
+    private var registrationError by mutableStateOf(false)
     private var refreshError by mutableStateOf<SubscriptionError?>(null)
     private var settingsVisible by mutableStateOf(false)
     private var settingsPage by mutableStateOf(SettingsPage.Home)
@@ -162,6 +166,7 @@ class MainActivity : ComponentActivity() {
         if (authSignedIn && subscription == null) {
             bootstrapProvisionedSubscription()
         } else if (!authSignedIn) {
+            authSessionKeepAlive()
             loadAuthProviders()
         }
         snapshot = TunnelStateBus.lastSnapshot ?: ConnectionSnapshot()
@@ -375,7 +380,19 @@ class MainActivity : ComponentActivity() {
                 if (settingsState.killSwitchEnabled) stringResource(R.string.kill_switch_active_short) else null,
             ).joinToString(" · ").ifBlank { null }
             PlexusVpnTheme(themeMode = settingsState.themeMode) {
-                if (subscription == null && (!authSignedIn || authFailed || provisionFailed)) {
+                if (registrationVisible) {
+                    ing.plexus.vpn.auth.RegistrationScreen(
+                        busy = registrationBusy,
+                        error = registrationError,
+                        sent = registrationSent,
+                        onRegister = ::registerAccount,
+                        onBackToSignIn = {
+                            registrationVisible = false
+                            registrationSent = false
+                            registrationError = false
+                        },
+                    )
+                } else if (subscription == null && (!authSignedIn || authFailed || provisionFailed)) {
                     SignInScreen(
                         googleClientId = authGoogleClientId,
                         busy = authBusy,
@@ -386,6 +403,11 @@ class MainActivity : ComponentActivity() {
                         onGoogleToken = ::googleSignIn,
                         onGoogleFailure = { authFailed = true },
                         onRetryProvisioning = ::retryProvisioning,
+                        onNavigateRegister = {
+                            registrationVisible = true
+                            registrationSent = false
+                            registrationError = false
+                        },
                     )
                 } else if (settingsVisible) {
                     SettingsScreen(
@@ -576,6 +598,28 @@ class MainActivity : ComponentActivity() {
             } else {
                 authBusy = false
                 authFailed = true
+            }
+        }
+    }
+
+    private fun registerAccount(email: String, password: String, name: String, handle: String) {
+        if (registrationBusy) return
+        registrationBusy = true
+        registrationError = false
+        scope.launch {
+            val success = withContext(Dispatchers.IO) {
+                // Registration is a human-only surface: the single-use ALTCHA
+                // proof is solved in-process, exactly like the hosted widget
+                // would, and burned with this one submit.
+                val challenge = authClient.altchaChallenge() ?: return@withContext false
+                val payload = ing.plexus.vpn.auth.AltchaSolver.solve(challenge) ?: return@withContext false
+                authClient.register(email, password, name, handle, payload)
+            }
+            registrationBusy = false
+            if (success) {
+                registrationSent = true
+            } else {
+                registrationError = true
             }
         }
     }
@@ -828,7 +872,15 @@ class MainActivity : ComponentActivity() {
         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PrivacyPolicyUrl)))
     }
 
+    /** Keeps the central session inside its 7-day sliding window: users who only
+     * toggle the tunnel (quick tile, autoconnect) must not silently fall out of
+     * the auth surface. Runs off the UI thread and never blocks the tunnel. */
+    private fun authSessionKeepAlive() {
+        scope.launch(Dispatchers.IO) { authClient.touchSession() }
+    }
+
     private fun connectTunnel() {
+        authSessionKeepAlive()
         val current = subscription
         val endpoint = selectedEndpoint()
         val usableEndpoints = current?.endpoints.orEmpty().filter { it.protocol != TransportProtocol.Unsupported }
