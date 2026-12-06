@@ -75,6 +75,7 @@ class PlexusVpnService : VpnService() {
     private var endpointId: String? = null
     private var generation = 0
     private var activeRequest: PendingTunnelStart? = null
+    private var lastTrafficBytes = -1L
     private var activeNetworkKey = "unknown"
     private var connectedEndpoint: Endpoint? = null
     private var forceInterfaceRebuild = false
@@ -247,6 +248,17 @@ class PlexusVpnService : VpnService() {
         }
     }
 
+    /** Outer-tunnel byte counters of this process — encrypted user traffic
+     * included. Unsupported devices answer -1 and the caller falls back to
+     * active probing, so the passive path never silently blinds the monitor. */
+    private fun trafficBytes(): Long {
+        val uid = android.os.Process.myUid()
+        val rx = android.net.TrafficStats.getUidRxBytes(uid)
+        val tx = android.net.TrafficStats.getUidTxBytes(uid)
+        if (rx == android.net.TrafficStats.UNSUPPORTED.toLong() || tx == android.net.TrafficStats.UNSUPPORTED.toLong()) return -1L
+        return rx + tx
+    }
+
     private suspend fun monitorLoop(request: PendingTunnelStart, startGeneration: Int) {
         var consecutiveFailures = 0
         var consecutiveSuccesses = 0
@@ -269,10 +281,21 @@ class PlexusVpnService : VpnService() {
             val engineRunning = withContext(Dispatchers.IO) {
                 runCatching { engine.isRunning() }.getOrDefault(false)
             }
-            val probe = if (engineRunning) {
-                withContext(Dispatchers.IO) { verifier.verifyOnce(MonitorProbeTimeoutMs) }
-            } else {
+            // Passive liveness: user traffic already crossing the tunnel proves
+            // it better than any probe — and the probe itself rides the tunnel,
+            // so skipping it here is exactly the radio/battery saving this loop
+            // exists for. The threshold filters the previous iteration's own
+            // probe bytes and xray's idle chatter out of the evidence.
+            val trafficNow = trafficBytes()
+            val passiveProven = trafficNow >= 0 && lastTrafficBytes >= 0 &&
+                trafficNow - lastTrafficBytes > PassiveTrafficThresholdBytes
+            lastTrafficBytes = trafficNow
+            val probe = if (!engineRunning) {
                 TunnelTrafficVerifier.Result(false)
+            } else if (passiveProven) {
+                TunnelTrafficVerifier.Result(true)
+            } else {
+                withContext(Dispatchers.IO) { verifier.verifyOnce(MonitorProbeTimeoutMs) }
             }
             if (engineRunning && probe.success) {
                 healthRepository.recordPassiveSuccess(endpoint.id, activeNetworkKey, probe.latencyMs)
@@ -610,5 +633,6 @@ class PlexusVpnService : VpnService() {
         private const val MonitorSteadyIntervalMs = 60_000L
         private const val MonitorSteadyAfterSuccesses = 4
         private const val MonitorProbeTimeoutMs = 5_000L
+        private const val PassiveTrafficThresholdBytes = 32_768L
     }
 }
