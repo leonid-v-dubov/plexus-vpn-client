@@ -84,7 +84,8 @@ class LegacySubscriptionRepository(
         val host = authority.substringBefore(':')
         if (host.isBlank() || !host.contains('.')) return null
         val tokenPath = "/$path".substringBefore('?').substringBefore('#')
-        val hasSubscriptionShape = tokenPath.startsWith("/sub/") || tokenPath.startsWith("/api/vpn/sub/")
+        val hasSubscriptionShape = tokenPath.startsWith("/sub/") || tokenPath.startsWith("/vpn/sub/")
+            || tokenPath.startsWith("/api/vpn/sub/")
         val token = tokenPath.substringAfterLast('/')
         if (!hasSubscriptionShape || token.length < 8) return null
         return url
