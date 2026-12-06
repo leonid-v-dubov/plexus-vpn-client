@@ -23,6 +23,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -140,9 +144,9 @@ private fun SettingsHomeScreen(
         onBack = onBack,
         modifier = modifier,
     ) {
-        SettingsSection(title = strings.appearanceTitle) {
-            ChoiceRow(
-                title = strings.themeTitle,
+        HomeSection(title = strings.appearanceTitle, caption = strings.appearanceCaption) {
+            SegmentedChoiceRow(
+                label = strings.themeTitle,
                 choices = listOf(
                     PlexusThemeMode.System to strings.themeSystem,
                     PlexusThemeMode.Light to strings.themeLight,
@@ -151,8 +155,8 @@ private fun SettingsHomeScreen(
                 selected = state.themeMode,
                 onSelected = onThemeModeChange,
             )
-            ChoiceRow(
-                title = strings.languageTitle,
+            GridChoiceRow(
+                label = strings.languageTitle,
                 choices = listOf(
                     PlexusLanguage.System to strings.languageSystem,
                     PlexusLanguage.English to strings.languageEnglish,
@@ -164,13 +168,14 @@ private fun SettingsHomeScreen(
             )
         }
 
-        SettingsSection(title = strings.vpnFeaturesTitle) {
+        HomeSection(title = strings.vpnFeaturesTitle, caption = strings.vpnFeaturesCaption) {
             val splitSummary = when {
                 !capabilities.perAppSplitTunneling -> strings.splitTunnelUnsupported
                 state.splitTunnelEnabled -> strings.splitTunnelSelectedSummary
                 else -> strings.disabled
             }
-            SettingsNavigationRow(
+            IconNavigationRow(
+                icon = { Icon(Icons.Default.Share, contentDescription = null, tint = plexusSemanticColors().accentBrand, modifier = Modifier.size(20.dp)) },
                 title = strings.splitTunnelTitle,
                 summary = splitSummary,
                 enabled = capabilities.perAppSplitTunneling,
@@ -181,7 +186,8 @@ private fun SettingsHomeScreen(
                 state.killSwitchEnabled -> strings.enabled
                 else -> strings.disabled
             }
-            SettingsNavigationRow(
+            IconNavigationRow(
+                icon = { Icon(Icons.Default.Lock, contentDescription = null, tint = plexusSemanticColors().accentBrand, modifier = Modifier.size(20.dp)) },
                 title = strings.killSwitchTitle,
                 summary = killSummary,
                 enabled = capabilities.softKillSwitch,
@@ -189,32 +195,342 @@ private fun SettingsHomeScreen(
             )
         }
 
-        SettingsSection(title = null) {
-            SettingsNavigationRow(
-                title = strings.subscriptionTitle,
-                summary = subscriptionState.summary,
-                enabled = true,
+        HomeSection(title = strings.subscriptionTitle, caption = strings.subscriptionCaption) {
+            SubscriptionCard(
+                title = if (subscriptionState.installed) {
+                    subscriptionState.title ?: strings.subscriptionTitle
+                } else {
+                    strings.noSubscription
+                },
+                meta = subscriptionState.summary,
+                pill = if (subscriptionState.installed) strings.subscriptionActivePill else null,
                 onClick = onOpenSubscription,
             )
         }
 
-        SettingsSection(title = strings.accountTitle) {
-            SettingsNavigationRow(
+        HomeSection(title = strings.accountTitle, caption = strings.accountCaption) {
+            IconNavigationRow(
+                icon = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = plexusSemanticColors().accentBrand, modifier = Modifier.size(20.dp)) },
                 title = strings.signOutTitle,
                 summary = strings.signOutSummary,
                 enabled = true,
                 onClick = onSignOut,
             )
-            SettingsNavigationRow(
+            IconNavigationRow(
+                icon = { Icon(Icons.Default.Delete, contentDescription = null, tint = plexusSemanticColors().error, modifier = Modifier.size(20.dp)) },
                 title = strings.deleteAccountTitle,
                 summary = strings.deleteAccountSummary,
                 enabled = true,
+                danger = true,
                 onClick = onDeleteAccount,
             )
         }
     }
 }
 
+/** Section shape from the redesign mock: a small-caps header with a muted
+ *  caption riding above the card, the card itself a rounded surface whose rows
+ *  are separated by hairlines instead of free-floating. */
+@Composable
+private fun HomeSection(
+    title: String,
+    caption: String,
+    content: @Composable () -> Unit,
+) {
+    val colors = plexusSemanticColors()
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp, end = 4.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title.uppercase(),
+                modifier = Modifier.weight(1f),
+                color = colors.textMuted,
+                fontSize = PlexusTypography.Label.fontSize,
+                lineHeight = PlexusTypography.Label.lineHeight,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+            Text(
+                text = caption,
+                color = colors.textMuted.copy(alpha = 0.75f),
+                fontSize = PlexusTypography.Caption.fontSize,
+                lineHeight = PlexusTypography.Caption.lineHeight,
+                maxLines = 1,
+            )
+        }
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(PlexusRadius.Card),
+            color = colors.surface,
+            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                content()
+            }
+        }
+    }
+}
+
+/** Theme picker as a true segmented control: one bordered track, equal-width
+ *  segments, the active one tinted and outlined in the brand accent. */
+@Composable
+private fun <T> SegmentedChoiceRow(
+    label: String,
+    choices: List<Pair<T, String>>,
+    selected: T,
+    onSelected: (T) -> Unit,
+) {
+    val colors = plexusSemanticColors()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = label,
+            color = colors.textPrimary,
+            fontSize = PlexusTypography.BodySmall.fontSize,
+            lineHeight = PlexusTypography.BodySmall.lineHeight,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Surface(
+            shape = RoundedCornerShape(PlexusRadius.Control),
+            color = colors.surfaceRaised,
+            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+        ) {
+            Row(modifier = Modifier.fillMaxWidth().padding(3.dp)) {
+                choices.forEach { (value, labelText) ->
+                    val active = value == selected
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(PlexusRadius.Control),
+                        color = if (active) colors.accentBrand.copy(alpha = 0.16f) else androidx.compose.ui.graphics.Color.Transparent,
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (active) colors.accentBrand.copy(alpha = 0.7f) else androidx.compose.ui.graphics.Color.Transparent,
+                        ),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clickable { onSelected(value) }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = labelText,
+                                color = if (active) colors.textPrimary else colors.textMuted,
+                                fontSize = PlexusTypography.Caption.fontSize,
+                                lineHeight = PlexusTypography.Caption.lineHeight,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Language picker as an even two-column grid, mirroring the mock's collapsed
+ *  four-up grid on phone widths. */
+@Composable
+private fun <T> GridChoiceRow(
+    label: String,
+    choices: List<Pair<T, String>>,
+    selected: T,
+    onSelected: (T) -> Unit,
+) {
+    val colors = plexusSemanticColors()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = label,
+            color = colors.textPrimary,
+            fontSize = PlexusTypography.BodySmall.fontSize,
+            lineHeight = PlexusTypography.BodySmall.lineHeight,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            choices.chunked(2).forEach { rowChoices ->
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    rowChoices.forEach { (value, labelText) ->
+                        val active = value == selected
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(PlexusRadius.Control),
+                            color = if (active) colors.accentBrand.copy(alpha = 0.12f) else androidx.compose.ui.graphics.Color.Transparent,
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (active) colors.accentBrand.copy(alpha = 0.7f) else colors.borderStrong,
+                            ),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clickable { onSelected(value) }
+                                    .padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = labelText,
+                                    color = if (active) colors.textPrimary else colors.textMuted,
+                                    fontSize = PlexusTypography.Caption.fontSize,
+                                    lineHeight = PlexusTypography.Caption.lineHeight,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                    if (rowChoices.size == 1) Box(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+/** Settings row with the mock's leading icon tile: a rounded square tinted in
+ *  the accent (or the danger hue for destructive rows) carrying the glyph. */
+@Composable
+private fun IconNavigationRow(
+    icon: @Composable () -> Unit,
+    title: String,
+    summary: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    danger: Boolean = false,
+) {
+    val colors = plexusSemanticColors()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clip(RoundedCornerShape(PlexusRadius.Control))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 2.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .background(
+                    if (danger) colors.errorTint else colors.accentBrand.copy(alpha = 0.12f),
+                    RoundedCornerShape(PlexusRadius.Control),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            icon()
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                color = when {
+                    !enabled -> colors.textMuted
+                    danger -> colors.error
+                    else -> colors.textPrimary
+                },
+                fontSize = PlexusTypography.BodySmall.fontSize,
+                lineHeight = PlexusTypography.BodySmall.lineHeight,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = summary,
+                color = colors.textMuted,
+                fontSize = PlexusTypography.Caption.fontSize,
+                lineHeight = PlexusTypography.Caption.lineHeight,
+                maxLines = 2,
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = if (enabled) colors.accentBrand else colors.textMuted,
+        )
+    }
+}
+
+/** The subscription card from the mock: star badge, plan title plus meta line
+ *  and an "active" pill when a subscription is installed. */
+@Composable
+private fun SubscriptionCard(
+    title: String,
+    meta: String,
+    pill: String?,
+    onClick: () -> Unit,
+) {
+    val colors = plexusSemanticColors()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(PlexusRadius.Control))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 2.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .background(colors.warning.copy(alpha = 0.14f), RoundedCornerShape(PlexusRadius.Control)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Default.Star,
+                contentDescription = null,
+                tint = colors.warning,
+                modifier = Modifier.size(21.dp),
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                text = title,
+                color = colors.textPrimary,
+                fontSize = PlexusTypography.BodySmall.fontSize,
+                lineHeight = PlexusTypography.BodySmall.lineHeight,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+            )
+            if (meta.isNotBlank()) {
+                Text(
+                    text = meta,
+                    color = colors.textMuted,
+                    fontSize = PlexusTypography.Caption.fontSize,
+                    lineHeight = PlexusTypography.Caption.lineHeight,
+                    maxLines = 1,
+                )
+            }
+            if (pill != null) {
+                Surface(
+                    shape = RoundedCornerShape(PlexusRadius.Pill),
+                    color = colors.warning.copy(alpha = 0.12f),
+                ) {
+                    Text(
+                        text = pill.uppercase(),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        color = colors.warning,
+                        fontSize = PlexusTypography.Caption.fontSize,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = colors.accentBrand,
+        )
+    }
+}
 @Composable
 private fun SubscriptionSettingsScreen(
     strings: SettingsScreenStrings,

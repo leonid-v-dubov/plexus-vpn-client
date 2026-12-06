@@ -159,4 +159,14 @@
     <string name="show_password">Show password</string>
     <string name="hide_password">Hide</string>
     <string name="sign_in_no_account">No account?</string>
+    <string name="measure_speed">Measure speed</string>
+    <string name="speed_test_title">Speed test</string>
+    <string name="speed_test_body_active">Download a test payload through the active tunnel and measure the effective speed. The payload counts towards your VPN quota.</string>
+    <string name="speed_test_body_connect">The tunnel will connect to this server first, then a test payload is downloaded and the effective speed measured. The payload counts towards your VPN quota.</string>
+    <string name="speed_test_start">Measure</string>
+    <string name="appearance_caption">Personalization</string>
+    <string name="vpn_features_caption">Security</string>
+    <string name="subscription_caption">Plan</string>
+    <string name="account_caption">Management</string>
+    <string name="subscription_active_pill">Active</string>
 </resources>
