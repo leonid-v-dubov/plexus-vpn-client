@@ -110,6 +110,9 @@ class MainActivity : ComponentActivity() {
     private var refreshingSubscription by mutableStateOf(false)
     private var authSignedIn by mutableStateOf(false)
     private var authBusy by mutableStateOf(false)
+    private var signInRequested by mutableStateOf(false)
+    private var provisioningSubscription by mutableStateOf(false)
+    private var provisionSettingsError by mutableStateOf(false)
     private var authFailed by mutableStateOf(false)
     private var provisionFailed by mutableStateOf(false)
     private var authGoogleClientId by mutableStateOf<String?>(null)
@@ -393,6 +396,10 @@ class MainActivity : ComponentActivity() {
                 subscriptionUrlLabel = stringResource(R.string.subscription_url_label),
                 paste = stringResource(R.string.paste),
                 importing = stringResource(R.string.importing),
+                getConfiguration = stringResource(R.string.get_configuration),
+                provisioningInProgress = stringResource(R.string.provisioning_progress),
+                provisionReplaceTitle = stringResource(R.string.provision_replace_title),
+                provisionReplaceBody = stringResource(R.string.provision_replace_body),
                 cancel = stringResource(R.string.cancel),
                 noSubscription = stringResource(R.string.no_subscription),
                 accountTitle = stringResource(R.string.settings_account),
@@ -438,7 +445,9 @@ class MainActivity : ComponentActivity() {
                     }
                 },
                 importing = importingSubscription,
-                errorMessage = subscriptionError?.let { stringResource(subscriptionErrorResource(it)) },
+                provisioning = provisioningSubscription,
+                errorMessage = subscriptionError?.let { stringResource(subscriptionErrorResource(it)) }
+                    ?: if (provisionSettingsError) stringResource(R.string.provisioning_failed) else null,
                 editorVisible = subscriptionEditorVisible,
             )
             val activeFeatureText = listOfNotNull(
@@ -450,7 +459,9 @@ class MainActivity : ComponentActivity() {
                 if (settingsState.killSwitchEnabled) stringResource(R.string.kill_switch_active_short) else null,
             ).joinToString(" · ").ifBlank { null }
             PlexusVpnTheme(themeMode = settingsState.themeMode) {
-                if (subscription == null && (!authSignedIn || authFailed || provisionFailed)) {
+                val forcedSignIn = subscription == null && (!authSignedIn || authFailed || provisionFailed)
+                val requestedSignIn = signInRequested && !authSignedIn
+                if (forcedSignIn || requestedSignIn) {
                     SignInScreen(
                         googleClientId = authGoogleClientId,
                         busy = authBusy,
@@ -461,6 +472,14 @@ class MainActivity : ComponentActivity() {
                         onGoogleToken = ::googleSignIn,
                         onGoogleFailure = { authFailed = true },
                         onRetryProvisioning = ::retryProvisioning,
+                        onClose = if (requestedSignIn && !forcedSignIn) {
+                            {
+                                signInRequested = false
+                                authFailed = false
+                            }
+                        } else {
+                            null
+                        },
                     )
                 } else if (settingsVisible) {
                     SettingsScreen(
@@ -484,6 +503,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onImportSubscription = ::importSubscription,
                         onDeleteSubscription = ::deleteSubscription,
+                        onProvisionSubscription = ::provisionSubscriptionFromSettings,
                         onDeleteAccount = ::openAccountDeletion,
                         onSignOut = ::signOutAndWipeLocalProfile,
                         page = settingsPage,
@@ -656,6 +676,7 @@ class MainActivity : ComponentActivity() {
             val success = withContext(Dispatchers.IO) { action() }
             if (success) {
                 authSignedIn = true
+                signInRequested = false
                 bootstrapProvisionedSubscription()
             } else {
                 authBusy = false
@@ -664,20 +685,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // plexus-auth grants VPN_BASE synchronously, while core's cached
+    // permission projection may lag for a few seconds. Retry the
+    // bootstrap briefly before surfacing a false provisioning error.
+    private suspend fun provisionWithRetries(): SubscriptionOperationResult? {
+        var last: SubscriptionOperationResult? = null
+        repeat(3) { attempt ->
+            last = authClient.provision()?.let { repository.importSubscription(it) }
+            if (last?.success != true && attempt < 2) delay(2_000)
+        }
+        return last
+    }
+
     private fun bootstrapProvisionedSubscription() {
         authBusy = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                // plexus-auth grants VPN_BASE synchronously, while core's cached
-                // permission projection may lag for a few seconds. Retry the
-                // bootstrap briefly before surfacing a false provisioning error.
-                var last: SubscriptionOperationResult? = null
-                repeat(3) { attempt ->
-                    last = authClient.provision()?.let { repository.importSubscription(it) }
-                    if (last?.success != true && attempt < 2) delay(2_000)
-                }
-                last
-            }
+            val result = withContext(Dispatchers.IO) { provisionWithRetries() }
             authBusy = false
             if (result?.success == true) {
                 subscription = result.snapshot
@@ -686,6 +709,40 @@ class MainActivity : ComponentActivity() {
                 subscriptionError = null
             } else {
                 provisionFailed = true
+            }
+        }
+    }
+
+    /** Settings-triggered provisioning: the signed-in account's server-side
+     *  VPN profile replaces (or installs) the local subscription. A signed-out
+     *  user is routed through the sign-in screen first — a successful sign-in
+     *  bootstraps the same profile. */
+    private fun provisionSubscriptionFromSettings() {
+        if (!authSignedIn) {
+            signInRequested = true
+            return
+        }
+        if (provisioningSubscription) return
+        provisioningSubscription = true
+        provisionSettingsError = false
+        subscriptionError = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { provisionWithRetries() }
+            provisioningSubscription = false
+            if (result?.success == true) {
+                val reconnectTunnel = snapshot.phase.isTunnelActive()
+                subscription = result.snapshot
+                refreshError = null
+                subscriptionError = null
+                provisionSettingsError = false
+                subscriptionEditorVisible = false
+                if (reconnectTunnel) {
+                    settingsVisible = false
+                    settingsPage = SettingsPage.Home
+                    connectTunnel()
+                }
+            } else {
+                provisionSettingsError = true
             }
         }
     }

@@ -158,6 +158,9 @@
     <string name="create_account">Создать аккаунт</string>
     <string name="sign_in_progress">Вход…</string>
     <string name="provisioning_progress">Готовим подписку…</string>
+    <string name="get_configuration">Получить конфигурацию</string>
+    <string name="provision_replace_title">Заменить текущую подписку?</string>
+    <string name="provision_replace_body">VPN-профиль, привязанный к вашему аккаунту Plexus, будет подготовлен на сервере и заменит текущую подписку на этом устройстве.</string>
     <string name="sign_in_or_email">или по почте</string>
     <string name="sign_in_terms_notice">Продолжая, вы принимаете</string>
     <string name="show_password">Показать пароль</string>
