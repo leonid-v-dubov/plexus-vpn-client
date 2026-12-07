@@ -19,6 +19,11 @@
     <string name="quota_unavailable">Данные о квоте недоступны.</string>
     <string name="quota_used">Использовано %1$s из %2$s</string>
     <string name="quota_used_no_total">Использовано %1$s</string>
+    <string name="quota_used_value">%1$s из %2$s</string>
+    <string name="subscription_traffic_used">Использовано трафика</string>
+    <string name="subscription_updated_label">Обновлено</string>
+    <string name="subscription_auto_refresh_label">Автообновление</string>
+    <string name="subscription_auto_refresh_every_hours">каждые %1$d ч</string>
     <string name="endpoints_title">Точки подключения</string>
     <string name="no_endpoints_yet">Точки подключения появятся здесь после обновления подписки.</string>
     <string name="subscription_input_title">Введите ссылку на подписку Plexus</string>

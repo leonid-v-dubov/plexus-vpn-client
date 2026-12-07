@@ -111,7 +111,7 @@ fun SettingsScreen(
             onOpenSystemVpnSettings = onOpenSystemVpnSettings,
             modifier = modifier,
         )
-        SettingsPage.Subscription -> SubscriptionSettingsScreen(
+        SettingsPage.Subscription -> SubscriptionSettingsRedesignScreen(
             strings = strings,
             state = subscriptionState,
             onBack = { onPageChange(SettingsPage.Home) },
@@ -534,198 +534,6 @@ private fun SubscriptionCard(
     }
 }
 @Composable
-private fun SubscriptionSettingsScreen(
-    strings: SettingsScreenStrings,
-    state: SubscriptionSettingsUiState,
-    onBack: () -> Unit,
-    onEditorVisibilityChange: (Boolean) -> Unit,
-    onImportSubscription: (String) -> Unit,
-    onDeleteSubscription: () -> Unit,
-    onProvisionSubscription: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = plexusSemanticColors()
-    val clipboard = LocalClipboardManager.current
-    var subscriptionInput by remember { mutableStateOf("") }
-    var confirmDelete by remember { mutableStateOf(false) }
-    var confirmProvision by remember { mutableStateOf(false) }
-    SettingsScaffold(
-        title = strings.subscriptionTitle,
-        backContentDescription = strings.back,
-        onBack = onBack,
-        modifier = modifier,
-    ) {
-        SettingsSection(title = null) {
-            if (state.installed) {
-                Text(
-                    text = state.title ?: strings.subscriptionTitle,
-                    color = colors.textPrimary,
-                    fontSize = PlexusTypography.BodySmall.fontSize,
-                    lineHeight = PlexusTypography.BodySmall.lineHeight,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                state.details.forEach { detail ->
-                    SettingsCaption(text = detail)
-                }
-            } else {
-                SettingsCaption(text = strings.noSubscription)
-            }
-
-            if (!state.editorVisible) {
-                val busy = state.importing || state.provisioning
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (state.installed) {
-                        TextButton(
-                            onClick = { confirmDelete = true },
-                            enabled = !busy,
-                        ) {
-                            Text(strings.deleteSubscription, color = colors.error)
-                        }
-                        TextButton(
-                            onClick = { onEditorVisibilityChange(true) },
-                            enabled = !busy,
-                        ) {
-                            Text(strings.changeSubscription)
-                        }
-                    } else {
-                        TextButton(
-                            onClick = { onEditorVisibilityChange(true) },
-                            enabled = !busy,
-                        ) {
-                            Text(strings.addSubscription)
-                        }
-                    }
-                    Button(
-                        onClick = {
-                            if (state.installed) {
-                                confirmProvision = true
-                            } else {
-                                onProvisionSubscription()
-                            }
-                        },
-                        enabled = !busy,
-                    ) {
-                        Text(
-                            if (state.provisioning) {
-                                strings.provisioningInProgress
-                            } else {
-                                strings.getConfiguration
-                            },
-                        )
-                    }
-                }
-            }
-
-            if (state.editorVisible) {
-                Text(
-                    text = strings.subscriptionInputTitle,
-                    color = colors.textPrimary,
-                    fontSize = PlexusTypography.BodySmall.fontSize,
-                    lineHeight = PlexusTypography.BodySmall.lineHeight,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                OutlinedTextField(
-                    value = subscriptionInput,
-                    onValueChange = { subscriptionInput = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(strings.subscriptionUrlLabel) },
-                    singleLine = true,
-                    enabled = !state.importing,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TextButton(
-                        onClick = { subscriptionInput = clipboard.getText()?.text.orEmpty() },
-                        enabled = !state.importing,
-                    ) {
-                        Text(strings.paste)
-                    }
-                    TextButton(
-                        onClick = { onEditorVisibilityChange(false) },
-                        enabled = !state.importing,
-                    ) {
-                        Text(strings.cancel)
-                    }
-                    Button(
-                        onClick = { onImportSubscription(subscriptionInput) },
-                        enabled = subscriptionInput.isNotBlank() && !state.importing,
-                    ) {
-                        val label = when {
-                            state.importing -> strings.importing
-                            state.installed -> strings.saveSubscription
-                            else -> strings.addSubscription
-                        }
-                        Text(label)
-                    }
-                }
-            }
-
-            state.errorMessage?.takeIf { it.isNotBlank() }?.let { error ->
-                Text(
-                    text = error,
-                    color = colors.error,
-                    fontSize = PlexusTypography.Caption.fontSize,
-                    lineHeight = PlexusTypography.Caption.lineHeight,
-                )
-            }
-        }
-    }
-
-    if (confirmProvision) {
-        AlertDialog(
-            onDismissRequest = { confirmProvision = false },
-            title = { Text(strings.provisionReplaceTitle) },
-            text = { Text(strings.provisionReplaceBody) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmProvision = false
-                        onProvisionSubscription()
-                    },
-                ) {
-                    Text(strings.getConfiguration)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmProvision = false }) {
-                    Text(strings.cancel)
-                }
-            },
-        )
-    }
-
-    if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text(strings.deleteSubscriptionConfirmTitle) },
-            text = { Text(strings.deleteSubscriptionConfirmBody) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmDelete = false
-                        onDeleteSubscription()
-                    },
-                ) {
-                    Text(strings.deleteSubscription, color = colors.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) {
-                    Text(strings.cancel)
-                }
-            },
-        )
-    }
-}
-
-@Composable
 private fun SplitTunnelingSettingsScreen(
     strings: SettingsScreenStrings,
     state: VpnSettingsUiState,
@@ -835,7 +643,7 @@ private fun KillSwitchSettingsScreen(
 }
 
 @Composable
-private fun SettingsScaffold(
+internal fun SettingsScaffold(
     title: String,
     backContentDescription: String,
     onBack: () -> Unit,
