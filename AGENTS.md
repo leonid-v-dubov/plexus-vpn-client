@@ -101,8 +101,16 @@ do not erode those boundaries inside this repository.
   close the active HTTP stream; updating UI state alone does not interrupt a
   blocking read. Measurements also need stall/overall bounds rather than
   indefinite progress.
-- Displayed endpoint ping is currently a transport-health hint whose methodology
-  needs separate validation. Do not present it as a precision ICMP measurement.
+- Displayed endpoint ping is the direct TCP-connect RTT to the endpoint entry
+  (`EndpointPingProber`): a blocking connect costs exactly one kernel handshake,
+  and the minimum across three samples discards first-hit DNS cost and transient
+  queueing. Probe sockets are protected outside the tunnel through the service's
+  `socketProtector` hook so an active VPN cannot bend the measurement back into
+  its own tunnel loop. Refreshes pause while the tunnel reconnects or a
+  speedtest is running, because those samples would measure load queueing
+  rather than the idle latency users compare rows by. Never substitute health
+  probe durations here: those include TLS handshakes and body transfer, which
+  track throughput rather than RTT.
 
 ## Direct-update channel
 
