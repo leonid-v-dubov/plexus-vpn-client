@@ -92,6 +92,7 @@ class PlexusVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        socketProtector = { socket -> protect(socket) }
         settingsStore = VpnSettingsStore(applicationContext)
         healthRepository = EndpointHealthRepository(
             JsonlEndpointHealthStore(applicationContext),
@@ -118,6 +119,7 @@ class PlexusVpnService : VpnService() {
         serviceScope.cancel()
         closeTunnel()
         TunnelStateBus.hardLockdownEnabled = null
+        socketProtector = null
         super.onDestroy()
     }
 
@@ -725,6 +727,13 @@ class PlexusVpnService : VpnService() {
     }
 
     companion object {
+        /** Process-wide hook let latency probes exclude their sockets from the
+         *  tunnel without binding to the service. Non-null only while the
+         *  service instance is alive; protecting a socket is harmless when no
+         *  tunnel interface exists. */
+        @Volatile
+        var socketProtector: ((Socket) -> Boolean)? = null
+
         const val ActionStart = "ing.plexus.vpn.action.START"
         const val ActionStop = "ing.plexus.vpn.action.STOP"
         private const val NotificationId = 42

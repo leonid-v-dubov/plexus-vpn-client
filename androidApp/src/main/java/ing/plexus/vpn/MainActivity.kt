@@ -51,6 +51,7 @@ import ing.plexus.vpn.core.subscription.LegacySubscriptionRepository
 import ing.plexus.vpn.core.subscription.SubscriptionError
 import ing.plexus.vpn.core.subscription.SubscriptionOperationResult
 import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
+import ing.plexus.vpn.net.EndpointPingProber
 import ing.plexus.vpn.net.TunnelSpeedTester
 import ing.plexus.vpn.platform.AndroidCapabilityMatrix
 import ing.plexus.vpn.settings.VpnSettingsStore
@@ -80,6 +81,9 @@ import ing.plexus.vpn.vpn.TunnelErrorCodes
 import ing.plexus.vpn.vpn.TunnelRuntime
 import ing.plexus.vpn.vpn.TunnelStateBus
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -135,6 +139,9 @@ class MainActivity : ComponentActivity() {
     private var pendingSpeedTestObservedReconnect = false
     private var pendingSpeedTestRestore: SpeedTestRestore? = null
     private var speedTestJob: kotlinx.coroutines.Job? = null
+    private var endpointPings by mutableStateOf<Map<String, Int>>(emptyMap())
+    private var endpointPingJob: kotlinx.coroutines.Job? = null
+    private val endpointPingProber = EndpointPingProber()
     private var providerBaselineMbps by mutableStateOf<Double?>(null)
     private var providerBaselineNetworkKey: String? = null
     private var providerBaselineJob: kotlinx.coroutines.Job? = null
@@ -206,6 +213,7 @@ class MainActivity : ComponentActivity() {
             loadAuthProviders()
         }
         snapshot = TunnelStateBus.lastSnapshot ?: ConnectionSnapshot()
+        startEndpointPingLoop()
         maybeScheduleProviderBaseline()
         TunnelStateBus.listener = { serviceSnapshot ->
             mainHandler.post {
@@ -298,7 +306,7 @@ class MainActivity : ComponentActivity() {
                 val health = healthByEndpoint[endpoint.id]
                 localized.copy(
                     health = health?.displayHealth(10) ?: localized.health,
-                    latencyMs = health?.lastLatencyMs?.toInt() ?: localized.latencyMs,
+                    latencyMs = endpointPings[endpoint.id],
                 )
             }
             val uiSelectedEndpointId = activeSnapshotEndpointId
@@ -1006,6 +1014,38 @@ class MainActivity : ComponentActivity() {
      *  The probe is rate-limited per physical network, skipped on roaming and
      *  discarded if a VPN appears before it completes. Starting our tunnel
      *  cancels it so the measurement tail cannot be attributed incorrectly. */
+    /** Foreground entry-RTT refresh. Probes are skipped while the tunnel is
+     *  reconnecting or a speedtest is loading the path: those samples would
+     *  measure queueing rather than the idle latency users compare rows by. */
+    private fun startEndpointPingLoop() {
+        if (endpointPingJob != null) return
+        endpointPingJob = scope.launch {
+            while (isActive) {
+                val current = subscription
+                val measurementActive = speedTestStates.values.any {
+                    it is SpeedTestRowState.Connecting || it is SpeedTestRowState.Measuring
+                }
+                val churning = snapshot.phase == ConnectionPhase.Selecting ||
+                    snapshot.phase == ConnectionPhase.Connecting ||
+                    snapshot.phase == ConnectionPhase.Reconnecting
+                if (current != null && !measurementActive && !churning) {
+                    val activeId = snapshot.endpointId.takeIf { snapshot.phase.isTunnelActive() }
+                    val rows = TransportFailoverPolicy.visibleEndpoints(current.endpoints, activeId)
+                    coroutineScope {
+                        rows.map { endpoint ->
+                            async {
+                                endpointPingProber.probe(endpoint)?.let { rtt ->
+                                    endpointPings = endpointPings + (endpoint.id to rtt.toInt())
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                }
+                delay(EndpointPingRefreshMs)
+            }
+        }
+    }
+
     private fun maybeScheduleProviderBaseline() {
         val networkKey = networkIdentityProvider.currentNetworkKey()
         val now = System.currentTimeMillis()
@@ -1591,6 +1631,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val StateSettingsVisible = "settings_visible"
+        private const val EndpointPingRefreshMs = 30_000L
         private const val StateSettingsPage = "settings_page"
         private const val StateSubscriptionEditorVisible = "subscription_editor_visible"
         private const val DefaultSubscriptionUpdateHours = 12
