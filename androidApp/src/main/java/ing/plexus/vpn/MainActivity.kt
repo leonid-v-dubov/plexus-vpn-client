@@ -1529,7 +1529,7 @@ class MainActivity : ComponentActivity() {
         private const val VpnDisclosureAcceptedKey = "vpn-disclosure-accepted"
         private const val PrivacyPolicyUrl = "https://vpn.plexus.ing/datenschutz"
         private const val DefaultSpeedTestBytes = 5L * 1024 * 1024
-        private const val ProviderBaselineBytes = 3L * 1024 * 1024
+        private const val ProviderBaselineBytes = 10L * 1024 * 1024
         private const val ProviderBaselineWarmupBytes = 1L * 1024 * 1024
         private const val ProviderBaselineMaxAgeMs = 3L * 60 * 60 * 1000
         private const val RunningUpdateStallThresholdMs = 2L * 60 * 1000
