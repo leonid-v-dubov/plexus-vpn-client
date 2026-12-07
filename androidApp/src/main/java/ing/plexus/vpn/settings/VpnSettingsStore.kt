@@ -88,8 +88,8 @@ class VpnSettingsStore(context: Context) {
         private const val KeySplitTunnelEnabled = "split_tunnel_enabled"
         private const val KeySplitTunnelExclusions = "split_tunnel_exclusions"
         private const val KeyKillSwitchEnabled = "kill_switch_enabled"
-        private const val ProviderBaselineMbpsPrefix = "provider_baseline_mbps_"
-        private const val ProviderBaselineAtPrefix = "provider_baseline_at_"
+        private const val ProviderBaselineMbpsPrefix = "provider_baseline_mbps_v2_"
+        private const val ProviderBaselineAtPrefix = "provider_baseline_at_v2_"
 
         private fun providerBaselineMbpsKey(networkKey: String) = ProviderBaselineMbpsPrefix + networkKey
         private fun providerBaselineAtKey(networkKey: String) = ProviderBaselineAtPrefix + networkKey

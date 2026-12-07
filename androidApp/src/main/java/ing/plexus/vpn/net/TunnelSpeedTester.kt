@@ -26,11 +26,11 @@ object TunnelSpeedTester {
 
     class MeasurementException(message: String) : Exception(message)
 
-    suspend fun measure(sizeBytes: Long, onProgress: (Float, Double?) -> Unit): Result = withContext(Dispatchers.IO) {
+    suspend fun measure(sizeBytes: Long, warmupBytes: Long = 0L, onProgress: (Float, Double?) -> Unit): Result = withContext(Dispatchers.IO) {
         var lastFailure: Exception? = null
         for (host in SpeedTestHosts) {
             try {
-                return@withContext measureOnce(host, sizeBytes, onProgress)
+                return@withContext measureOnce(host, sizeBytes, warmupBytes, onProgress)
             } catch (failure: IOException) {
                 lastFailure = failure
             }
@@ -38,15 +38,21 @@ object TunnelSpeedTester {
         throw lastFailure ?: MeasurementException("speedtest unavailable")
     }
 
-    private suspend fun measureOnce(host: String, sizeBytes: Long, onProgress: (Float, Double?) -> Unit): Result {
+    private suspend fun measureOnce(
+        host: String,
+        sizeBytes: Long,
+        warmupBytes: Long,
+        onProgress: (Float, Double?) -> Unit,
+    ): Result {
         val url = URL("$host/vpn/speedtest.bin")
+        val totalBytes = sizeBytes + warmupBytes
         val connection = (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = 10_000
             readTimeout = 20_000
             useCaches = false
             setRequestProperty("User-Agent", "plexus-vpn-speedtest")
             setRequestProperty("Accept", "application/octet-stream")
-            setRequestProperty("Range", "bytes=0-${sizeBytes - 1}")
+            setRequestProperty("Range", "bytes=0-${totalBytes - 1}")
         }
         try {
             connection.connect()
@@ -56,32 +62,41 @@ object TunnelSpeedTester {
             val input = connection.inputStream
             val startedAt = System.nanoTime()
             var firstByteAt = 0L
-            var total = 0L
+            var transferred = 0L
+            var measured = 0L
             val buffer = ByteArray(64 * 1024)
             input.use { stream ->
-                while (coroutineContext.isActive && total < sizeBytes) {
-                    val remaining = (sizeBytes - total).coerceAtMost(buffer.size.toLong()).toInt()
+                while (coroutineContext.isActive && measured < sizeBytes) {
+                    val remaining = (totalBytes - transferred).coerceAtMost(buffer.size.toLong()).toInt()
+                    if (remaining <= 0) break
+                    val before = transferred
                     val read = try {
                         stream.read(buffer, 0, remaining)
                     } catch (failure: IOException) {
-                        if (total >= sizeBytes / 2) -1 else throw failure
+                        if (measured >= sizeBytes / 2) -1 else throw failure
                     }
                     if (read < 0) break
-                    if (firstByteAt == 0L) firstByteAt = System.nanoTime()
-                    total += read
-                    val elapsedNanos = System.nanoTime() - firstByteAt
-                    val liveMbps = if (elapsedNanos > 250_000_000L) {
-                        total * 8.0 / (elapsedNanos / 1_000_000_000.0) / 1_000_000.0
-                    } else {
-                        null
+                    transferred += read
+                    val measuredBefore = (before - warmupBytes).coerceAtLeast(0L)
+                    val measuredAfter = (transferred - warmupBytes).coerceAtLeast(0L)
+                    val newlyMeasured = measuredAfter - measuredBefore
+                    if (newlyMeasured > 0) {
+                        if (firstByteAt == 0L) firstByteAt = System.nanoTime()
+                        measured += newlyMeasured
+                        val elapsedNanos = System.nanoTime() - firstByteAt
+                        val liveMbps = if (elapsedNanos > 250_000_000L) {
+                            measured * 8.0 / (elapsedNanos / 1_000_000_000.0) / 1_000_000.0
+                        } else {
+                            null
+                        }
+                        onProgress((measured.toDouble() / sizeBytes.toDouble()).toFloat().coerceAtMost(1f), liveMbps)
                     }
-                    onProgress((total.toDouble() / sizeBytes.toDouble()).toFloat().coerceAtMost(1f), liveMbps)
                 }
             }
             if (!coroutineContext.isActive) throw MeasurementException("cancelled")
-            if (total < sizeBytes / 2) throw MeasurementException("truncated")
+            if (measured < sizeBytes / 2) throw MeasurementException("truncated")
             val elapsedNanos = System.nanoTime() - (if (firstByteAt > 0) firstByteAt else startedAt)
-            return Result(bytes = total, elapsedMs = elapsedNanos / 1_000_000)
+            return Result(bytes = measured, elapsedMs = elapsedNanos / 1_000_000)
         } finally {
             connection.disconnect()
         }

@@ -953,7 +953,7 @@ class MainActivity : ComponentActivity() {
         providerBaselineJob?.cancel()
         providerBaselineJob = scope.launch {
             val measurement = withContext(Dispatchers.IO) {
-                runCatching { TunnelSpeedTester.measure(ProviderBaselineBytes) { _, _ -> } }
+                runCatching { TunnelSpeedTester.measure(ProviderBaselineBytes, warmupBytes = ProviderBaselineWarmupBytes) { _, _ -> } }
             }.getOrNull() ?: return@launch
             if (networkIdentityProvider.currentNetworkKey() == networkKey &&
                 networkIdentityProvider.currentNetworkAllowsProviderBaseline() &&
@@ -1529,7 +1529,8 @@ class MainActivity : ComponentActivity() {
         private const val VpnDisclosureAcceptedKey = "vpn-disclosure-accepted"
         private const val PrivacyPolicyUrl = "https://vpn.plexus.ing/datenschutz"
         private const val DefaultSpeedTestBytes = 5L * 1024 * 1024
-        private const val ProviderBaselineBytes = 1L * 1024 * 1024
+        private const val ProviderBaselineBytes = 3L * 1024 * 1024
+        private const val ProviderBaselineWarmupBytes = 1L * 1024 * 1024
         private const val ProviderBaselineMaxAgeMs = 3L * 60 * 60 * 1000
         private const val RunningUpdateStallThresholdMs = 2L * 60 * 1000
         private const val QueuedUpdateStallThresholdMs = 5L * 60 * 1000
