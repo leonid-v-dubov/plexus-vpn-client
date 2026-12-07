@@ -41,6 +41,25 @@ do not erode those boundaries inside this repository.
 - Every xray config passed to the engine must keep the defensive log normalization
   (`logLevel`, `access:none`, `dnsLog:false`).
 
+## Transport failover
+
+- Route failover is same-exit only: the selected endpoint pins the user-facing
+  exit, while primary REALITY/TLS transports and the xhttp reserve of that same
+  exit remain one candidate universe. A reserve must never silently change the
+  egress geography.
+- xhttp reserve rows are UI implementation detail while every same-exit primary
+  is viable; they stay in the internal failover candidate set even when hidden.
+  The rows reappear when the reserve is active or repeated primary failures make
+  the primary service unhealthy.
+- While a reserve is connected, `PlexusVpnService` probes primary transports
+  outside the tunnel with credential-free TLS decoy fetches. Recovery requires a
+  minimum reserve dwell, repeated probe successes and a pinned single-shot
+  primary connect; a failed return is suppressed before probing again. Do not
+  turn this into latency-based exit switching.
+- The credential-free probe never receives endpoint UUIDs or subscription
+  material. It is only a transport-reachability hint; the actual recovery decision
+  is still validated by the normal tunnel-start and traffic-verification path.
+
 ## Direct-update channel
 
 - Only the `full` flavor may self-update. It polls `/downloads/latest.json` on

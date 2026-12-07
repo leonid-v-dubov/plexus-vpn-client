@@ -5,8 +5,9 @@ import ing.plexus.vpn.core.domain.EndpointRouteClass
 import ing.plexus.vpn.core.domain.TransportProtocol
 
 /** Explicit deterministic endpoint scoring. The weights are intentionally
- * readable: connect-level reliability dominates all positive preferences,
- * while latency and route preference only break otherwise reasonable ties. */
+ * readable: connect-level reliability dominates route preference. Latency is
+ * display/probe evidence only here — transport failover must never turn into
+ * latency-based exit picking. */
 object EndpointSelectionPolicy {
     data class Config(
         val windowSize: Int = 10,
@@ -78,9 +79,16 @@ object EndpointSelectionPolicy {
                 val static = staticPriority(endpoint)
                 var score = static
                 reasons += "static:$static"
-                if (endpoint.id == preferredEndpointId) {
+                val reserveWithPrimary = TransportFailoverPolicy.isReserveTransport(endpoint) && endpoints.any { candidate ->
+                    candidate.id != endpoint.id &&
+                        TransportFailoverPolicy.isPrimaryTransport(candidate) &&
+                        TransportFailoverPolicy.sameExit(candidate, endpoint)
+                }
+                if (endpoint.id == preferredEndpointId && !reserveWithPrimary) {
                     score += config.manualPreferenceBonus
                     reasons += "manual:+${config.manualPreferenceBonus}"
+                } else if (endpoint.id == preferredEndpointId) {
+                    reasons += "manual-reserve:+0"
                 }
                 if (endpoint.id == currentEndpointId) {
                     score += config.currentStickinessBonus
@@ -108,18 +116,6 @@ object EndpointSelectionPolicy {
                     score -= verificationPenalty
                     reasons += "verification:-$verificationPenalty"
                 }
-                healthById[endpoint.id]?.lastLatencyMs?.let { latency ->
-                    val latencyBonus = when {
-                        latency < 150 -> 8
-                        latency < 350 -> 4
-                        latency > 1200 -> -8
-                        else -> 0
-                    }
-                    if (latencyBonus != 0) {
-                        score += latencyBonus
-                        reasons += "latency:${if (latencyBonus > 0) "+" else ""}$latencyBonus"
-                    }
-                }
                 ScoredEndpoint(endpoint, score, assessment, reasons)
             }
             .sortedWith(
@@ -129,7 +125,21 @@ object EndpointSelectionPolicy {
             )
             .toMutableList()
         applyHysteresis(scored, currentEndpointId, preferredEndpointId, config)
+        guaranteeReserveSeat(scored)
         return scored.take(config.maxCandidates)
+    }
+
+    /** A reserve transport must be reachable within the candidate window even
+     * when several same-transport primaries exist. Otherwise a long relay
+     * inventory could consume the whole attempt budget before the alternate
+     * transport is ever tried. The reserve may score higher naturally; this
+     * only guarantees that it is never buried below the third slot. */
+    private fun guaranteeReserveSeat(scored: MutableList<ScoredEndpoint>) {
+        if (scored.size <= 3) return
+        val reserveIndex = scored.indexOfFirst { TransportFailoverPolicy.isReserveTransport(it.endpoint) }
+        if (reserveIndex < 0 || reserveIndex <= 2 || scored[reserveIndex].assessment.hardDown) return
+        val reserve = scored.removeAt(reserveIndex)
+        scored.add(2, reserve)
     }
 
     /** Reconnect hysteresis: the current endpoint keeps its place unless the

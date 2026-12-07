@@ -121,6 +121,7 @@
     <string name="status_waiting_retry">Ждём %1$d с перед следующей попыткой</string>
     <string name="status_connection_degraded">Соединение нестабильно. Проверяем…</string>
     <string name="status_reconnecting">Соединение потеряно, переподключаемся…</string>
+    <string name="status_returning_primary">Основной маршрут восстановлен, возвращаемся…</string>
     <string name="failure_connect_refused">подключение отклонено</string>
     <string name="failure_connect_timeout">тайм-аут подключения</string>
     <string name="failure_network_unreachable">сеть недоступна</string>
@@ -192,4 +193,5 @@
     <string name="update_permission_title">Разрешить обновления</string>
     <string name="update_permission_body">Android требует разрешение на установку обновлений. Разрешите его один раз для Plexus VPN и вернитесь сюда.</string>
     <string name="update_permission_action">Открыть настройки</string>
+    <string name="reserve_transport_active">Активен резервный транспорт</string>
 </resources>
