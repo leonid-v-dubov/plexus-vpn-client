@@ -3,14 +3,15 @@ package ing.plexus.vpn.net
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.coroutines.coroutineContext
 
 /** Throughput measurement through whatever path the device currently routes —
  *  with the tunnel up that is the honest end-to-end speed of the connection.
- *  The payload is a fixed random file on the first-party machine API host, so
- *  the measurement never depends on Cloudflare or another third-party network.
+ *  The payload is a fixed random file on the first-party machine API host family,
+ *  so the measurement never depends on Cloudflare or another third-party network.
  *  The edge serves it with no-cache/no-store; the Range request caps smaller
  *  measurements without storing one copy per size. No endpoint credentials,
  *  tokens or server names are involved or logged. */
@@ -26,7 +27,19 @@ object TunnelSpeedTester {
     class MeasurementException(message: String) : Exception(message)
 
     suspend fun measure(sizeBytes: Long, onProgress: (Float, Double?) -> Unit): Result = withContext(Dispatchers.IO) {
-        val url = URL("https://api.plexus.ing/vpn/speedtest.bin")
+        var lastFailure: Exception? = null
+        for (host in SpeedTestHosts) {
+            try {
+                return@withContext measureOnce(host, sizeBytes, onProgress)
+            } catch (failure: IOException) {
+                lastFailure = failure
+            }
+        }
+        throw lastFailure ?: MeasurementException("speedtest unavailable")
+    }
+
+    private suspend fun measureOnce(host: String, sizeBytes: Long, onProgress: (Float, Double?) -> Unit): Result {
+        val url = URL("$host/vpn/speedtest.bin")
         val connection = (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = 10_000
             readTimeout = 20_000
@@ -37,17 +50,22 @@ object TunnelSpeedTester {
         }
         try {
             connection.connect()
-            if (connection.responseCode !in 200..299) {
-                throw MeasurementException("http ${connection.responseCode}")
-            }
+            val responseCode = connection.responseCode
+            if (responseCode >= 500) throw IOException("speedtest host unavailable: $responseCode")
+            if (responseCode !in 200..299) throw MeasurementException("http $responseCode")
+            val input = connection.inputStream
             val startedAt = System.nanoTime()
             var firstByteAt = 0L
             var total = 0L
             val buffer = ByteArray(64 * 1024)
-            connection.inputStream.use { input ->
+            input.use { stream ->
                 while (coroutineContext.isActive && total < sizeBytes) {
                     val remaining = (sizeBytes - total).coerceAtMost(buffer.size.toLong()).toInt()
-                    val read = input.read(buffer, 0, remaining)
+                    val read = try {
+                        stream.read(buffer, 0, remaining)
+                    } catch (failure: IOException) {
+                        if (total >= sizeBytes / 2) -1 else throw failure
+                    }
                     if (read < 0) break
                     if (firstByteAt == 0L) firstByteAt = System.nanoTime()
                     total += read
@@ -63,9 +81,11 @@ object TunnelSpeedTester {
             if (!coroutineContext.isActive) throw MeasurementException("cancelled")
             if (total < sizeBytes / 2) throw MeasurementException("truncated")
             val elapsedNanos = System.nanoTime() - (if (firstByteAt > 0) firstByteAt else startedAt)
-            Result(bytes = total, elapsedMs = elapsedNanos / 1_000_000)
+            return Result(bytes = total, elapsedMs = elapsedNanos / 1_000_000)
         } finally {
             connection.disconnect()
         }
     }
+
+    private val SpeedTestHosts = listOf("https://api.plexus.ing", "https://ru.api.plexus.ing")
 }
