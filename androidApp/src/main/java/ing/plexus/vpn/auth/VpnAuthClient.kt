@@ -12,6 +12,14 @@ import java.net.URL
  * namespaces onto the backend rows: /auth/... is central auth, /vpn/... the core's
  * client API. */
 class VpnAuthClient(private val store: EncryptedAuthStore) {
+    sealed interface ProvisionResult {
+        data class Success(val subscriptionUrl: String) : ProvisionResult
+        data object Unauthorized : ProvisionResult
+        data object Failed : ProvisionResult
+    }
+
+    private data class HttpResponse(val code: Int, val body: String?)
+
     private val hosts = listOf("https://api.plexus.ing", "https://ru.api.plexus.ing")
     @Volatile private var hostIndex = 0
     @Volatile private var cookies = store.load()
@@ -35,10 +43,21 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
         return request("POST", "/auth/google", body, csrf = true) != null
     }
 
-    fun provision(): String? {
+    fun provision(): ProvisionResult {
         csrf()
-        val response = request("POST", "/vpn/provision", "{\"aup\":true}", csrf = true) ?: return null
-        return runCatching { JSONObject(response).optString("subscriptionUrl").ifBlank { null } }.getOrNull()
+        val response = requestDetailed("POST", "/vpn/provision", "{\"aup\":true}", csrf = true)
+            ?: return ProvisionResult.Failed
+        if (response.code in 200..299 && response.body != null) {
+            val url = runCatching {
+                JSONObject(response.body).optString("subscriptionUrl").ifBlank { null }
+            }.getOrNull()
+            return if (url == null) ProvisionResult.Failed else ProvisionResult.Success(url)
+        }
+        if ((response.code == 401 || response.code == 403) && sessionDefinitelyInvalid()) {
+            clear()
+            return ProvisionResult.Unauthorized
+        }
+        return ProvisionResult.Failed
     }
 
     fun logout() {
@@ -56,7 +75,12 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
         request("GET", "/auth/csrf", null, csrf = false)
     }
 
-    private fun request(method: String, path: String, body: String?, csrf: Boolean): String? {
+    private fun request(method: String, path: String, body: String?, csrf: Boolean): String? =
+        requestDetailed(method, path, body, csrf)
+            ?.takeIf { it.code in 200..299 }
+            ?.body
+
+    private fun requestDetailed(method: String, path: String, body: String?, csrf: Boolean): HttpResponse? {
         val start = hostIndex
         repeat(hosts.size) { offset ->
             val index = (start + offset) % hosts.size
@@ -71,7 +95,13 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
         return null
     }
 
-    private fun perform(base: String, method: String, body: String?, csrf: Boolean): String? {
+    private fun sessionDefinitelyInvalid(): Boolean {
+        if (!signedIn) return true
+        val response = requestDetailed("GET", "/me", null, csrf = false) ?: return false
+        return response.code == 401 || response.code == 403
+    }
+
+    private fun perform(base: String, method: String, body: String?, csrf: Boolean): HttpResponse {
         val connection = URL(base).openConnection() as HttpURLConnection
         connection.connectTimeout = 10_000
         connection.readTimeout = 15_000
@@ -95,13 +125,13 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
             connection.disconnect()
             throw IOException("vpn host unavailable: $code")
         }
-        if (code !in 200..299) {
-            connection.disconnect()
-            return null
+        val text = if (code in 200..299) {
+            connection.inputStream.use { it.readBytes().decodeToString() }
+        } else {
+            null
         }
-        val text = connection.inputStream.use { it.readBytes().decodeToString() }
         connection.disconnect()
-        return text
+        return HttpResponse(code, text)
     }
 
     private fun captureCookies(connection: HttpURLConnection) {

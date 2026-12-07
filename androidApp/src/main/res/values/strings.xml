@@ -145,6 +145,7 @@
     <string name="sign_in_password">Password</string>
     <string name="sign_in_action">Sign in</string>
     <string name="sign_in_failed">Sign-in or VPN preparation failed. Check the credentials and try again.</string>
+    <string name="sign_in_session_expired">Your sign-in session expired. Sign in again to prepare the VPN.</string>
     <string name="sign_out">Sign out</string>
     <string name="sign_out_summary">Removes the saved session and local VPN profile</string>
     <string name="quota_daily_used">today %1$s of %2$s</string>
