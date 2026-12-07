@@ -54,6 +54,14 @@ do not erode those boundaries inside this repository.
   paths, country relays and the xhttp reserve of the same exit collapse into one
   row; users never choose firstbyte/Beget/xhttp manually. Manual selection pins
   the exit only, while transport choice inside it is automatic.
+- The subscription carries two direct REALITY decoys of the same edge path
+  (`reality` and `reality-ru`, differing only in SNI). They are one logical
+  direct slot: the selection policy keeps only the country-preferred decoy in
+  the candidate window (ru decoy for Russian/unknown-country networks, primary
+  decoy on known foreign networks), and the orchestrator gives the alternate
+  decoy exactly one try when the first decoy's path came up but verification
+  failed. A connect-level failure of the shared host:port skips the sibling —
+  never burn failover time on the same dead address.
 - A fresh network tries the direct exit path first. Relay and reserve transports
   take over from connect-level health evidence; Wi-Fi health is scoped by hashed
   SSID plus the registered network country when Android exposes one; cellular

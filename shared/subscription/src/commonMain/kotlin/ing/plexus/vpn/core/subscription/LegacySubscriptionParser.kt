@@ -111,12 +111,14 @@ object LegacySubscriptionParser {
             hostHeader = hostHeader,
             packetEncoding = packetEncoding,
             routeClass = routeClass(fragment, protocol, query["plexus-route"]),
+            routeId = query["plexus-route"]?.lowercase(),
         )
     }
 
     private fun routeClass(fragment: String, protocol: TransportProtocol, routeHint: String?): EndpointRouteClass {
         when (routeHint?.lowercase()) {
             "reality" -> return EndpointRouteClass.Direct
+            "reality-ru" -> return EndpointRouteClass.Direct
             "xhttp" -> return EndpointRouteClass.XhttpFallback
             "ru-exit" -> return EndpointRouteClass.MskRelay
         }

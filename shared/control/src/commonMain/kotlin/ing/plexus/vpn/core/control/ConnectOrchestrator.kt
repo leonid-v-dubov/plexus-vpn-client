@@ -1,6 +1,7 @@
 package ing.plexus.vpn.core.control
 
 import ing.plexus.vpn.core.domain.Endpoint
+import ing.plexus.vpn.core.domain.EndpointRouteClass
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
@@ -112,13 +113,18 @@ class ConnectOrchestrator(
         }
         if (candidates.isEmpty()) return ConnectRunResult.NoEndpoints
         emit(ConnectProgress.CandidatesOrdered(candidates))
+        val queue = candidates.toMutableList()
 
         var attempts = 0
         var lastFailureClass = ConnectFailureClass.Unknown
         var lastFailureEndpoint: Endpoint? = null
         var backoffIndex = 0
+        val attemptedEndpointIds = mutableSetOf<String>()
 
-        candidateLoop@ for ((candidateIndex, endpoint) in candidates.withIndex()) {
+        var candidateIndex = 0
+        candidateLoop@ while (candidateIndex < queue.size) {
+            val endpoint = queue[candidateIndex]
+            attemptedEndpointIds += endpoint.id
             var endpointAttempt = 0
             val endpointAttemptLimit = if (endpoint.id == plan.pinnedEndpointId) 1 else plan.maxAttemptsPerEndpoint
             while (endpointAttempt < endpointAttemptLimit && attempts < plan.maxTotalAttempts) {
@@ -144,9 +150,14 @@ class ConnectOrchestrator(
                 val canRetryEndpoint = failure.isRetryableConnectLevel() &&
                     endpointAttempt < endpointAttemptLimit &&
                     attempts < plan.maxTotalAttempts
+                if (!canRetryEndpoint && failure in DECOY_RETRY_FAILURES) {
+                    alternateDecoy(endpoint, plan.endpoints, attemptedEndpointIds, queue, candidateIndex)?.let { sibling ->
+                        queue.add(candidateIndex + 1, sibling)
+                    }
+                }
                 val nextEndpoint = when {
                     canRetryEndpoint -> endpoint
-                    candidateIndex + 1 < candidates.size -> candidates[candidateIndex + 1]
+                    candidateIndex + 1 < queue.size -> queue[candidateIndex + 1]
                     else -> null
                 }
                 emit(ConnectProgress.AttemptFailed(endpoint, failure, nextEndpoint))
@@ -159,15 +170,49 @@ class ConnectOrchestrator(
                 }
                 break
             }
-            if (candidateIndex + 1 < candidates.size && attempts < plan.maxTotalAttempts) {
+            if (candidateIndex + 1 < queue.size && attempts < plan.maxTotalAttempts) {
                 backoffIndex++
                 val delayMs = backoffPolicy.delayMs(backoffIndex)
-                emit(ConnectProgress.Backoff(delayMs, candidates[candidateIndex + 1]))
+                emit(ConnectProgress.Backoff(delayMs, queue[candidateIndex + 1]))
                 if (delayMs > 0) delay(delayMs)
             }
             if (attempts >= plan.maxTotalAttempts) break@candidateLoop
+            candidateIndex++
         }
         return ConnectRunResult.Failure(lastFailureClass, lastFailureEndpoint, attempts)
+    }
+
+    private companion object {
+        /** Failures where the TCP path clearly came up but the tunnel did not —
+         * exactly the signature of a burned decoy rather than a dead host. A
+         * connect-level failure instead means the host:port itself is unreachable,
+         * and the sibling decoy on the same address would waste seconds. */
+        val DECOY_RETRY_FAILURES = setOf(
+            ConnectFailureClass.TunnelVerification,
+            ConnectFailureClass.TlsHandshake,
+        )
+    }
+
+    /** The other REALITY decoy of the same direct path: same edge server:port,
+     * different endpoint identity, never tried in this run. The selection policy
+     * drops such siblings from the ranked window so they cannot starve relays;
+     * this is the single controlled re-entry point for them. */
+    private fun alternateDecoy(
+        endpoint: Endpoint,
+        allEndpoints: List<Endpoint>,
+        attemptedEndpointIds: Set<String>,
+        queue: List<Endpoint>,
+        candidateIndex: Int,
+    ): Endpoint? {
+        if (endpoint.routeClass != EndpointRouteClass.Direct) return null
+        return allEndpoints.firstOrNull { candidate ->
+            candidate.id != endpoint.id &&
+                candidate.routeClass == EndpointRouteClass.Direct &&
+                candidate.server.equals(endpoint.server, ignoreCase = true) &&
+                candidate.port == endpoint.port &&
+                candidate.id !in attemptedEndpointIds &&
+                (candidateIndex + 1 until queue.size).none { queue[it].id == candidate.id }
+        }
     }
 
     private data class AttemptOutcome(

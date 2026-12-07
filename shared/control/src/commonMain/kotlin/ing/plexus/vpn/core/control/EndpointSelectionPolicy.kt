@@ -127,6 +127,7 @@ object EndpointSelectionPolicy {
             )
             .toMutableList()
         applyHysteresis(scored, currentEndpointId, preferredEndpointId, config)
+        collapseDirectDecoyVariants(scored)
         guaranteeReserveSeat(scored)
         return scored.take(config.maxCandidates)
     }
@@ -178,7 +179,7 @@ object EndpointSelectionPolicy {
     }
 
     private fun staticPriority(endpoint: Endpoint, networkCountry: String?): Int = when (endpoint.routeClass) {
-        EndpointRouteClass.Direct -> 110
+        EndpointRouteClass.Direct -> directPriority(endpoint, networkCountry)
         EndpointRouteClass.MskRelay -> relayPriority(isRussia = networkCountry == null || networkCountry == "ru")
         EndpointRouteClass.XhttpFallback -> 72
         EndpointRouteClass.Unknown -> when (endpoint.protocol) {
@@ -195,6 +196,39 @@ object EndpointSelectionPolicy {
      * other countries appear, their country must become explicit endpoint metadata
      * rather than another name heuristic. */
     private fun relayPriority(isRussia: Boolean): Int = if (isRussia) 100 else 70
+
+    /** The two direct REALITY variants are the same edge host:port with different
+     * decoy SNIs, so they collapse into one direct slot downstream — these scores
+     * only decide WHICH decoy is tried first. The ru decoy leads for Russian or
+     * unknown-country networks (unknown may well be Russia with hidden country);
+     * the primary decoy leads on networks known to be elsewhere. Both stay above
+     * relay static priority so the direct slot as a whole always comes first. */
+    private fun directPriority(endpoint: Endpoint, networkCountry: String?): Int {
+        val ruNetwork = networkCountry == null || networkCountry == "ru"
+        return when (endpoint.routeId) {
+            "reality-ru" -> if (ruNetwork) 112 else 108
+            "reality" -> if (ruNetwork) 108 else 112
+            else -> 110
+        }
+    }
+
+    /** Direct REALITY endpoints sharing server:port are decoy variants of the
+     * same direct path, not independent paths. Keep only the best-scored one in
+     * the ranked window — the orchestrator can still reach the dropped sibling
+     * through the full endpoint list when the first decoy's verification fails.
+     * Without this collapse two decoys would consume the whole candidate window
+     * and starve the relay fallback the user model requires. */
+    private fun collapseDirectDecoyVariants(scored: MutableList<ScoredEndpoint>) {
+        val seen = mutableSetOf<String>()
+        val iterator = scored.iterator()
+        while (iterator.hasNext()) {
+            val item = iterator.next()
+            val endpoint = item.endpoint
+            if (endpoint.routeClass != EndpointRouteClass.Direct) continue
+            val key = endpoint.server.lowercase() + ":" + endpoint.port
+            if (!seen.add(key)) iterator.remove()
+        }
+    }
 
     private fun networkCountry(networkKey: String): String? =
         Regex(";cc=([a-z]{2})(?:$|;)").find(networkKey)?.groupValues?.get(1)

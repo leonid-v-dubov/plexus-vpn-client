@@ -179,6 +179,63 @@ class ConnectOrchestratorTest {
     }
 
     @Test
+    fun verificationFailureOnDirectTriesTheAlternateDecoyBeforeTheRelay() = runTest {
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, "Finland", server = "relay.example")
+        val directRu = endpoint("direct-ru", EndpointRouteClass.Direct, "Finland", routeId = "reality-ru")
+        val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland", routeId = "reality")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        val operations = FakeTunnelOperations(verifyFailures = mutableSetOf(directRu.id, direct.id))
+
+        val result = ConnectOrchestrator(health).connect(
+            plan = ConnectPlan(
+                endpoints = listOf(direct, directRu, relay),
+                preferredEndpointId = null,
+                networkKey = network,
+            ),
+            operations = operations,
+        )
+
+        val success = assertIs<ConnectRunResult.Success>(result)
+        assertEquals(relay.id, success.endpoint.id)
+        assertEquals(3, success.attempts)
+        assertEquals(
+            listOf(
+                "preflight:direct-ru", "start:direct-ru", "verify:direct-ru",
+                "preflight:direct", "start:direct", "verify:direct",
+                "preflight:msk", "start:msk", "verify:msk",
+            ),
+            operations.calls.filter { it != "teardown" },
+        )
+    }
+
+    @Test
+    fun connectLevelFailureOnDirectSkipsTheSiblingDecoyOnTheSameAddress() = runTest {
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, "Finland", server = "relay.example")
+        val directRu = endpoint("direct-ru", EndpointRouteClass.Direct, "Finland", routeId = "reality-ru")
+        val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland", routeId = "reality")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        val operations = FakeTunnelOperations(
+            preflightFailures = mutableMapOf(
+                directRu.id to mutableListOf(ConnectFailureClass.ConnectTimeout, ConnectFailureClass.ConnectTimeout),
+            ),
+        )
+
+        val result = ConnectOrchestrator(health).connect(
+            plan = ConnectPlan(
+                endpoints = listOf(direct, directRu, relay),
+                preferredEndpointId = null,
+                networkKey = network,
+            ),
+            operations = operations,
+        )
+
+        val success = assertIs<ConnectRunResult.Success>(result)
+        assertEquals(relay.id, success.endpoint.id)
+        assertEquals(0, operations.calls.count { it == "preflight:direct" },
+            "a dead host:port must not be retried through the second decoy")
+    }
+
+    @Test
     fun classifierMapsHumanFailureFamilies() {
         assertEquals(ConnectFailureClass.ConnectRefused, ConnectFailureClassifier.classifyMessage("connection refused"))
         assertEquals(ConnectFailureClass.ConnectTimeout, ConnectFailureClassifier.classifyMessage("dial tcp: i/o timeout"))
@@ -207,14 +264,21 @@ class ConnectOrchestratorTest {
         assertEquals(15_000, ReconnectPolicy.backoffMs(10))
     }
 
-    private fun endpoint(id: String, routeClass: EndpointRouteClass, title: String) = Endpoint(
+    private fun endpoint(
+        id: String,
+        routeClass: EndpointRouteClass,
+        title: String,
+        server: String = "vpn.example",
+        routeId: String? = null,
+    ) = Endpoint(
         id = id,
         title = title,
         protocol = TransportProtocol.VlessReality,
-        server = "vpn.example",
+        server = server,
         port = 443,
         uuid = "11111111-2222-3333-4444-555555555555",
         routeClass = routeClass,
+        routeId = routeId,
     )
 }
 
