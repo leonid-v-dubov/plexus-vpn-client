@@ -82,20 +82,13 @@ fun EndpointRow(
                     maxLines = 1,
                 )
                 Text(
-                    text = summaryText,
-                    color = colors.textMuted,
+                    text = latencyText,
+                    color = latencyColor(colors, latencyMs, endpoint.health),
                     fontSize = PlexusTypography.Caption.fontSize,
                     lineHeight = PlexusTypography.Caption.lineHeight,
                     maxLines = 2,
                 )
             }
-            Text(
-                text = latencyText,
-                color = latencyColor(colors, latencyMs, endpoint.health),
-                fontSize = PlexusTypography.Label.fontSize,
-                lineHeight = PlexusTypography.Label.lineHeight,
-                fontWeight = PlexusTypography.Label.fontWeight,
-            )
             SpeedTestAction(
                 state = speedTestState,
                 enabled = enabled,
