@@ -85,6 +85,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -132,6 +133,7 @@ class MainActivity : ComponentActivity() {
     private var speedTestSizeBytes by mutableStateOf(DefaultSpeedTestBytes)
     private var pendingSpeedTestEndpointId: String? = null
     private var pendingSpeedTestObservedReconnect = false
+    private var pendingSpeedTestRestore: SpeedTestRestore? = null
     private var speedTestJob: kotlinx.coroutines.Job? = null
     private var providerBaselineMbps by mutableStateOf<Double?>(null)
     private var providerBaselineNetworkKey: String? = null
@@ -216,12 +218,15 @@ class MainActivity : ComponentActivity() {
                 }
                 if (pendingId != null && serviceSnapshot.phase == ConnectionPhase.Connected) {
                     if (serviceSnapshot.endpointId == pendingId) {
+                        val restore = pendingSpeedTestRestore
                         pendingSpeedTestEndpointId = null
                         pendingSpeedTestObservedReconnect = false
-                        runSpeedTest(pendingId)
+                        pendingSpeedTestRestore = null
+                        runSpeedTest(pendingId, restore)
                     } else if (pendingSpeedTestObservedReconnect) {
                         pendingSpeedTestEndpointId = null
                         pendingSpeedTestObservedReconnect = false
+                        pendingSpeedTestRestore = null
                         speedTestStates = speedTestStates + (pendingId to SpeedTestRowState.Failed)
                     }
                 }
@@ -229,6 +234,7 @@ class MainActivity : ComponentActivity() {
                     pendingSpeedTestEndpointId?.let { failedId ->
                         pendingSpeedTestEndpointId = null
                         pendingSpeedTestObservedReconnect = false
+                        pendingSpeedTestRestore = null
                         speedTestStates = speedTestStates + (failedId to SpeedTestRowState.Failed)
                     }
                 }
@@ -894,14 +900,23 @@ class MainActivity : ComponentActivity() {
     private fun startSpeedTest(endpointId: String) {
         cancelSpeedTestMeasurement()
         val activeHere = snapshot.phase.isTunnelActive() && snapshot.endpointId == endpointId
+        val restore = if (activeHere) {
+            null
+        } else {
+            SpeedTestRestore(
+                tunnelWasActive = snapshot.phase.isTunnelActive(),
+                selectedEndpointId = subscription?.selectedEndpointId,
+            )
+        }
         if (subscription?.selectedEndpointId != endpointId) {
             selectEndpoint(endpointId, invalidateSpeedTest = false)
         }
         pendingSpeedTestEndpointId = endpointId.takeUnless { activeHere }
         pendingSpeedTestObservedReconnect = false
+        pendingSpeedTestRestore = restore
         speedTestStates = speedTestStates + (endpointId to SpeedTestRowState.Connecting)
         if (activeHere) {
-            runSpeedTest(endpointId)
+            runSpeedTest(endpointId, restore = null)
             return
         }
         if (!snapshot.phase.isTunnelActive()) {
@@ -913,21 +928,41 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun runSpeedTest(endpointId: String) {
+    private fun runSpeedTest(endpointId: String, restore: SpeedTestRestore?) {
         speedTestJob?.cancel()
         speedTestJob = scope.launch {
-            val baselineMbps = currentProviderBaselineMbps()
-            speedTestStates = speedTestStates + (endpointId to SpeedTestRowState.Measuring(0f, baselineMbps = baselineMbps))
-            val result = runCatching {
-                TunnelSpeedTester.measure(speedTestSizeBytes) { progress, liveMbps ->
-                    speedTestStates = speedTestStates + (endpointId to SpeedTestRowState.Measuring(progress, liveMbps, baselineMbps))
+            val job = coroutineContext.job
+            try {
+                val baselineMbps = currentProviderBaselineMbps()
+                speedTestStates = speedTestStates + (endpointId to SpeedTestRowState.Measuring(0f, baselineMbps = baselineMbps))
+                val result = runCatching {
+                    TunnelSpeedTester.measure(speedTestSizeBytes) { progress, liveMbps ->
+                        speedTestStates = speedTestStates + (endpointId to SpeedTestRowState.Measuring(progress, liveMbps, baselineMbps))
+                    }
+                }
+                if (!coroutineContext.isActive) return@launch
+                speedTestStates = speedTestStates + (endpointId to result.fold(
+                    onSuccess = { SpeedTestRowState.Result(it.mbps, baselineMbps) },
+                    onFailure = { SpeedTestRowState.Failed },
+                ))
+            } finally {
+                if (speedTestJob == job) {
+                    speedTestJob = null
+                    restoreTunnelAfterSpeedTest(restore)
                 }
             }
-            if (!coroutineContext.isActive) return@launch
-            speedTestStates = speedTestStates + (endpointId to result.fold(
-                onSuccess = { SpeedTestRowState.Result(it.mbps, baselineMbps) },
-                onFailure = { SpeedTestRowState.Failed },
-            ))
+        }
+    }
+
+    private fun restoreTunnelAfterSpeedTest(restore: SpeedTestRestore?) {
+        restore ?: return
+        if (!restore.tunnelWasActive) {
+            startService(Intent(this, PlexusVpnService::class.java).setAction(PlexusVpnService.ActionStop))
+            return
+        }
+        val selectedBefore = restore.selectedEndpointId ?: return
+        if (subscription?.selectedEndpointId != selectedBefore || snapshot.endpointId != selectedBefore) {
+            selectEndpoint(selectedBefore, invalidateSpeedTest = false)
         }
     }
 
@@ -936,6 +971,7 @@ class MainActivity : ComponentActivity() {
         speedTestJob = null
         pendingSpeedTestEndpointId = null
         pendingSpeedTestObservedReconnect = false
+        pendingSpeedTestRestore = null
         speedTestStates = speedTestStates.mapValues { (_, state) ->
             if (state is SpeedTestRowState.Connecting || state is SpeedTestRowState.Measuring) {
                 SpeedTestRowState.Idle
@@ -944,6 +980,11 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    private data class SpeedTestRestore(
+        val tunnelWasActive: Boolean,
+        val selectedEndpointId: String?,
+    )
 
     private fun currentProviderBaselineMbps(): Double? {
         val networkKey = networkIdentityProvider.currentNetworkKey()
@@ -1407,6 +1448,7 @@ class MainActivity : ComponentActivity() {
         pendingSpeedTestEndpointId?.let { endpointId ->
             pendingSpeedTestEndpointId = null
             pendingSpeedTestObservedReconnect = false
+            pendingSpeedTestRestore = null
             speedTestStates = speedTestStates + (endpointId to SpeedTestRowState.Failed)
         }
     }
