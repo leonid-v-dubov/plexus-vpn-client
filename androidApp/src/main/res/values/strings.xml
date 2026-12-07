@@ -154,6 +154,9 @@
     <string name="create_account">Create account</string>
     <string name="sign_in_progress">Signing in…</string>
     <string name="provisioning_progress">Preparing your subscription…</string>
+    <string name="get_configuration">Get configuration</string>
+    <string name="provision_replace_title">Replace the current subscription?</string>
+    <string name="provision_replace_body">The VPN profile linked to your Plexus account will be prepared on the server and replace the current subscription on this device.</string>
     <string name="sign_in_or_email">or by email</string>
     <string name="sign_in_terms_notice">By continuing you accept the</string>
     <string name="show_password">Show password</string>

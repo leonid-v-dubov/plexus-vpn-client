@@ -154,6 +154,9 @@
     <string name="create_account">Konto erstellen</string>
     <string name="sign_in_progress">Anmeldung…</string>
     <string name="provisioning_progress">Abo wird vorbereitet…</string>
+    <string name="get_configuration">Konfiguration abrufen</string>
+    <string name="provision_replace_title">Aktuelles Abo ersetzen?</string>
+    <string name="provision_replace_body">Das mit deinem Plexus-Konto verknüpfte VPN-Profil wird auf dem Server vorbereitet und ersetzt das aktuelle Abo auf diesem Gerät.</string>
     <string name="sign_in_or_email">oder per E-Mail</string>
     <string name="sign_in_terms_notice">Indem du fortfährst, akzeptierst du die</string>
     <string name="show_password">Passwort anzeigen</string>
