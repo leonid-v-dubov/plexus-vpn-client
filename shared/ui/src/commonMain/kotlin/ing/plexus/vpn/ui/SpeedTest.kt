@@ -1,10 +1,5 @@
 package ing.plexus.vpn.ui
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -115,16 +110,6 @@ fun SpeedTestAction(
         is SpeedTestRowState.Measuring -> {
             val liveMbps = state.mbps
             val tint = liveMbps?.let { speedColor(colors, it, state.baselineMbps) } ?: colors.accentBrand
-            val transition = rememberInfiniteTransition(label = "speedtest-measuring")
-            val needlePosition = transition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 850),
-                    repeatMode = RepeatMode.Reverse,
-                ),
-                label = "speedtest-measuring-needle",
-            )
             if (liveMbps == null) {
                 Column(
                     modifier = interactiveModifier,
@@ -140,7 +125,7 @@ fun SpeedTestAction(
                 SpeedGaugeReadout(
                     modifier = interactiveModifier,
                     tint = tint,
-                    needlePosition = needlePosition.value,
+                    needlePosition = speedNeedlePosition(liveMbps, state.baselineMbps),
                     mbps = liveMbps,
                     providerLabel = providerLabel,
                     baselineMbps = state.baselineMbps,
@@ -153,7 +138,7 @@ fun SpeedTestAction(
             SpeedGaugeReadout(
                 modifier = interactiveModifier,
                 tint = speedColor,
-                needlePosition = speedNeedlePosition(state.mbps),
+                needlePosition = speedNeedlePosition(state.mbps, state.baselineMbps),
                 mbps = state.mbps,
                 providerLabel = providerLabel,
                 baselineMbps = state.baselineMbps,
@@ -266,8 +251,11 @@ private fun speedColor(
     }
 }
 
-private fun speedNeedlePosition(mbps: Double): Float =
-    kotlin.math.sqrt((mbps.coerceAtLeast(0.0) / 200.0).coerceAtMost(1.0)).toFloat()
+private fun speedNeedlePosition(mbps: Double, baselineMbps: Double? = null): Float {
+    val baseline = baselineMbps?.takeIf { it.isFinite() && it > 0.0 } ?: 200.0
+    val ceiling = maxOf(baseline, mbps, 1.0)
+    return (mbps.coerceAtLeast(0.0) / ceiling).coerceIn(0.0, 1.0).toFloat()
+}
 
 private fun formatMbpsValue(mbps: Double): String = when {
     mbps >= 100 -> "${mbps.toInt()}"
