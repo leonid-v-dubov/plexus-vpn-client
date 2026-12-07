@@ -125,15 +125,28 @@ fun SpeedTestAction(
                 ),
                 label = "speedtest-measuring-needle",
             )
-            SpeedGaugeReadout(
-                modifier = interactiveModifier,
-                tint = tint,
-                needlePosition = needlePosition.value,
-                mbps = liveMbps,
-                providerLabel = providerLabel,
-                baselineMbps = state.baselineMbps,
-                mutedColor = colors.textMuted,
-            )
+            if (liveMbps == null) {
+                Column(
+                    modifier = interactiveModifier,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = colors.accentBrand,
+                        strokeWidth = 2.dp,
+                    )
+                }
+            } else {
+                SpeedGaugeReadout(
+                    modifier = interactiveModifier,
+                    tint = tint,
+                    needlePosition = needlePosition.value,
+                    mbps = liveMbps,
+                    providerLabel = providerLabel,
+                    baselineMbps = state.baselineMbps,
+                    mutedColor = colors.textMuted,
+                )
+            }
         }
         is SpeedTestRowState.Result -> {
             val speedColor = speedColor(colors, state.mbps, state.baselineMbps)
