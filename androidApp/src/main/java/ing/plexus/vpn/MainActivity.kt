@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.core.graphics.drawable.toBitmap
@@ -69,6 +70,8 @@ import ing.plexus.vpn.ui.SettingsScreen
 import ing.plexus.vpn.ui.SettingsScreenStrings
 import ing.plexus.vpn.ui.SplitTunnelAppChoice
 import ing.plexus.vpn.ui.SpeedTestRowState
+import ing.plexus.vpn.ui.SubscriptionMetaItem
+import ing.plexus.vpn.ui.SubscriptionQuotaUiState
 import ing.plexus.vpn.ui.SubscriptionSettingsUiState
 import ing.plexus.vpn.ui.VpnSettingsUiState
 import ing.plexus.vpn.vpn.PendingTunnelStart
@@ -294,6 +297,7 @@ class MainActivity : ComponentActivity() {
                     latencyMs = health?.lastLatencyMs?.toInt() ?: localized.latencyMs,
                 )
             }
+            val platformLocale = LocalLocale.current.platformLocale
             val usedBytes = currentSubscription?.quota?.usedBytes
             val totalBytes = currentSubscription?.quota?.totalBytes
             val monthlyQuotaText = when {
@@ -455,23 +459,58 @@ class MainActivity : ComponentActivity() {
                 } else {
                     listOfNotNull(subscriptionTitleText, endpointCountText).joinToString(" · ")
                 },
-                details = if (currentSubscription == null) {
+                endpointCountText = endpointCountText.takeIf { currentSubscription != null },
+                quota = if (currentSubscription == null || usedBytes == null) {
+                    null
+                } else {
+                    val progress = totalBytes?.takeIf { it > 0L }?.let { total ->
+                        (usedBytes.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f)
+                    }
+                    SubscriptionQuotaUiState(
+                        label = stringResource(R.string.subscription_traffic_used),
+                        value = if (totalBytes != null) {
+                            stringResource(R.string.quota_used_value, formatBytes(usedBytes), formatBytes(totalBytes))
+                        } else {
+                            formatBytes(usedBytes)
+                        },
+                        percentText = progress?.let {
+                            String.format(platformLocale, "%.1f%%", it * 100f)
+                        },
+                        progress = progress,
+                        note = if (dailyUsedBytes != null && dailyTotalBytes != null) {
+                            stringResource(R.string.quota_daily_used, formatBytes(dailyUsedBytes), formatBytes(dailyTotalBytes))
+                        } else {
+                            null
+                        },
+                    )
+                },
+                metaItems = if (currentSubscription == null) {
                     emptyList()
                 } else {
                     buildList {
-                        add(endpointCountText)
-                        add(quotaText)
                         currentSubscription.fetchedAtEpochSeconds?.let { fetchedAt ->
-                            add(stringResource(R.string.subscription_last_updated, formatEpochSeconds(fetchedAt)))
+                            add(
+                                SubscriptionMetaItem(
+                                    label = stringResource(R.string.subscription_updated_label),
+                                    value = formatEpochSeconds(fetchedAt),
+                                ),
+                            )
                         }
                         add(
-                            stringResource(
-                                R.string.subscription_auto_refresh_hours,
-                                currentSubscription.updateIntervalHours ?: DefaultSubscriptionUpdateHours,
+                            SubscriptionMetaItem(
+                                label = stringResource(R.string.subscription_auto_refresh_label),
+                                value = stringResource(
+                                    R.string.subscription_auto_refresh_every_hours,
+                                    currentSubscription.updateIntervalHours ?: DefaultSubscriptionUpdateHours,
+                                ),
                             ),
                         )
-                        add(stringResource(R.string.subscription_auto_refresh_note))
                     }
+                },
+                autoRefreshNote = if (currentSubscription == null) {
+                    null
+                } else {
+                    stringResource(R.string.subscription_auto_refresh_note)
                 },
                 importing = importingSubscription,
                 provisioning = provisioningSubscription,

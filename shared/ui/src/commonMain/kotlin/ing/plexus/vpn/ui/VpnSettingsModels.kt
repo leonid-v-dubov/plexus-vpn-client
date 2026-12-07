@@ -9,11 +9,27 @@ enum class SettingsPage {
     Subscription,
 }
 
+data class SubscriptionQuotaUiState(
+    val label: String,
+    val value: String,
+    val percentText: String? = null,
+    val progress: Float? = null,
+    val note: String? = null,
+)
+
+data class SubscriptionMetaItem(
+    val label: String,
+    val value: String,
+)
+
 data class SubscriptionSettingsUiState(
     val installed: Boolean = false,
     val title: String? = null,
     val summary: String = "",
-    val details: List<String> = emptyList(),
+    val endpointCountText: String? = null,
+    val quota: SubscriptionQuotaUiState? = null,
+    val metaItems: List<SubscriptionMetaItem> = emptyList(),
+    val autoRefreshNote: String? = null,
     val importing: Boolean = false,
     val provisioning: Boolean = false,
     val errorMessage: String? = null,
