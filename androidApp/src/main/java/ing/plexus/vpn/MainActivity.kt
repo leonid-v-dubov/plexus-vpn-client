@@ -540,7 +540,9 @@ class MainActivity : ComponentActivity() {
                         onSelectEndpoint = ::selectEndpoint,
                         onOpenSubscriptionSettings = {
                             settingsPage = SettingsPage.Subscription
-                            subscriptionEditorVisible = currentSubscription == null
+                            // The account-driven Get-configuration action is the primary
+                            // path now — land on the choice view, not the URL editor.
+                            subscriptionEditorVisible = false
                             subscriptionError = null
                             settingsVisible = true
                         },
