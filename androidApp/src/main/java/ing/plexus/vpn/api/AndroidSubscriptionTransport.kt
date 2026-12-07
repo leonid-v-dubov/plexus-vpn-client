@@ -33,7 +33,7 @@ class AndroidSubscriptionTransport : SubscriptionTransport {
         connection.readTimeout = 15_000
         connection.instanceFollowRedirects = false
         connection.setRequestProperty("Accept", accept)
-        connection.setRequestProperty("User-Agent", "plexus-vpn-android/" + BuildConfig.VERSION_NAME + " logical-exits/1")
+        connection.setRequestProperty("User-Agent", "plexus-vpn-android/" + BuildConfig.VERSION_NAME + " logical-exits/2")
         return try {
             val code = connection.responseCode
             if (code !in 200..299) {
