@@ -66,7 +66,10 @@ do not erode those boundaries inside this repository.
   the DNS-only machine hosts (`api.plexus.ing`, then `ru.api.plexus.ing`),
   validates the strict manifest schema, downloads the exact ABI artifact with
   Android `DownloadManager`, verifies byte size plus SHA-256 and only then
-  opens the system installer through the full-only `FileProvider`.
+  opens the system installer through the full-only `FileProvider`. A running
+  download with no byte progress for two minutes (five minutes while queued or
+  paused) is cancelled, its partial artifact discarded and the user returned to
+  the retryable failure state instead of an indefinite progress spinner.
 - The `play` flavor must never gain the update check, `REQUEST_INSTALL_PACKAGES`
   or the update provider; store distribution owns updates there.
 

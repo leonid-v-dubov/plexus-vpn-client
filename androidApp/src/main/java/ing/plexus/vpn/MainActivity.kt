@@ -7,6 +7,7 @@ import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -39,6 +40,7 @@ import ing.plexus.vpn.core.control.ConnectionPhase
 import ing.plexus.vpn.core.control.ConnectionSnapshot
 import ing.plexus.vpn.core.control.ConnectionStateMachine
 import ing.plexus.vpn.core.control.EndpointHealthRecord
+import ing.plexus.vpn.core.control.ProgressStallDetector
 import ing.plexus.vpn.core.control.TransportFailoverPolicy
 import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.core.domain.EndpointRouteClass
@@ -1019,6 +1021,7 @@ class MainActivity : ComponentActivity() {
     private fun observeStoredUpdate(stored: AppUpdateController.StoredDownload) {
         appUpdatePollJob?.cancel()
         appUpdatePollJob = scope.launch {
+            val stallDetector = ProgressStallDetector()
             while (isActive) {
                 val download = withContext(Dispatchers.IO) { updateController.queryDownload(stored.downloadId) }
                 when (download.status) {
@@ -1034,6 +1037,15 @@ class MainActivity : ComponentActivity() {
                             totalBytes = total,
                             progressText = updateProgressText(download.downloadedBytes, total),
                         )
+                        val stallThreshold = if (download.status == AppUpdateController.DownloadStatus.Running) {
+                            RunningUpdateStallThresholdMs
+                        } else {
+                            QueuedUpdateStallThresholdMs
+                        }
+                        if (stallDetector.isStalled(download.downloadedBytes, SystemClock.elapsedRealtime(), stallThreshold)) {
+                            failStalledUpdateDownload(stored)
+                            return@launch
+                        }
                         delay(700)
                     }
                     AppUpdateController.DownloadStatus.Successful -> {
@@ -1049,6 +1061,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private suspend fun failStalledUpdateDownload(stored: AppUpdateController.StoredDownload) {
+        withContext(Dispatchers.IO) {
+            updateController.cancelDownload(stored.downloadId)
+            updateController.targetFile(stored.fileName)?.delete()
+            updateController.clearStoredDownload()
+        }
+        showUpdateFailure(stored)
     }
 
     private suspend fun verifyStoredUpdate(stored: AppUpdateController.StoredDownload) {
@@ -1435,5 +1456,7 @@ class MainActivity : ComponentActivity() {
         private const val DefaultSpeedTestBytes = 5L * 1024 * 1024
         private const val ProviderBaselineBytes = 1L * 1024 * 1024
         private const val ProviderBaselineMaxAgeMs = 3L * 60 * 60 * 1000
+        private const val RunningUpdateStallThresholdMs = 2L * 60 * 1000
+        private const val QueuedUpdateStallThresholdMs = 5L * 60 * 1000
     }
 }
