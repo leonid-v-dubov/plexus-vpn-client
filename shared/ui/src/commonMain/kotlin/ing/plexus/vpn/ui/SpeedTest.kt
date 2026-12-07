@@ -121,13 +121,22 @@ fun SpeedTestAction(
             }
         }
         is SpeedTestRowState.Measuring -> {
-            val progress = state.progress.coerceIn(0f, 1f)
             val liveMbps = state.mbps
             val tint = liveMbps?.let { speedColor(colors, it) } ?: colors.accentBrand
+            val transition = rememberInfiniteTransition(label = "speedtest-measuring")
+            val needlePosition = transition.animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 850),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "speedtest-measuring-needle",
+            )
             SpeedGaugeReadout(
                 modifier = interactiveModifier,
                 tint = tint,
-                needlePosition = liveMbps?.let { speedNeedlePosition(it) } ?: progress,
+                needlePosition = needlePosition.value,
                 mbps = liveMbps,
                 providerLabel = providerLabel,
                 baselineMbps = state.baselineMbps,
