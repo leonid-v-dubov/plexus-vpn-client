@@ -161,10 +161,86 @@ class EndpointSelectionPolicyTest {
         assertEquals(listOf("relay-b", "relay-d"), ranked.map { it.endpoint.title })
     }
 
-    private fun endpoint(id: String, routeClass: EndpointRouteClass, title: String) = Endpoint(
+    @Test
+    fun manualReservePreferenceDoesNotOverrideAPrimaryOfTheSameExit() {
+        val primary = endpoint("primary", EndpointRouteClass.Direct, title = "Finland")
+        val reserve = endpoint(
+            "reserve",
+            EndpointRouteClass.XhttpFallback,
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+        )
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(primary, reserve),
+            records = emptyList(),
+            preferredEndpointId = reserve.id,
+            networkKey = network,
+        )
+
+        assertEquals(primary.id, ranked.first().endpoint.id)
+        assertEquals(listOf("manual-reserve:+0"), ranked.first { it.endpoint.id == reserve.id }.reasons.filter { it.startsWith("manual") })
+    }
+
+    @Test
+    fun reserveTransportIsNeverBuriedOutsideTheCandidateWindow() {
+        val primaries = (1..3).map {
+            endpoint("primary-$it", EndpointRouteClass.Direct, title = "Finland")
+        }
+        val reserve = endpoint(
+            "reserve",
+            EndpointRouteClass.XhttpFallback,
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+        )
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = primaries + reserve,
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = network,
+        )
+
+        assertEquals(3, ranked.size)
+        assertEquals(reserve.id, ranked[2].endpoint.id)
+    }
+
+    @Test
+    fun hardDownReserveTransportDoesNotGetAGuaranteedSeat() {
+        val primaries = (1..3).map {
+            endpoint("primary-$it", EndpointRouteClass.Direct, title = "Finland")
+        }
+        val reserve = endpoint(
+            "reserve",
+            EndpointRouteClass.XhttpFallback,
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+        )
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        repeat(4) {
+            health.recordConnectFailure(reserve.id, network, ConnectFailureClass.ConnectTimeout)
+        }
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = primaries + reserve,
+            records = health.all(),
+            preferredEndpointId = null,
+            networkKey = network,
+        )
+
+        assertEquals(3, ranked.size)
+        assertEquals(null, ranked.firstOrNull { it.endpoint.id == reserve.id })
+    }
+
+    private fun endpoint(
+        id: String,
+        routeClass: EndpointRouteClass,
+        title: String,
+        protocol: TransportProtocol = TransportProtocol.VlessReality,
+    ) = Endpoint(
         id = id,
         title = title,
-        protocol = TransportProtocol.VlessReality,
+        protocol = protocol,
         server = "vpn.example",
         port = 443,
         uuid = "11111111-2222-3333-4444-555555555555",

@@ -88,6 +88,80 @@ class ConnectOrchestratorTest {
     }
 
     @Test
+    fun pinnedRecoveryEndpointIsAttemptedBeforeScoredFallbacks() = runTest {
+        val primary = endpoint("primary", EndpointRouteClass.Direct, "Finland")
+        val reserve = endpoint("reserve", EndpointRouteClass.XhttpFallback, "Finland")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        val operations = FakeTunnelOperations()
+
+        val result = ConnectOrchestrator(health).connect(
+            plan = ConnectPlan(
+                endpoints = listOf(primary, reserve),
+                preferredEndpointId = reserve.id,
+                pinnedEndpointId = primary.id,
+                networkKey = network,
+            ),
+            operations = operations,
+        )
+
+        assertIs<ConnectRunResult.Success>(result)
+        assertEquals("preflight:primary", operations.calls.first())
+    }
+
+    @Test
+    fun pinnedRecoveryEndpointDoesNotConsumeASecondImmediateAttempt() = runTest {
+        val primary = endpoint("primary", EndpointRouteClass.Direct, "Finland")
+        val reserve = endpoint("reserve", EndpointRouteClass.XhttpFallback, "Finland")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        val operations = FakeTunnelOperations(
+            preflightFailures = mutableMapOf(
+                primary.id to mutableListOf(ConnectFailureClass.ConnectTimeout, ConnectFailureClass.ConnectTimeout),
+            ),
+        )
+
+        val result = ConnectOrchestrator(health).connect(
+            plan = ConnectPlan(
+                endpoints = listOf(primary, reserve),
+                preferredEndpointId = reserve.id,
+                pinnedEndpointId = primary.id,
+                networkKey = network,
+            ),
+            operations = operations,
+        )
+
+        val success = assertIs<ConnectRunResult.Success>(result)
+        assertEquals(reserve.id, success.endpoint.id)
+        assertEquals(1, operations.calls.count { it == "preflight:primary" })
+    }
+
+    @Test
+    fun pinnedRecoveryEndpointSurvivesTheScoredCandidateWindow() = runTest {
+        val primary = endpoint("primary", EndpointRouteClass.Direct, "Finland")
+        val reserve = endpoint("reserve", EndpointRouteClass.XhttpFallback, "Finland")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        repeat(4) {
+            health.recordConnectFailure(primary.id, network, ConnectFailureClass.ConnectTimeout)
+        }
+        val operations = FakeTunnelOperations()
+
+        val result = ConnectOrchestrator(
+            health,
+            selectionConfig = EndpointSelectionPolicy.Config(maxCandidates = 1),
+        ).connect(
+            plan = ConnectPlan(
+                endpoints = listOf(primary, reserve),
+                preferredEndpointId = reserve.id,
+                pinnedEndpointId = primary.id,
+                networkKey = network,
+            ),
+            operations = operations,
+        )
+
+        assertIs<ConnectRunResult.Success>(result)
+        assertEquals("preflight:primary", operations.calls.first())
+    }
+
+    @Test
     fun classifierMapsHumanFailureFamilies() {
         assertEquals(ConnectFailureClass.ConnectRefused, ConnectFailureClassifier.classifyMessage("connection refused"))
         assertEquals(ConnectFailureClass.ConnectTimeout, ConnectFailureClassifier.classifyMessage("dial tcp: i/o timeout"))

@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.util.Log
 import ing.plexus.vpn.R
 import ing.plexus.vpn.core.config.XrayConfigCompiler
@@ -28,10 +29,12 @@ import ing.plexus.vpn.core.control.EndpointHealthRepository
 import ing.plexus.vpn.core.control.EngineStartRequest
 import ing.plexus.vpn.core.control.ReconnectPolicy
 import ing.plexus.vpn.core.control.StageResult
+import ing.plexus.vpn.core.control.TransportFailoverPolicy
 import ing.plexus.vpn.core.control.TunnelOperations
 import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.engine.xray.AndroidXrayTransportEngine
 import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
+import ing.plexus.vpn.net.PrimaryTransportProber
 import ing.plexus.vpn.settings.VpnSettingsStore
 import ing.plexus.vpn.storage.InstallationIdentityStore
 import ing.plexus.vpn.storage.JsonlEndpointHealthStore
@@ -39,7 +42,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -62,6 +68,7 @@ class PlexusVpnService : VpnService() {
     private lateinit var networkIdentityProvider: AndroidNetworkIdentityProvider
     private lateinit var installationIdentityStore: InstallationIdentityStore
     private val verifier = TunnelTrafficVerifier()
+    private val primaryTransportProber = PrimaryTransportProber()
     private var connectJob: Job? = null
     private var splitTunnelSettingsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
     private val splitTunnelRestartRunnable = Runnable {
@@ -168,19 +175,26 @@ class PlexusVpnService : VpnService() {
         request: PendingTunnelStart,
         startGeneration: Int,
         currentEndpointId: String?,
+        pinnedEndpointId: String? = null,
     ): ConnectRunResult {
         val orchestrator = ConnectOrchestrator(
             health = healthRepository,
             backoffPolicy = BackoffPolicy(),
         )
         val operations = AndroidTunnelOperations()
+        val failover = TransportFailoverPolicy.plan(
+            endpoints = request.endpoints,
+            preferredEndpointId = request.preferredEndpointId,
+            currentEndpointId = currentEndpointId,
+        )
         return orchestrator.connect(
             plan = ConnectPlan(
-                endpoints = request.endpoints,
-                preferredEndpointId = request.preferredEndpointId,
+                endpoints = failover.endpoints,
+                preferredEndpointId = failover.preferredEndpointId,
                 networkKey = activeNetworkKey,
                 currentEndpointId = currentEndpointId,
                 selectionTiebreakSalt = installationIdentityStore.id,
+                pinnedEndpointId = pinnedEndpointId,
             ),
             operations = operations,
         ) { progress ->
@@ -251,6 +265,101 @@ class PlexusVpnService : VpnService() {
         var consecutiveFailures = 0
         var consecutiveSuccesses = 0
         var reconnectRound = 0
+        var reserveSinceMs: Long? = null
+        var lastRecoveryProbeAtMs = 0L
+        var recoverySuppressedUntilMs = 0L
+        val recoverySuccesses = mutableMapOf<String, Int>()
+
+        suspend fun recoveryTarget(endpoint: Endpoint): Endpoint? {
+            if (!TransportFailoverPolicy.isReserveTransport(endpoint)) return null
+            val since = reserveSinceMs ?: return null
+            val now = SystemClock.elapsedRealtime()
+            if (now - since < ReserveMinimumDwellMs || now < recoverySuppressedUntilMs) return null
+            if (now - lastRecoveryProbeAtMs < RecoveryProbeIntervalMs) return null
+            lastRecoveryProbeAtMs = now
+            val primaries = TransportFailoverPolicy.recoveryPrimaries(request.endpoints, endpoint)
+                .take(RecoveryProbeEndpointLimit)
+            if (primaries.isEmpty()) return null
+            val outcomes = withContext(Dispatchers.IO) {
+                coroutineScope {
+                    primaries.map { candidate ->
+                        async {
+                            candidate to primaryTransportProber.probe(candidate, RecoveryProbeTimeoutMs) { socket ->
+                                protect(socket)
+                            }
+                        }
+                    }.awaitAll()
+                }
+            }
+            var ready: Endpoint? = null
+            for ((candidate, result) in outcomes) {
+                if (result.success) {
+                    healthRepository.recordPassiveSuccess(candidate.id, activeNetworkKey, result.latencyMs)
+                    val count = (recoverySuccesses[candidate.id] ?: 0) + 1
+                    recoverySuccesses[candidate.id] = count
+                    if (ready == null && count >= RequiredRecoverySuccesses) ready = candidate
+                } else {
+                    healthRepository.recordPassiveFailure(
+                        candidate.id,
+                        activeNetworkKey,
+                        result.failureClass ?: ConnectFailureClass.ConnectTimeout,
+                    )
+                    recoverySuccesses[candidate.id] = 0
+                }
+            }
+            return ready
+        }
+
+        suspend fun reconnect(endpoint: Endpoint, detail: String, pinnedEndpointId: String? = null): Boolean {
+            stateMachine.reconnecting(
+                endpoint.id,
+                localizedEndpointTitle(endpoint),
+                detail,
+            )
+            publishState()
+            val reconnectResult = runConnect(
+                request,
+                startGeneration,
+                currentEndpointId = endpoint.id,
+                pinnedEndpointId = pinnedEndpointId,
+            )
+            if (startGeneration != generation) return false
+            when (reconnectResult) {
+                is ConnectRunResult.Success -> {
+                    val now = SystemClock.elapsedRealtime()
+                    connectedEndpoint = reconnectResult.endpoint
+                    endpointId = reconnectResult.endpoint.id
+                    consecutiveSuccesses = 0
+                    if (TransportFailoverPolicy.isReserveTransport(reconnectResult.endpoint)) {
+                        if (reserveSinceMs == null) reserveSinceMs = now
+                        if (pinnedEndpointId != null && reconnectResult.endpoint.id != pinnedEndpointId) {
+                            recoverySuppressedUntilMs = now + FailedRecoveryHolddownMs
+                            recoverySuccesses.clear()
+                        }
+                    } else {
+                        reserveSinceMs = null
+                        recoverySuppressedUntilMs = 0L
+                        recoverySuccesses.clear()
+                    }
+                    stateMachine.connected(
+                        reconnectResult.endpoint.id,
+                        System.currentTimeMillis() / 1000L,
+                        localizedEndpointTitle(reconnectResult.endpoint),
+                    )
+                    publishState()
+                    return true
+                }
+                is ConnectRunResult.Failure -> {
+                    finishConnectFailure(reconnectResult, startGeneration)
+                    return false
+                }
+                ConnectRunResult.NoEndpoints -> {
+                    finishNoEndpoints(startGeneration)
+                    return false
+                }
+            }
+        }
+
         while (true) {
             // Probe traffic rides the tunnel and is metered against the user's
             // server-side quota, so a fixed 15 s cadence would cost tens of MB
@@ -265,6 +374,12 @@ class PlexusVpnService : VpnService() {
             delay(intervalMs)
             if (startGeneration != generation) return
             val endpoint = connectedEndpoint ?: return
+            if (TransportFailoverPolicy.isReserveTransport(endpoint)) {
+                if (reserveSinceMs == null) reserveSinceMs = SystemClock.elapsedRealtime()
+            } else {
+                reserveSinceMs = null
+                recoverySuccesses.clear()
+            }
             activeNetworkKey = networkIdentityProvider.currentNetworkKey()
             val engineRunning = withContext(Dispatchers.IO) {
                 runCatching { engine.isRunning() }.getOrDefault(false)
@@ -286,6 +401,15 @@ class PlexusVpnService : VpnService() {
                 }
                 consecutiveFailures = 0
                 consecutiveSuccesses++
+                val target = recoveryTarget(endpoint)
+                if (target != null && !reconnect(
+                        endpoint,
+                        text(R.string.status_returning_primary),
+                        pinnedEndpointId = target.id,
+                    )
+                ) {
+                    return
+                }
                 continue
             }
 
@@ -317,29 +441,7 @@ class PlexusVpnService : VpnService() {
             publishState()
             delay(ReconnectPolicy.backoffMs(reconnectRound))
             if (startGeneration != generation) return
-            val reconnectResult = runConnect(request, startGeneration, currentEndpointId = endpoint.id)
-            if (startGeneration != generation) return
-            when (reconnectResult) {
-                is ConnectRunResult.Success -> {
-                    connectedEndpoint = reconnectResult.endpoint
-                    endpointId = reconnectResult.endpoint.id
-                    consecutiveSuccesses = 0
-                    stateMachine.connected(
-                        reconnectResult.endpoint.id,
-                        System.currentTimeMillis() / 1000L,
-                        localizedEndpointTitle(reconnectResult.endpoint),
-                    )
-                    publishState()
-                }
-                is ConnectRunResult.Failure -> {
-                    finishConnectFailure(reconnectResult, startGeneration)
-                    return
-                }
-                ConnectRunResult.NoEndpoints -> {
-                    finishNoEndpoints(startGeneration)
-                    return
-                }
-            }
+            if (!reconnect(endpoint, text(R.string.status_reconnecting))) return
         }
     }
 
@@ -610,5 +712,11 @@ class PlexusVpnService : VpnService() {
         private const val MonitorSteadyIntervalMs = 60_000L
         private const val MonitorSteadyAfterSuccesses = 4
         private const val MonitorProbeTimeoutMs = 5_000L
+        private const val ReserveMinimumDwellMs = 120_000L
+        private const val RecoveryProbeIntervalMs = 60_000L
+        private const val RecoveryProbeTimeoutMs = 6_000L
+        private const val RecoveryProbeEndpointLimit = 3
+        private const val RequiredRecoverySuccesses = 3
+        private const val FailedRecoveryHolddownMs = 300_000L
     }
 }

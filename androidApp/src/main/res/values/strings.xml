@@ -117,6 +117,7 @@
     <string name="status_waiting_retry">Waiting %1$d s before the next attempt</string>
     <string name="status_connection_degraded">The connection is unstable. Checking it…</string>
     <string name="status_reconnecting">Connection dropped, reconnecting…</string>
+    <string name="status_returning_primary">Primary route recovered, returning…</string>
     <string name="failure_connect_refused">connection refused</string>
     <string name="failure_connect_timeout">connection timed out</string>
     <string name="failure_network_unreachable">network unreachable</string>
@@ -188,4 +189,5 @@
     <string name="update_permission_title">Allow app updates</string>
     <string name="update_permission_body">Android requires permission to install app updates. Allow it once for Plexus VPN, then return here.</string>
     <string name="update_permission_action">Open settings</string>
+    <string name="reserve_transport_active">Reserve transport active</string>
 </resources>
