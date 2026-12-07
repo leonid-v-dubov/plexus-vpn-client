@@ -14,24 +14,64 @@ class AndroidNetworkIdentityProvider(context: Context) {
 
     fun currentNetworkKey(): String {
         val connectivity = appContext.getSystemService(ConnectivityManager::class.java) ?: return "unknown"
+        return when (val effective = effectivePhysicalCapabilities(connectivity)) {
+            null -> "offline"
+            else -> when {
+                effective.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi:" + wifiSsidHash()
+                effective.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+                effective.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+                else -> "other"
+            }
+        }
+    }
+
+    /** Direct baseline probes are allowed only when the default route is not a VPN
+     *  and the physical network is not roaming. Wi-Fi and wired networks count as
+     *  non-roaming; cellular requires the platform NOT_ROAMING capability. */
+    fun currentNetworkAllowsProviderBaseline(): Boolean {
+        val connectivity = appContext.getSystemService(ConnectivityManager::class.java) ?: return false
+        val active = connectivity.activeNetwork?.let(connectivity::getNetworkCapabilities) ?: return false
+        if (active.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return false
+        return when (val effective = effectivePhysicalCapabilities(connectivity)) {
+            null -> false
+            else -> when {
+                effective.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    effective.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> true
+                effective.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ->
+                    effective.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING)
+                else -> false
+            }
+        }
+    }
+
+    /** Roaming state of the underlying physical network. Unlike the direct-probe
+     *  gate, this remains meaningful while our own VPN is the active network. */
+    fun currentPhysicalNetworkIsNonRoaming(): Boolean {
+        val connectivity = appContext.getSystemService(ConnectivityManager::class.java) ?: return false
+        return when (val effective = effectivePhysicalCapabilities(connectivity)) {
+            null -> false
+            else -> when {
+                effective.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    effective.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> true
+                effective.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ->
+                    effective.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING)
+                else -> false
+            }
+        }
+    }
+
+    private fun effectivePhysicalCapabilities(connectivity: ConnectivityManager): NetworkCapabilities? {
         val capabilities = connectivity.allNetworks
             .asSequence()
             .mapNotNull { network -> connectivity.getNetworkCapabilities(network) }
             .filter { !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) }
             .toList()
         val active = connectivity.activeNetwork?.let(connectivity::getNetworkCapabilities)
-        val effective = capabilities.firstOrNull {
+        return capabilities.firstOrNull {
             it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
         } ?: capabilities.firstOrNull {
             it.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
         } ?: active?.takeUnless { it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) }
-        return when {
-            effective == null -> "offline"
-            effective.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi:" + wifiSsidHash()
-            effective.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
-            effective.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
-            else -> "other"
-        }
     }
 
     private fun wifiSsidHash(): String {

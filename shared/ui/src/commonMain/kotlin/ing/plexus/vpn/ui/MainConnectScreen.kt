@@ -39,7 +39,6 @@ import ing.plexus.design.PlexusTypography
 import ing.plexus.vpn.core.control.ConnectionPhase
 import ing.plexus.vpn.core.control.ConnectionSnapshot
 import ing.plexus.vpn.core.domain.Endpoint
-import ing.plexus.vpn.core.domain.EndpointHealth
 import ing.plexus.vpn.core.domain.TransportProtocol
 
 @Composable
@@ -261,13 +260,8 @@ fun MainConnectScreen(
                                 latencyMs = endpoint.latencyMs,
                                 speedTestState = speedTestStates[endpoint.id] ?: SpeedTestRowState.Idle,
                                 speedTestContentDescription = strings.measureSpeed,
+                                speedTestProviderLabel = strings.speedTestProviderLabel,
                                 onSpeedTestClick = { speedTestTarget = endpoint.id },
-                                healthText = when (endpoint.health) {
-                                    EndpointHealth.Good -> strings.healthGood
-                                    EndpointHealth.Degraded -> strings.healthDegraded
-                                    EndpointHealth.Down -> strings.healthDown
-                                    EndpointHealth.Unknown -> strings.healthUnknown
-                                },
                                 summaryText = when (endpoint.protocol) {
                                     TransportProtocol.VlessXhttp -> strings.endpointSummaryXhttp
                                     TransportProtocol.Unsupported -> strings.endpointUnsupported
@@ -325,6 +319,9 @@ fun MainConnectScreen(
                 body = if (activeHere) strings.speedTestBodyActive else strings.speedTestBodyConnect,
                 startLabel = strings.speedTestStart,
                 cancelLabel = strings.close,
+                sizeLabel = strings.speedTestSizeLabel,
+                sizeLessLabel = strings.speedTestSizeLess,
+                sizeAccurateLabel = strings.speedTestSizeAccurate,
                 sizeChoices = speedTestSizeChoices,
                 selectedSize = speedTestSizeBytes,
                 onSelectSize = onSpeedTestSizeChange,

@@ -127,6 +127,9 @@ class MainActivity : ComponentActivity() {
     private var pendingSpeedTestEndpointId: String? = null
     private var pendingSpeedTestObservedReconnect = false
     private var speedTestJob: kotlinx.coroutines.Job? = null
+    private var providerBaselineMbps by mutableStateOf<Double?>(null)
+    private var providerBaselineNetworkKey: String? = null
+    private var providerBaselineJob: kotlinx.coroutines.Job? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val vpnConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -195,9 +198,11 @@ class MainActivity : ComponentActivity() {
             loadAuthProviders()
         }
         snapshot = TunnelStateBus.lastSnapshot ?: ConnectionSnapshot()
+        maybeScheduleProviderBaseline()
         TunnelStateBus.listener = { serviceSnapshot ->
             mainHandler.post {
                 snapshot = serviceSnapshot
+                if (serviceSnapshot.phase.isTunnelActive()) cancelProviderBaselineMeasurement()
                 healthRecords = healthStore.load()
                 val pendingId = pendingSpeedTestEndpointId
                 if (pendingId != null && serviceSnapshot.phase != ConnectionPhase.Connected && serviceSnapshot.phase != ConnectionPhase.Error) {
@@ -340,6 +345,10 @@ class MainActivity : ComponentActivity() {
                 speedTestBodyActive = stringResource(R.string.speed_test_body_active),
                 speedTestBodyConnect = stringResource(R.string.speed_test_body_connect),
                 speedTestStart = stringResource(R.string.speed_test_start),
+                speedTestSizeLabel = stringResource(R.string.speed_test_size_label),
+                speedTestSizeLess = stringResource(R.string.speed_test_size_less),
+                speedTestSizeAccurate = stringResource(R.string.speed_test_size_accurate),
+                speedTestProviderLabel = stringResource(R.string.speed_test_provider_label),
             )
             val appUpdateStrings = AppUpdateStrings(
                 availableTitle = stringResource(R.string.update_available_title),
@@ -796,8 +805,8 @@ class MainActivity : ComponentActivity() {
     private fun speedTestSizeChoices(): List<Pair<Long, String>> = listOf(
         1L * 1024 * 1024 to formatBytes(1L * 1024 * 1024),
         5L * 1024 * 1024 to formatBytes(5L * 1024 * 1024),
+        10L * 1024 * 1024 to formatBytes(10L * 1024 * 1024),
         25L * 1024 * 1024 to formatBytes(25L * 1024 * 1024),
-        100L * 1024 * 1024 to formatBytes(100L * 1024 * 1024),
     )
 
     /** Entry point of a per-endpoint measurement. An already-running tunnel on
@@ -829,17 +838,60 @@ class MainActivity : ComponentActivity() {
     private fun runSpeedTest(endpointId: String) {
         speedTestJob?.cancel()
         speedTestJob = scope.launch {
-            speedTestStates = speedTestStates + (endpointId to SpeedTestRowState.Measuring(0f))
+            val baselineMbps = currentProviderBaselineMbps()
+            speedTestStates = speedTestStates + (endpointId to SpeedTestRowState.Measuring(0f, baselineMbps = baselineMbps))
             val result = runCatching {
-                TunnelSpeedTester.measure(speedTestSizeBytes) { progress ->
-                    speedTestStates = speedTestStates + (endpointId to SpeedTestRowState.Measuring(progress))
+                TunnelSpeedTester.measure(speedTestSizeBytes) { progress, liveMbps ->
+                    speedTestStates = speedTestStates + (endpointId to SpeedTestRowState.Measuring(progress, liveMbps, baselineMbps))
                 }
             }
             speedTestStates = speedTestStates + (endpointId to result.fold(
-                onSuccess = { SpeedTestRowState.Result(it.mbps) },
+                onSuccess = { SpeedTestRowState.Result(it.mbps, baselineMbps) },
                 onFailure = { SpeedTestRowState.Failed },
             ))
         }
+    }
+
+    private fun currentProviderBaselineMbps(): Double? {
+        val networkKey = networkIdentityProvider.currentNetworkKey()
+        if (!networkIdentityProvider.currentPhysicalNetworkIsNonRoaming()) return null
+        return providerBaselineMbps.takeIf { providerBaselineNetworkKey == networkKey }
+    }
+
+    /** Measures a small direct-network baseline only while the tunnel is down.
+     *  The probe is rate-limited per physical network, skipped on roaming and
+     *  discarded if a VPN appears before it completes. Starting our tunnel
+     *  cancels it so the measurement tail cannot be attributed incorrectly. */
+    private fun maybeScheduleProviderBaseline() {
+        val networkKey = networkIdentityProvider.currentNetworkKey()
+        val now = System.currentTimeMillis()
+        val cached = settingsStore.providerBaselineMbps(networkKey, now, ProviderBaselineMaxAgeMs)
+        providerBaselineNetworkKey = networkKey
+        providerBaselineMbps = cached.takeIf { networkIdentityProvider.currentPhysicalNetworkIsNonRoaming() }
+        if (cached != null || snapshot.phase.isTunnelActive() ||
+            !networkIdentityProvider.currentNetworkAllowsProviderBaseline()
+        ) {
+            return
+        }
+        providerBaselineJob?.cancel()
+        providerBaselineJob = scope.launch {
+            val measurement = withContext(Dispatchers.IO) {
+                runCatching { TunnelSpeedTester.measure(ProviderBaselineBytes) { _, _ -> } }
+            }.getOrNull() ?: return@launch
+            if (networkIdentityProvider.currentNetworkKey() == networkKey &&
+                networkIdentityProvider.currentNetworkAllowsProviderBaseline() &&
+                !snapshot.phase.isTunnelActive()
+            ) {
+                settingsStore.setProviderBaselineMbps(networkKey, measurement.mbps, System.currentTimeMillis())
+                providerBaselineNetworkKey = networkKey
+                providerBaselineMbps = measurement.mbps
+            }
+        }
+    }
+
+    private fun cancelProviderBaselineMeasurement() {
+        providerBaselineJob?.cancel()
+        providerBaselineJob = null
     }
 
     private fun selectedEndpoint(): Endpoint? {
@@ -1274,6 +1326,7 @@ class MainActivity : ComponentActivity() {
             errorMessage = connectErrorText(TunnelErrorCodes.NoEndpoints)
             return
         }
+        cancelProviderBaselineMeasurement()
         stateMachine.connecting(endpoint.id, endpoint.title)
         snapshot = stateMachine.snapshot
         errorMessage = null
@@ -1380,5 +1433,7 @@ class MainActivity : ComponentActivity() {
         private const val VpnDisclosureAcceptedKey = "vpn-disclosure-accepted"
         private const val PrivacyPolicyUrl = "https://vpn.plexus.ing/datenschutz"
         private const val DefaultSpeedTestBytes = 5L * 1024 * 1024
+        private const val ProviderBaselineBytes = 1L * 1024 * 1024
+        private const val ProviderBaselineMaxAgeMs = 3L * 60 * 60 * 1000
     }
 }

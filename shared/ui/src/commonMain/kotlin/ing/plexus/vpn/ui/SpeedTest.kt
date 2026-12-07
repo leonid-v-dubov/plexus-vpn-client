@@ -1,5 +1,10 @@
 package ing.plexus.vpn.ui
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -8,9 +13,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -19,6 +24,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.material3.Button
 import ing.plexus.design.PlexusRadius
 import ing.plexus.design.PlexusTypography
@@ -27,6 +34,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription as semanticsContentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.Canvas
+import kotlin.math.ln
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 /** Row-level speed test state, hoisted by the platform shell. [Measuring.progress]
  *  is the fraction of the chosen payload already fetched (0..1). */
@@ -34,15 +44,15 @@ sealed interface SpeedTestRowState {
     data object Idle : SpeedTestRowState
     /** The tunnel is being (re)established for the measurement first. */
     data object Connecting : SpeedTestRowState
-    data class Measuring(val progress: Float) : SpeedTestRowState
-    data class Result(val mbps: Double) : SpeedTestRowState
+    data class Measuring(val progress: Float, val mbps: Double? = null, val baselineMbps: Double? = null) : SpeedTestRowState
+    data class Result(val mbps: Double, val baselineMbps: Double? = null) : SpeedTestRowState
     data object Failed : SpeedTestRowState
 }
 
-/** Speedometer glyph — material-icons-core has no gauge, so this is hand-drawn:
+/** Speedometer glyph - material-icons-core has no gauge, so this is hand-drawn:
  *  an arc with a needle, matching the stroke style of the neighboring icons. */
 @Composable
-fun SpeedometerGlyph(tint: Color, modifier: Modifier = Modifier) {
+fun SpeedometerGlyph(tint: Color, modifier: Modifier = Modifier, needlePosition: Float = 0.25f) {
     Canvas(modifier = modifier.size(20.dp)) {
         val stroke = Stroke(width = size.minDimension * 0.11f, cap = StrokeCap.Round)
         val inset = size.minDimension * 0.08f
@@ -58,7 +68,8 @@ fun SpeedometerGlyph(tint: Color, modifier: Modifier = Modifier) {
         val cx = size.width / 2f
         val cy = size.height / 2f
         val needleLen = size.minDimension * 0.30f
-        val angle = Math.toRadians(-35.0)
+        val gaugePosition = needlePosition.coerceIn(0f, 1f)
+        val angle = Math.toRadians((150f + 240f * gaugePosition).toDouble())
         drawLine(
             color = tint,
             start = androidx.compose.ui.geometry.Offset(cx, cy),
@@ -78,45 +89,162 @@ fun SpeedTestAction(
     state: SpeedTestRowState,
     enabled: Boolean,
     contentDescription: String,
+    providerLabel: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = plexusSemanticColors()
+    val interactiveModifier = modifier
+        .semantics { this.semanticsContentDescription = contentDescription }
+        .clickable(enabled = enabled, onClick = onClick)
+
     when (state) {
-        is SpeedTestRowState.Measuring -> CircularProgressIndicator(
-            progress = state.progress.coerceIn(0f, 1f),
-            modifier = modifier.size(20.dp),
-            color = colors.accentBrand,
-            strokeWidth = 2.dp,
-        )
-        is SpeedTestRowState.Connecting -> CircularProgressIndicator(
-            modifier = modifier.size(20.dp),
-            color = colors.accentBrand,
-            strokeWidth = 2.dp,
-        )
-        is SpeedTestRowState.Result -> Text(
-            text = formatMbps(state.mbps),
-            modifier = modifier
-                .clickable(enabled = enabled, onClick = onClick)
-                .padding(horizontal = 4.dp, vertical = 2.dp),
-            color = colors.accentBrand,
-            fontSize = PlexusTypography.Caption.fontSize,
-            lineHeight = PlexusTypography.Caption.lineHeight,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-            maxLines = 1,
-        )
-        is SpeedTestRowState.Failed -> SpeedometerGlyph(
-            tint = colors.error,
-            modifier = modifier
-                .semantics { this.semanticsContentDescription = contentDescription }
-                .clickable(enabled = enabled, onClick = onClick),
-        )
+        is SpeedTestRowState.Connecting -> {
+            val transition = rememberInfiniteTransition(label = "speedtest-connecting")
+            val needlePosition = transition.animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 850),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "speedtest-connecting-needle",
+            )
+            Column(
+                modifier = interactiveModifier,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                SpeedometerGlyph(
+                    tint = colors.accentBrand,
+                    needlePosition = needlePosition.value,
+                )
+            }
+        }
+        is SpeedTestRowState.Measuring -> {
+            val progress = state.progress.coerceIn(0f, 1f)
+            val liveMbps = state.mbps
+            val tint = liveMbps?.let { speedColor(colors, it) } ?: colors.accentBrand
+            SpeedGaugeReadout(
+                modifier = interactiveModifier,
+                tint = tint,
+                needlePosition = liveMbps?.let { speedNeedlePosition(it) } ?: progress,
+                mbps = liveMbps,
+                providerLabel = providerLabel,
+                baselineMbps = state.baselineMbps,
+                mutedColor = colors.textMuted,
+            )
+        }
+        is SpeedTestRowState.Result -> {
+            val speedColor = speedColor(colors, state.mbps)
+            SpeedGaugeReadout(
+                modifier = interactiveModifier,
+                tint = speedColor,
+                needlePosition = speedNeedlePosition(state.mbps),
+                mbps = state.mbps,
+                providerLabel = providerLabel,
+                baselineMbps = state.baselineMbps,
+                mutedColor = colors.textMuted,
+            )
+        }
+        is SpeedTestRowState.Failed -> {
+            Column(
+                modifier = interactiveModifier,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                SpeedometerGlyph(
+                    tint = colors.error,
+                    needlePosition = 0f,
+                )
+                Text(
+                    text = "-",
+                    color = colors.error,
+                    fontSize = PlexusTypography.Caption.fontSize,
+                    lineHeight = PlexusTypography.Caption.lineHeight,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
+        }
         else -> SpeedometerGlyph(
             tint = if (enabled) colors.textMuted else colors.textMuted.copy(alpha = 0.5f),
-            modifier = modifier
-                .semantics { this.semanticsContentDescription = contentDescription }
-                .clickable(enabled = enabled, onClick = onClick),
+            modifier = interactiveModifier,
         )
+    }
+}
+
+
+@Composable
+private fun SpeedGaugeReadout(
+    modifier: Modifier,
+    tint: Color,
+    needlePosition: Float,
+    mbps: Double?,
+    providerLabel: String,
+    baselineMbps: Double?,
+    mutedColor: Color,
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        SpeedometerGlyph(
+            tint = tint,
+            needlePosition = needlePosition,
+        )
+        if (mbps != null) {
+            Column {
+                Text(
+                    text = "VPN ${formatMbpsValue(mbps)} Mbps",
+                    color = tint,
+                    fontSize = PlexusTypography.Caption.fontSize,
+                    lineHeight = PlexusTypography.Caption.lineHeight,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                    maxLines = 1,
+                )
+                if (baselineMbps != null) {
+                    Text(
+                        text = "$providerLabel ${formatMbpsValue(baselineMbps)} Mbps",
+                        color = mutedColor,
+                        fontSize = 8.sp,
+                        lineHeight = 9.sp,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatTestSize(mb: Float): String {
+    val rounded = (mb * 10).roundToInt() / 10f
+    return if (rounded == rounded.toInt().toFloat()) "${rounded.toInt()} MB" else "$rounded MB"
+}
+
+/** User-facing confidence estimate, not a metrological guarantee. Small
+ *  samples are dominated by TCP/TLS ramp-up, especially on fast links, so a
+ *  1 MB probe is much less reliable than a naive linear scale suggests. The
+ *  logarithmic curve reflects diminishing returns: 1 MB ~45%, 5 MB ~69%,
+ *  10 MB ~79%, 25 MB ~92%. */
+private fun estimatedConfidencePercent(mb: Float): Int {
+    val clamped = mb.coerceIn(1f, 25f)
+    return (45.0 + 47.0 * ln(clamped.toDouble()) / ln(25.0)).roundToInt()
+}
+
+private fun speedColor(colors: ing.plexus.design.PlexusSemanticColors, mbps: Double): Color = when {
+    mbps < 10.0 -> colors.error
+    mbps < 50.0 -> colors.warning
+    else -> colors.success
+}
+
+private fun speedNeedlePosition(mbps: Double): Float =
+    kotlin.math.sqrt((mbps.coerceAtLeast(0.0) / 200.0).coerceAtMost(1.0)).toFloat()
+
+private fun formatMbpsValue(mbps: Double): String = when {
+    mbps >= 100 -> "${mbps.toInt()}"
+    else -> {
+        val rounded = (mbps * 10).toInt() / 10.0
+        if (rounded == rounded.toInt().toDouble()) "${rounded.toInt()}" else "$rounded"
     }
 }
 
@@ -132,6 +260,9 @@ fun SpeedTestDialog(
     body: String,
     startLabel: String,
     cancelLabel: String,
+    sizeLabel: String,
+    sizeLessLabel: String,
+    sizeAccurateLabel: String,
     sizeChoices: List<Pair<Long, String>>,
     selectedSize: Long,
     onSelectSize: (Long) -> Unit,
@@ -139,40 +270,88 @@ fun SpeedTestDialog(
     onDismiss: () -> Unit,
 ) {
     val colors = plexusSemanticColors()
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(body)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    sizeChoices.forEach { (bytes, label) ->
-                        val active = bytes == selectedSize
-                        Surface(
-                            shape = RoundedCornerShape(PlexusRadius.Pill),
-                            color = if (active) colors.accentBrand.copy(alpha = 0.14f) else Color.Transparent,
-                            border = BorderStroke(1.dp, if (active) colors.accentBrand else colors.borderStrong),
-                        ) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier.widthIn(max = 420.dp),
+            shape = RoundedCornerShape(PlexusRadius.Card),
+            color = colors.surface,
+            border = BorderStroke(1.dp, colors.borderStrong),
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = title,
+                    color = colors.textPrimary,
+                    fontSize = PlexusTypography.BodySmall.fontSize,
+                    lineHeight = PlexusTypography.BodySmall.lineHeight,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                )
+                Text(
+                    text = body,
+                    color = colors.textMuted,
+                    fontSize = PlexusTypography.Caption.fontSize,
+                    lineHeight = PlexusTypography.Caption.lineHeight,
+                )
+                if (sizeChoices.size >= 2) {
+                    val bytesPerMb = 1024f * 1024f
+                    val minMb = sizeChoices.first().first.toFloat() / bytesPerMb
+                    val maxMb = sizeChoices.last().first.toFloat() / bytesPerMb
+                    val selectedMb = (selectedSize.toFloat() / bytesPerMb).coerceIn(minMb, maxMb)
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = label,
-                                modifier = Modifier
-                                    .clickable { onSelectSize(bytes) }
-                                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                                color = if (active) colors.textPrimary else colors.textMuted,
+                                text = sizeLabel,
+                                modifier = Modifier.weight(1f),
+                                color = colors.textMuted,
                                 fontSize = PlexusTypography.Caption.fontSize,
-                                fontWeight = if (active) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Normal,
+                                lineHeight = PlexusTypography.Caption.lineHeight,
+                            )
+                            Text(
+                                text = "${formatTestSize(selectedMb)} · ~${estimatedConfidencePercent(selectedMb)}%",
+                                color = colors.textPrimary,
+                                fontSize = PlexusTypography.Caption.fontSize,
+                                lineHeight = PlexusTypography.Caption.lineHeight,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                            )
+                        }
+                        Slider(
+                            value = selectedMb,
+                            onValueChange = { value ->
+                                val bytes = (value.coerceIn(minMb, maxMb) * bytesPerMb).roundToLong()
+                                if (bytes != selectedSize) onSelectSize(bytes)
+                            },
+                            valueRange = minMb..maxMb,
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = sizeLessLabel,
+                                modifier = Modifier.weight(1f),
+                                color = colors.textMuted,
+                                fontSize = 9.sp,
+                                lineHeight = 11.sp,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = sizeAccurateLabel,
+                                color = colors.textMuted,
+                                fontSize = 9.sp,
+                                lineHeight = 11.sp,
                                 maxLines = 1,
                             )
                         }
                     }
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = onDismiss) { Text(cancelLabel) }
+                    Button(onClick = onStart) { Text(startLabel) }
+                }
             }
-        },
-        confirmButton = {
-            Button(onClick = onStart) { Text(startLabel) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(cancelLabel) }
-        },
-    )
+        }
+    }
 }

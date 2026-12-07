@@ -32,4 +32,8 @@ data class ConnectScreenStrings(
     val speedTestBodyActive: String,
     val speedTestBodyConnect: String,
     val speedTestStart: String,
+    val speedTestSizeLabel: String,
+    val speedTestSizeLess: String,
+    val speedTestSizeAccurate: String,
+    val speedTestProviderLabel: String,
 )
