@@ -113,6 +113,10 @@ class LegacySubscriptionParserTest {
             routeClass(base + "&plexus-route=reality#Plexus%20Finland"),
         )
         assertEquals(
+            EndpointRouteClass.Direct,
+            routeClass(base + "&plexus-route=reality-ru#Plexus%20Finland"),
+        )
+        assertEquals(
             EndpointRouteClass.MskRelay,
             routeClass(base + "&plexus-route=reality-msk2#Plexus%20Finland"),
         )
@@ -120,6 +124,15 @@ class LegacySubscriptionParserTest {
             EndpointRouteClass.XhttpFallback,
             routeClass(xhttpLink.substringBefore('#') + "&plexus-route=xhttp#Plexus%20Finland"),
         )
+    }
+
+    @Test
+    fun serverRouteHintIsPreservedAsEndpointRouteId() {
+        val base = realityLink.substringBefore('?') + "?" + realityLink.substringAfter('?').substringBefore('#')
+        val success = assertIs<SubscriptionParseResult.Success>(
+            LegacySubscriptionParser.parseEndpoints(base + "&plexus-route=reality-ru#Plexus%20Finland"),
+        )
+        assertEquals("reality-ru", success.endpoints.single().routeId)
     }
 
     @Test

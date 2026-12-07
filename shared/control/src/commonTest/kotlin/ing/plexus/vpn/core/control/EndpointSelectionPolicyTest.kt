@@ -259,7 +259,7 @@ class EndpointSelectionPolicyTest {
     @Test
     fun reserveTransportIsNeverBuriedOutsideTheCandidateWindow() {
         val primaries = (1..3).map {
-            endpoint("primary-$it", EndpointRouteClass.Direct, title = "Finland")
+            endpoint("primary-$it", EndpointRouteClass.Direct, title = "Finland", server = "edge-$it.example")
         }
         val reserve = endpoint(
             "reserve",
@@ -282,7 +282,7 @@ class EndpointSelectionPolicyTest {
     @Test
     fun hardDownReserveTransportDoesNotGetAGuaranteedSeat() {
         val primaries = (1..3).map {
-            endpoint("primary-$it", EndpointRouteClass.Direct, title = "Finland")
+            endpoint("primary-$it", EndpointRouteClass.Direct, title = "Finland", server = "edge-$it.example")
         }
         val reserve = endpoint(
             "reserve",
@@ -306,18 +306,68 @@ class EndpointSelectionPolicyTest {
         assertEquals(null, ranked.firstOrNull { it.endpoint.id == reserve.id })
     }
 
+    @Test
+    fun directDecoyVariantsCollapseIntoOneSlotAndKeepTheRelayInWindow() {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland", routeId = "reality")
+        val directRu = endpoint("direct-ru", EndpointRouteClass.Direct, title = "Finland", routeId = "reality-ru")
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, title = "Finland", server = "relay.example")
+        val reserve = endpoint(
+            "reserve",
+            EndpointRouteClass.XhttpFallback,
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+            server = "cdn.example",
+        )
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(direct, directRu, relay, reserve),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = network,
+        )
+
+        assertEquals(3, ranked.size, "the second decoy must not consume a candidate slot")
+        assertEquals(listOf(directRu.id, relay.id, reserve.id), ranked.map { it.endpoint.id })
+    }
+
+    @Test
+    fun russianNetworksLeadWithTheRuDecoyAndForeignNetworksWithThePrimaryDecoy() {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland", routeId = "reality")
+        val directRu = endpoint("direct-ru", EndpointRouteClass.Direct, title = "Finland", routeId = "reality-ru")
+
+        val russian = EndpointSelectionPolicy.rank(
+            endpoints = listOf(direct, directRu),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "wifi:test;cc=ru",
+        )
+        val foreign = EndpointSelectionPolicy.rank(
+            endpoints = listOf(direct, directRu),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "wifi:test;cc=de",
+        )
+
+        assertEquals(directRu.id, russian.first().endpoint.id)
+        assertEquals(direct.id, foreign.first().endpoint.id)
+    }
+
     private fun endpoint(
         id: String,
         routeClass: EndpointRouteClass,
         title: String,
         protocol: TransportProtocol = TransportProtocol.VlessReality,
+        server: String = "vpn.example",
+        port: Int = 443,
+        routeId: String? = null,
     ) = Endpoint(
         id = id,
         title = title,
         protocol = protocol,
-        server = "vpn.example",
-        port = 443,
+        server = server,
+        port = port,
         uuid = "11111111-2222-3333-4444-555555555555",
         routeClass = routeClass,
+        routeId = routeId,
     )
 }

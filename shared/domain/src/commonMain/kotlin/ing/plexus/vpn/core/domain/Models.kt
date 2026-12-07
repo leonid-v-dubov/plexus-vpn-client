@@ -45,6 +45,9 @@ data class Endpoint(
     val hostHeader: String? = null,
     val packetEncoding: String? = null,
     val routeClass: EndpointRouteClass = EndpointRouteClass.Unknown,
+    /** Server-supplied route identifier (plexus-route). Local ordering metadata
+     * only — never user-facing and never transmitted anywhere. */
+    val routeId: String? = null,
 )
 
 data class QuotaSnapshot(
