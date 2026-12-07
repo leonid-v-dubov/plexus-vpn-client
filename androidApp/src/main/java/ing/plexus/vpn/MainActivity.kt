@@ -945,7 +945,8 @@ class MainActivity : ComponentActivity() {
                 val baselineMbps = currentProviderBaselineMbps()
                 speedTestStates = speedTestStates + (endpointId to SpeedTestRowState.Measuring(0f, baselineMbps = baselineMbps))
                 val result = runCatching {
-                    TunnelSpeedTester.measure(speedTestSizeBytes) { progress, liveMbps ->
+                    val warmupBytes = (speedTestSizeBytes / 4).coerceAtMost(SpeedTestWarmupCapBytes)
+                    TunnelSpeedTester.measure(speedTestSizeBytes - warmupBytes, warmupBytes = warmupBytes) { progress, liveMbps ->
                         speedTestStates = speedTestStates + (endpointId to SpeedTestRowState.Measuring(progress, liveMbps, baselineMbps))
                     }
                 }
@@ -1639,7 +1640,8 @@ class MainActivity : ComponentActivity() {
         private const val PolicyPrefsName = "policy-prefs"
         private const val VpnDisclosureAcceptedKey = "vpn-disclosure-accepted"
         private const val PrivacyPolicyUrl = "https://vpn.plexus.ing/datenschutz"
-        private const val DefaultSpeedTestBytes = 5L * 1024 * 1024
+        private const val DefaultSpeedTestBytes = 10L * 1024 * 1024
+        private const val SpeedTestWarmupCapBytes = 1L * 1024 * 1024
         private const val ProviderBaselineBytes = 10L * 1024 * 1024
         private const val ProviderBaselineWarmupBytes = 1L * 1024 * 1024
         private const val ProviderBaselineMaxAgeMs = 3L * 60 * 60 * 1000
