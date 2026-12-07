@@ -80,6 +80,10 @@ do not erode those boundaries inside this repository.
   speedtest network. Early host/transport failures may retry on the mirror host;
   late partial measurements follow the existing truncation rule instead of
   silently mixing bytes across connections.
+- Throughput measurements use a small fixed number of parallel disjoint byte
+  ranges while keeping the selected total byte count unchanged. A single TCP
+  flow measures per-flow VPN/TCP behavior, not the aggregate capacity users
+  recognize from real applications or Speedtest-style measurements.
 - The provider baseline is a direct comparison measurement to that same
   first-party payload host, not a Speedtest.net-style estimate of total internet
   capacity. It is measured only while the tunnel is down, excludes the warm-up
