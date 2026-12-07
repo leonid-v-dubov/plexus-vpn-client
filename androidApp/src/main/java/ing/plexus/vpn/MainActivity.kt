@@ -39,6 +39,7 @@ import ing.plexus.vpn.core.control.ConnectionPhase
 import ing.plexus.vpn.core.control.ConnectionSnapshot
 import ing.plexus.vpn.core.control.ConnectionStateMachine
 import ing.plexus.vpn.core.control.EndpointHealthRecord
+import ing.plexus.vpn.core.control.TransportFailoverPolicy
 import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.core.domain.EndpointRouteClass
 import ing.plexus.vpn.core.domain.SubscriptionSnapshot
@@ -257,7 +258,23 @@ class MainActivity : ComponentActivity() {
             val healthByEndpoint = healthRecords
                 .filter { it.networkKey == networkKey }
                 .associateBy { it.endpointId }
-            val displayEndpoints = currentSubscription?.endpoints.orEmpty().map { endpoint ->
+            val activeSnapshotEndpointId = snapshot.endpointId.takeIf { snapshot.phase.isTunnelActive() }
+            val selectionPlan = currentSubscription?.let {
+                TransportFailoverPolicy.plan(
+                    endpoints = it.endpoints,
+                    preferredEndpointId = it.selectedEndpointId,
+                    currentEndpointId = activeSnapshotEndpointId,
+                )
+            }
+            val visibleEndpoints = currentSubscription?.let {
+                TransportFailoverPolicy.visibleEndpoints(
+                    endpoints = it.endpoints,
+                    records = healthRecords,
+                    networkKey = networkKey,
+                    activeEndpointId = activeSnapshotEndpointId,
+                )
+            }.orEmpty()
+            val displayEndpoints = visibleEndpoints.map { endpoint ->
                 val localized = when (endpoint.title.lowercase()) {
                     "finland" -> endpoint.copy(title = finland)
                     "moscow" -> endpoint.copy(title = moscow)
@@ -450,7 +467,12 @@ class MainActivity : ComponentActivity() {
                     ?: if (provisionSettingsError) stringResource(R.string.provisioning_failed) else null,
                 editorVisible = subscriptionEditorVisible,
             )
+            val activeSnapshotEndpoint = currentSubscription?.endpoints
+                ?.firstOrNull { it.id == snapshot.endpointId }
+            val activeEndpointIsReserve = snapshot.phase.isTunnelActive() &&
+                activeSnapshotEndpoint?.let(TransportFailoverPolicy::isReserveTransport) == true
             val activeFeatureText = listOfNotNull(
+                if (activeEndpointIsReserve) stringResource(R.string.reserve_transport_active) else null,
                 if (settingsState.splitTunnelEnabled && settingsState.splitTunnelExclusions.isNotEmpty()) {
                     stringResource(R.string.split_tunnel_active_short)
                 } else {
@@ -518,7 +540,7 @@ class MainActivity : ComponentActivity() {
                         snapshot = snapshot,
                         errorMessage = errorMessage,
                         endpoints = displayEndpoints,
-                        selectedEndpointId = currentSubscription?.selectedEndpointId,
+                        selectedEndpointId = selectionPlan?.preferredEndpointId,
                         hasSubscription = currentSubscription != null,
                         refreshingSubscription = refreshingSubscription,
                         profileTitle = currentSubscription?.profileTitle ?: currentSubscription?.let { fallbackProfileTitle },
@@ -822,8 +844,13 @@ class MainActivity : ComponentActivity() {
 
     private fun selectedEndpoint(): Endpoint? {
         val current = subscription ?: return null
-        return current.endpoints.firstOrNull { it.id == current.selectedEndpointId }
-            ?: current.endpoints.firstOrNull()
+        val plan = TransportFailoverPolicy.plan(
+            endpoints = current.endpoints,
+            preferredEndpointId = current.selectedEndpointId,
+            currentEndpointId = snapshot.endpointId.takeIf { snapshot.phase.isTunnelActive() },
+        )
+        return plan.endpoints.firstOrNull { it.id == plan.preferredEndpointId }
+            ?: plan.endpoints.firstOrNull()
     }
 
     private fun selectEndpoint(endpointId: String) {
@@ -1281,7 +1308,6 @@ class MainActivity : ComponentActivity() {
             ?: return selected.id to usableEndpoints
         val injected = selected.copy(
             id = "debug-unreachable-$host-$port",
-            title = "Debug unreachable",
             server = host,
             port = port,
             routeClass = EndpointRouteClass.MskRelay,

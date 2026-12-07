@@ -25,6 +25,7 @@ data class ConnectPlan(
     val networkKey: String,
     val currentEndpointId: String? = null,
     val selectionTiebreakSalt: String? = null,
+    val pinnedEndpointId: String? = null,
     val maxTotalAttempts: Int = 6,
     val maxAttemptsPerEndpoint: Int = 2,
     val preflightTimeoutMs: Long = 2_000,
@@ -89,7 +90,7 @@ class ConnectOrchestrator(
         operations: TunnelOperations,
         emit: suspend (ConnectProgress) -> Unit = {},
     ): ConnectRunResult {
-        val candidates = selectionPolicy.rank(
+        val ranked = selectionPolicy.rank(
             endpoints = plan.endpoints,
             records = health.all(),
             preferredEndpointId = plan.preferredEndpointId,
@@ -98,6 +99,13 @@ class ConnectOrchestrator(
             config = selectionConfig,
             tiebreakSalt = plan.selectionTiebreakSalt,
         ).map { it.endpoint }
+        val candidates = if (plan.pinnedEndpointId == null) {
+            ranked
+        } else {
+            val pinned = ranked.firstOrNull { it.id == plan.pinnedEndpointId }
+                ?: plan.endpoints.firstOrNull { it.id == plan.pinnedEndpointId }
+            if (pinned == null) ranked else listOf(pinned) + ranked.filter { it.id != plan.pinnedEndpointId }
+        }
         if (candidates.isEmpty()) return ConnectRunResult.NoEndpoints
         emit(ConnectProgress.CandidatesOrdered(candidates))
 
@@ -108,7 +116,8 @@ class ConnectOrchestrator(
 
         candidateLoop@ for ((candidateIndex, endpoint) in candidates.withIndex()) {
             var endpointAttempt = 0
-            while (endpointAttempt < plan.maxAttemptsPerEndpoint && attempts < plan.maxTotalAttempts) {
+            val endpointAttemptLimit = if (endpoint.id == plan.pinnedEndpointId) 1 else plan.maxAttemptsPerEndpoint
+            while (endpointAttempt < endpointAttemptLimit && attempts < plan.maxTotalAttempts) {
                 endpointAttempt++
                 attempts++
                 emit(
@@ -129,7 +138,7 @@ class ConnectOrchestrator(
                 lastFailureEndpoint = endpoint
                 health.recordConnectFailure(endpoint.id, plan.networkKey, failure)
                 val canRetryEndpoint = failure.isRetryableConnectLevel() &&
-                    endpointAttempt < plan.maxAttemptsPerEndpoint &&
+                    endpointAttempt < endpointAttemptLimit &&
                     attempts < plan.maxTotalAttempts
                 val nextEndpoint = when {
                     canRetryEndpoint -> endpoint
