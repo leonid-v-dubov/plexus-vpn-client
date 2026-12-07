@@ -60,6 +60,14 @@ do not erode those boundaries inside this repository.
   material. It is only a transport-reachability hint; the actual recovery decision
   is still validated by the normal tunnel-start and traffic-verification path.
 
+## Speed measurement
+
+- Speedtest payloads stay on the first-party machine API host family
+  (`api.plexus.ing`, then `ru.api.plexus.ing`) and never depend on a third-party
+  speedtest network. Early host/transport failures may retry on the mirror host;
+  late partial measurements follow the existing truncation rule instead of
+  silently mixing bytes across connections.
+
 ## Direct-update channel
 
 - Only the `full` flavor may self-update. It polls `/downloads/latest.json` on
