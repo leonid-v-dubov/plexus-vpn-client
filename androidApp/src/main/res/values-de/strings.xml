@@ -19,6 +19,11 @@
     <string name="quota_unavailable">Kontingentinformationen sind nicht verfügbar.</string>
     <string name="quota_used">%1$s von %2$s verbraucht</string>
     <string name="quota_used_no_total">%1$s verbraucht</string>
+    <string name="quota_used_value">%1$s von %2$s</string>
+    <string name="subscription_traffic_used">Verbrauchter Traffic</string>
+    <string name="subscription_updated_label">Aktualisiert</string>
+    <string name="subscription_auto_refresh_label">Automatische Aktualisierung</string>
+    <string name="subscription_auto_refresh_every_hours">alle %1$d Std.</string>
     <string name="endpoints_title">Endpunkte</string>
     <string name="no_endpoints_yet">Endpunkte erscheinen hier, nachdem das Abonnement aktualisiert wurde.</string>
     <string name="subscription_input_title">Geben Sie Ihren Plexus-Abonnementlink ein</string>

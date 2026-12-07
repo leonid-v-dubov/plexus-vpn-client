@@ -19,6 +19,11 @@
     <string name="quota_unavailable">Quota information is unavailable.</string>
     <string name="quota_used">%1$s of %2$s used</string>
     <string name="quota_used_no_total">%1$s used</string>
+    <string name="quota_used_value">%1$s of %2$s</string>
+    <string name="subscription_traffic_used">Traffic used</string>
+    <string name="subscription_updated_label">Updated</string>
+    <string name="subscription_auto_refresh_label">Auto-refresh</string>
+    <string name="subscription_auto_refresh_every_hours">every %1$d h</string>
     <string name="endpoints_title">Endpoints</string>
     <string name="no_endpoints_yet">Endpoints appear here after the subscription is updated.</string>
     <string name="subscription_input_title">Enter your Plexus subscription link</string>
