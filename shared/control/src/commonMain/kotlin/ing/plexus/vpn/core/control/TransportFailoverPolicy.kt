@@ -66,40 +66,38 @@ object TransportFailoverPolicy {
         return plan(endpoints, activeEndpoint.id, activeEndpoint.id).primaryEndpoints
     }
 
-    /** Reserve rows are implementation detail while any primary of their exit
-     *  is viable. They become visible when the reserve itself is active, when
-     *  there is no primary at all, or when every same-exit primary has enough
-     *  connect-level evidence to be considered hard-down on this network. */
+    /** User-visible rows are logical exits, not transport mechanics. A direct
+     * path, several country relays and the xhttp reserve of the same exit collapse
+     * into one row; the active technical endpoint wins while connected so health
+     * and speed measurements describe the path actually carrying traffic. */
     fun visibleEndpoints(
         endpoints: List<Endpoint>,
-        records: List<EndpointHealthRecord>,
-        networkKey: String,
         activeEndpointId: String?,
     ): List<Endpoint> {
-        val healthById = records
-            .filter { it.networkKey == networkKey }
-            .associateBy { it.endpointId }
-        return endpoints.filter { endpoint ->
-            if (!isReserveTransport(endpoint)) return@filter true
-            val primaries = endpoints.filter { isPrimaryTransport(it) && sameExit(it, endpoint) }
-            when {
-                primaries.isEmpty() -> true
-                endpoint.id == activeEndpointId -> true
-                else -> primaries.all { primary ->
-                    primaryUnavailable(healthById[primary.id])
-                }
-            }
+        val rows = LinkedHashMap<String, Endpoint>()
+        endpoints.forEach { endpoint ->
+            val key = exitKey(endpoint)
+            val existing = rows[key]
+            rows[key] = chooseRepresentative(existing, endpoint, activeEndpointId)
         }
+        return rows.values.toList()
     }
 
-    /** Visibility follows user-facing service health, not only the stricter
-     * hard-down connect-rate classifier. Two consecutive failures are the same
-     * evidence threshold the service monitor uses before reconnecting, and they
-     * cover TLS-shaped blocking that never reaches the TCP connect stage. */
-    private fun primaryUnavailable(record: EndpointHealthRecord?): Boolean {
-        if (record == null) return false
-        if (EndpointSelectionPolicy.assess(record).hardDown) return true
-        val recent = record.events.takeLast(2)
-        return recent.size == 2 && recent.all { !it.success }
+    private fun chooseRepresentative(existing: Endpoint?, candidate: Endpoint, activeEndpointId: String?): Endpoint {
+        if (existing == null) return candidate
+        if (candidate.id == activeEndpointId && existing.id != activeEndpointId) return candidate
+        if (existing.id == activeEndpointId) return existing
+        val existingPrimary = isPrimaryTransport(existing)
+        val candidatePrimary = isPrimaryTransport(candidate)
+        if (!existingPrimary && candidatePrimary) return candidate
+        if (existingPrimary && !candidatePrimary) return existing
+        return if (representativePriority(candidate) < representativePriority(existing)) candidate else existing
+    }
+
+    private fun representativePriority(endpoint: Endpoint): Int = when (endpoint.routeClass) {
+        EndpointRouteClass.Direct -> 0
+        EndpointRouteClass.MskRelay -> 1
+        EndpointRouteClass.XhttpFallback -> 2
+        EndpointRouteClass.Unknown -> if (isReserveTransport(endpoint)) 2 else 1
     }
 }

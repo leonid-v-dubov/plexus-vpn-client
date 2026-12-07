@@ -280,8 +280,6 @@ class MainActivity : ComponentActivity() {
             val visibleEndpoints = currentSubscription?.let {
                 TransportFailoverPolicy.visibleEndpoints(
                     endpoints = it.endpoints,
-                    records = healthRecords,
-                    networkKey = networkKey,
                     activeEndpointId = activeSnapshotEndpointId,
                 )
             }.orEmpty()
@@ -297,6 +295,9 @@ class MainActivity : ComponentActivity() {
                     latencyMs = health?.lastLatencyMs?.toInt() ?: localized.latencyMs,
                 )
             }
+            val uiSelectedEndpointId = activeSnapshotEndpointId
+                ?.takeIf { activeId -> visibleEndpoints.any { it.id == activeId } }
+                ?: selectionPlan?.preferredEndpointId
             val platformLocale = LocalLocale.current.platformLocale
             val usedBytes = currentSubscription?.quota?.usedBytes
             val totalBytes = currentSubscription?.quota?.totalBytes
@@ -593,7 +594,7 @@ class MainActivity : ComponentActivity() {
                         snapshot = snapshot,
                         errorMessage = errorMessage,
                         endpoints = displayEndpoints,
-                        selectedEndpointId = selectionPlan?.preferredEndpointId,
+                        selectedEndpointId = uiSelectedEndpointId,
                         hasSubscription = currentSubscription != null,
                         refreshingSubscription = refreshingSubscription,
                         profileTitle = currentSubscription?.profileTitle ?: currentSubscription?.let { fallbackProfileTitle },
