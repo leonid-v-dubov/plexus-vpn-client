@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -168,15 +169,17 @@ fun MainConnectScreen(
                 fontSize = PlexusTypography.BodySmall.fontSize,
                 lineHeight = PlexusTypography.BodySmall.lineHeight,
             )
-            snapshot.detail?.takeIf { it.isNotBlank() }?.let { detail ->
-                Text(
-                    text = detail,
-                    modifier = Modifier.padding(top = 4.dp),
-                    color = colors.textMuted,
-                    fontSize = PlexusTypography.Caption.fontSize,
-                    lineHeight = PlexusTypography.Caption.lineHeight,
-                )
-            }
+            Text(
+                text = snapshot.detail.orEmpty(),
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .heightIn(min = 18.dp),
+                color = colors.textMuted,
+                fontSize = PlexusTypography.Caption.fontSize,
+                lineHeight = PlexusTypography.Caption.lineHeight,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             if (!activeFeatureText.isNullOrBlank()) {
                 Surface(
                     modifier = Modifier.padding(top = 10.dp),
