@@ -1,10 +1,5 @@
 package ing.plexus.vpn.ui
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import ing.plexus.design.PlexusRadius
 import ing.plexus.design.PlexusTypography
 import androidx.compose.ui.graphics.StrokeCap
@@ -100,46 +96,49 @@ fun SpeedTestAction(
 
     when (state) {
         is SpeedTestRowState.Connecting -> {
-            val transition = rememberInfiniteTransition(label = "speedtest-connecting")
-            val needlePosition = transition.animateFloat(
-                initialValue = 0f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 850),
-                    repeatMode = RepeatMode.Reverse,
-                ),
-                label = "speedtest-connecting-needle",
-            )
             Column(
                 modifier = interactiveModifier,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                SpeedometerGlyph(
-                    tint = colors.accentBrand,
-                    needlePosition = needlePosition.value,
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    color = colors.accentBrand,
+                    strokeWidth = 2.dp,
                 )
             }
         }
         is SpeedTestRowState.Measuring -> {
-            val progress = state.progress.coerceIn(0f, 1f)
             val liveMbps = state.mbps
-            val tint = liveMbps?.let { speedColor(colors, it) } ?: colors.accentBrand
-            SpeedGaugeReadout(
-                modifier = interactiveModifier,
-                tint = tint,
-                needlePosition = liveMbps?.let { speedNeedlePosition(it) } ?: progress,
-                mbps = liveMbps,
-                providerLabel = providerLabel,
-                baselineMbps = state.baselineMbps,
-                mutedColor = colors.textMuted,
-            )
+            val tint = liveMbps?.let { speedColor(colors, it, state.baselineMbps) } ?: colors.accentBrand
+            if (liveMbps == null) {
+                Column(
+                    modifier = interactiveModifier,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = colors.accentBrand,
+                        strokeWidth = 2.dp,
+                    )
+                }
+            } else {
+                SpeedGaugeReadout(
+                    modifier = interactiveModifier,
+                    tint = tint,
+                    needlePosition = speedNeedlePosition(liveMbps, state.baselineMbps),
+                    mbps = liveMbps,
+                    providerLabel = providerLabel,
+                    baselineMbps = state.baselineMbps,
+                    mutedColor = colors.textMuted,
+                )
+            }
         }
         is SpeedTestRowState.Result -> {
-            val speedColor = speedColor(colors, state.mbps)
+            val speedColor = speedColor(colors, state.mbps, state.baselineMbps)
             SpeedGaugeReadout(
                 modifier = interactiveModifier,
                 tint = speedColor,
-                needlePosition = speedNeedlePosition(state.mbps),
+                needlePosition = speedNeedlePosition(state.mbps, state.baselineMbps),
                 mbps = state.mbps,
                 providerLabel = providerLabel,
                 baselineMbps = state.baselineMbps,
@@ -231,14 +230,32 @@ private fun estimatedConfidencePercent(mb: Float): Int {
     return (45.0 + 47.0 * ln(clamped.toDouble()) / ln(25.0)).roundToInt()
 }
 
-private fun speedColor(colors: ing.plexus.design.PlexusSemanticColors, mbps: Double): Color = when {
-    mbps < 10.0 -> colors.error
-    mbps < 50.0 -> colors.warning
-    else -> colors.success
+private fun speedColor(
+    colors: ing.plexus.design.PlexusSemanticColors,
+    mbps: Double,
+    baselineMbps: Double? = null,
+): Color {
+    val baseline = baselineMbps?.takeIf { it.isFinite() && it > 0.0 }
+    if (baseline != null) {
+        val ratio = mbps / baseline
+        return when {
+            ratio < 0.5 -> colors.error
+            ratio < 0.8 -> colors.warning
+            else -> colors.success
+        }
+    }
+    return when {
+        mbps < 10.0 -> colors.error
+        mbps < 50.0 -> colors.warning
+        else -> colors.success
+    }
 }
 
-private fun speedNeedlePosition(mbps: Double): Float =
-    kotlin.math.sqrt((mbps.coerceAtLeast(0.0) / 200.0).coerceAtMost(1.0)).toFloat()
+private fun speedNeedlePosition(mbps: Double, baselineMbps: Double? = null): Float {
+    val baseline = baselineMbps?.takeIf { it.isFinite() && it > 0.0 } ?: 200.0
+    val ceiling = maxOf(baseline, mbps, 1.0)
+    return (mbps.coerceAtLeast(0.0) / ceiling).coerceIn(0.0, 1.0).toFloat()
+}
 
 private fun formatMbpsValue(mbps: Double): String = when {
     mbps >= 100 -> "${mbps.toInt()}"

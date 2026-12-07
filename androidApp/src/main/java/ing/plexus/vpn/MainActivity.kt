@@ -864,6 +864,7 @@ class MainActivity : ComponentActivity() {
 
     private fun signOutAndWipeLocalProfile() {
         if (snapshot.phase.isTunnelActive()) {
+            cancelSpeedTestMeasurement()
             startService(Intent(this, PlexusVpnService::class.java).setAction(PlexusVpnService.ActionStop))
         }
         scope.launch {
@@ -891,17 +892,17 @@ class MainActivity : ComponentActivity() {
      *  to the target and the measurement fires once Connected — the pending arm is
      *  consumed in the snapshot listener. */
     private fun startSpeedTest(endpointId: String) {
-        if (speedTestJob?.isActive == true) return
+        cancelSpeedTestMeasurement()
         val activeHere = snapshot.phase.isTunnelActive() && snapshot.endpointId == endpointId
+        if (subscription?.selectedEndpointId != endpointId) {
+            selectEndpoint(endpointId, invalidateSpeedTest = false)
+        }
+        pendingSpeedTestEndpointId = endpointId.takeUnless { activeHere }
+        pendingSpeedTestObservedReconnect = false
         speedTestStates = speedTestStates + (endpointId to SpeedTestRowState.Connecting)
         if (activeHere) {
             runSpeedTest(endpointId)
             return
-        }
-        pendingSpeedTestEndpointId = endpointId
-        pendingSpeedTestObservedReconnect = false
-        if (subscription?.selectedEndpointId != endpointId) {
-            selectEndpoint(endpointId)
         }
         if (!snapshot.phase.isTunnelActive()) {
             if (!vpnDisclosureAccepted()) {
@@ -922,10 +923,25 @@ class MainActivity : ComponentActivity() {
                     speedTestStates = speedTestStates + (endpointId to SpeedTestRowState.Measuring(progress, liveMbps, baselineMbps))
                 }
             }
+            if (!coroutineContext.isActive) return@launch
             speedTestStates = speedTestStates + (endpointId to result.fold(
                 onSuccess = { SpeedTestRowState.Result(it.mbps, baselineMbps) },
                 onFailure = { SpeedTestRowState.Failed },
             ))
+        }
+    }
+
+    private fun cancelSpeedTestMeasurement() {
+        speedTestJob?.cancel()
+        speedTestJob = null
+        pendingSpeedTestEndpointId = null
+        pendingSpeedTestObservedReconnect = false
+        speedTestStates = speedTestStates.mapValues { (_, state) ->
+            if (state is SpeedTestRowState.Connecting || state is SpeedTestRowState.Measuring) {
+                SpeedTestRowState.Idle
+            } else {
+                state
+            }
         }
     }
 
@@ -953,7 +969,7 @@ class MainActivity : ComponentActivity() {
         providerBaselineJob?.cancel()
         providerBaselineJob = scope.launch {
             val measurement = withContext(Dispatchers.IO) {
-                runCatching { TunnelSpeedTester.measure(ProviderBaselineBytes) { _, _ -> } }
+                runCatching { TunnelSpeedTester.measure(ProviderBaselineBytes, warmupBytes = ProviderBaselineWarmupBytes) { _, _ -> } }
             }.getOrNull() ?: return@launch
             if (networkIdentityProvider.currentNetworkKey() == networkKey &&
                 networkIdentityProvider.currentNetworkAllowsProviderBaseline() &&
@@ -982,7 +998,8 @@ class MainActivity : ComponentActivity() {
             ?: plan.endpoints.firstOrNull()
     }
 
-    private fun selectEndpoint(endpointId: String) {
+    private fun selectEndpoint(endpointId: String, invalidateSpeedTest: Boolean = true) {
+        if (invalidateSpeedTest) cancelSpeedTestMeasurement()
         val selectionChanged = subscription?.selectedEndpointId != endpointId
         val activeEndpointDiffers = snapshot.endpointId != endpointId
         val restartTunnel = snapshot.phase.isTunnelActive() && (selectionChanged || activeEndpointDiffers)
@@ -1365,6 +1382,7 @@ class MainActivity : ComponentActivity() {
             ConnectionPhase.Reconnecting,
             ConnectionPhase.Selecting,
             -> {
+                cancelSpeedTestMeasurement()
                 startService(Intent(this, PlexusVpnService::class.java).setAction(PlexusVpnService.ActionStop))
             }
             else -> {
@@ -1529,7 +1547,8 @@ class MainActivity : ComponentActivity() {
         private const val VpnDisclosureAcceptedKey = "vpn-disclosure-accepted"
         private const val PrivacyPolicyUrl = "https://vpn.plexus.ing/datenschutz"
         private const val DefaultSpeedTestBytes = 5L * 1024 * 1024
-        private const val ProviderBaselineBytes = 1L * 1024 * 1024
+        private const val ProviderBaselineBytes = 10L * 1024 * 1024
+        private const val ProviderBaselineWarmupBytes = 1L * 1024 * 1024
         private const val ProviderBaselineMaxAgeMs = 3L * 60 * 60 * 1000
         private const val RunningUpdateStallThresholdMs = 2L * 60 * 1000
         private const val QueuedUpdateStallThresholdMs = 5L * 60 * 1000
