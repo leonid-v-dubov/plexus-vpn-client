@@ -15,6 +15,7 @@ data class SubscriptionSettingsUiState(
     val summary: String = "",
     val details: List<String> = emptyList(),
     val importing: Boolean = false,
+    val provisioning: Boolean = false,
     val errorMessage: String? = null,
     val editorVisible: Boolean = false,
 )

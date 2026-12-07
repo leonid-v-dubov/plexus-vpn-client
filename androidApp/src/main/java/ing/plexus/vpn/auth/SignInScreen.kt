@@ -22,6 +22,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -120,6 +122,7 @@ fun SignInScreen(
     onGoogleToken: (String) -> Unit,
     onGoogleFailure: () -> Unit,
     onRetryProvisioning: () -> Unit,
+    onClose: (() -> Unit)? = null,
 ) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -129,6 +132,19 @@ fun SignInScreen(
     val fieldShape = RoundedCornerShape(14.dp)
 
     AuthBackdrop {
+        Box(modifier = Modifier.fillMaxSize()) {
+        if (onClose != null) {
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier.align(Alignment.TopStart).padding(top = 12.dp, start = 8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = stringResource(R.string.back),
+                    tint = TextSecondary,
+                )
+            }
+        }
         Column(
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
             verticalArrangement = Arrangement.Center,
@@ -360,6 +376,7 @@ fun SignInScreen(
                 }
             }
             Spacer(Modifier.height(32.dp))
+        }
         }
     }
 }

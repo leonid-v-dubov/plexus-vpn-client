@@ -70,6 +70,7 @@ fun SettingsScreen(
     onSubscriptionEditorVisibilityChange: (Boolean) -> Unit,
     onImportSubscription: (String) -> Unit,
     onDeleteSubscription: () -> Unit,
+    onProvisionSubscription: () -> Unit,
     onDeleteAccount: () -> Unit,
     onSignOut: () -> Unit,
     page: SettingsPage,
@@ -117,6 +118,7 @@ fun SettingsScreen(
             onEditorVisibilityChange = onSubscriptionEditorVisibilityChange,
             onImportSubscription = onImportSubscription,
             onDeleteSubscription = onDeleteSubscription,
+            onProvisionSubscription = onProvisionSubscription,
             modifier = modifier,
         )
     }
@@ -539,12 +541,14 @@ private fun SubscriptionSettingsScreen(
     onEditorVisibilityChange: (Boolean) -> Unit,
     onImportSubscription: (String) -> Unit,
     onDeleteSubscription: () -> Unit,
+    onProvisionSubscription: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = plexusSemanticColors()
     val clipboard = LocalClipboardManager.current
     var subscriptionInput by remember { mutableStateOf("") }
     var confirmDelete by remember { mutableStateOf(false) }
+    var confirmProvision by remember { mutableStateOf(false) }
     SettingsScaffold(
         title = strings.subscriptionTitle,
         backContentDescription = strings.back,
@@ -568,6 +572,7 @@ private fun SubscriptionSettingsScreen(
             }
 
             if (!state.editorVisible) {
+                val busy = state.importing || state.provisioning
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
@@ -576,20 +581,41 @@ private fun SubscriptionSettingsScreen(
                     if (state.installed) {
                         TextButton(
                             onClick = { confirmDelete = true },
-                            enabled = !state.importing,
+                            enabled = !busy,
                         ) {
                             Text(strings.deleteSubscription, color = colors.error)
                         }
-                        Button(
+                        TextButton(
                             onClick = { onEditorVisibilityChange(true) },
-                            enabled = !state.importing,
+                            enabled = !busy,
                         ) {
                             Text(strings.changeSubscription)
                         }
                     } else {
-                        Button(onClick = { onEditorVisibilityChange(true) }) {
+                        TextButton(
+                            onClick = { onEditorVisibilityChange(true) },
+                            enabled = !busy,
+                        ) {
                             Text(strings.addSubscription)
                         }
+                    }
+                    Button(
+                        onClick = {
+                            if (state.installed) {
+                                confirmProvision = true
+                            } else {
+                                onProvisionSubscription()
+                            }
+                        },
+                        enabled = !busy,
+                    ) {
+                        Text(
+                            if (state.provisioning) {
+                                strings.provisioningInProgress
+                            } else {
+                                strings.getConfiguration
+                            },
+                        )
                     }
                 }
             }
@@ -650,6 +676,29 @@ private fun SubscriptionSettingsScreen(
                 )
             }
         }
+    }
+
+    if (confirmProvision) {
+        AlertDialog(
+            onDismissRequest = { confirmProvision = false },
+            title = { Text(strings.provisionReplaceTitle) },
+            text = { Text(strings.provisionReplaceBody) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmProvision = false
+                        onProvisionSubscription()
+                    },
+                ) {
+                    Text(strings.getConfiguration)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmProvision = false }) {
+                    Text(strings.cancel)
+                }
+            },
+        )
     }
 
     if (confirmDelete) {
