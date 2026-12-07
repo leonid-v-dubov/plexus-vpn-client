@@ -1,5 +1,6 @@
 package ing.plexus.vpn.core.subscription
 
+import ing.plexus.vpn.core.domain.EndpointRouteClass
 import ing.plexus.vpn.core.domain.TransportProtocol
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -98,6 +99,27 @@ class LegacySubscriptionParserTest {
         val result = LegacySubscriptionParser.parseEndpoints(internal)
         val success = assertIs<SubscriptionParseResult.Success>(result)
         assertEquals("Moscow", success.endpoints.single().title)
+    }
+
+    @Test
+    fun serverRouteHintsClassifyHiddenTransportRoles() {
+        fun routeClass(link: String) = assertIs<SubscriptionParseResult.Success>(
+            LegacySubscriptionParser.parseEndpoints(link),
+        ).endpoints.single().routeClass
+
+        val base = realityLink.substringBefore('?') + "?" + realityLink.substringAfter('?').substringBefore('#')
+        assertEquals(
+            EndpointRouteClass.Direct,
+            routeClass(base + "&plexus-route=reality#Plexus%20Finland"),
+        )
+        assertEquals(
+            EndpointRouteClass.MskRelay,
+            routeClass(base + "&plexus-route=reality-msk2#Plexus%20Finland"),
+        )
+        assertEquals(
+            EndpointRouteClass.XhttpFallback,
+            routeClass(xhttpLink.substringBefore('#') + "&plexus-route=xhttp#Plexus%20Finland"),
+        )
     }
 
     @Test

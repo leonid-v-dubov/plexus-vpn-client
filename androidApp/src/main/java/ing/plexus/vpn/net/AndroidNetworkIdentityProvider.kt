@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
+import android.telephony.TelephonyManager
 import java.security.MessageDigest
 
 /** Coarse local network identity for per-network endpoint health. SSIDs are
@@ -17,10 +18,10 @@ class AndroidNetworkIdentityProvider(context: Context) {
         return when (val effective = effectivePhysicalCapabilities(connectivity)) {
             null -> "offline"
             else -> when {
-                effective.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi:" + wifiSsidHash()
-                effective.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
-                effective.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
-                else -> "other"
+                effective.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi:" + wifiSsidHash() + countrySuffix()
+                effective.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> cellularNetworkKey()
+                effective.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet" + countrySuffix()
+                else -> "other" + countrySuffix()
             }
         }
     }
@@ -58,6 +59,37 @@ class AndroidNetworkIdentityProvider(context: Context) {
                 else -> false
             }
         }
+    }
+
+    /** Cellular health memory is scoped by the registered network country and
+     *  operator. A user who crosses a border gets a fresh direct-first attempt;
+     *  stable direct failure in the previous country does not leak into the new
+     *  one. Operator ids are hashed because they are only equality input. */
+    private fun cellularNetworkKey(): String {
+        val telephony = appContext.getSystemService(TelephonyManager::class.java)
+        val operator = telephony?.networkOperator
+            ?.takeIf { it.isNotBlank() }
+            ?.let(::shortHash)
+            ?: "unknown"
+        return "cellular:$operator" + countrySuffix()
+    }
+
+    /** The registered network country is a coarse location hint. The SIM issuer
+     * country is deliberately not a fallback: a Russian SIM remains Russian while
+     * its owner roams, and using it would pin foreign travel to Russian failure
+     * memory. Unknown is better than a wrong country. */
+    private fun countrySuffix(): String {
+        val country = appContext.getSystemService(TelephonyManager::class.java)
+            ?.networkCountryIso
+            ?.lowercase()
+            ?.takeIf { it.length == 2 }
+            ?: return ""
+        return ";cc=$country"
+    }
+
+    private fun shortHash(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(value.encodeToByteArray())
+        return digest.take(6).joinToString("") { "%02x".format(it) }
     }
 
     private fun effectivePhysicalCapabilities(connectivity: ConnectivityManager): NetworkCapabilities? {

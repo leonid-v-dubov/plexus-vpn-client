@@ -1,5 +1,6 @@
 package ing.plexus.vpn.api
 
+import ing.plexus.vpn.BuildConfig
 import ing.plexus.vpn.core.api.SubscriptionHttpResponse
 import ing.plexus.vpn.core.api.SubscriptionTransport
 import ing.plexus.vpn.core.api.SubscriptionTransportFailureKind
@@ -32,7 +33,7 @@ class AndroidSubscriptionTransport : SubscriptionTransport {
         connection.readTimeout = 15_000
         connection.instanceFollowRedirects = false
         connection.setRequestProperty("Accept", accept)
-        connection.setRequestProperty("User-Agent", "plexus-vpn-android/0.1")
+        connection.setRequestProperty("User-Agent", "plexus-vpn-android/" + BuildConfig.VERSION_NAME + " logical-exits/1")
         return try {
             val code = connection.responseCode
             if (code !in 200..299) {

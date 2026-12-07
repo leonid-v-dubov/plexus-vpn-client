@@ -12,13 +12,13 @@ class ConnectOrchestratorTest {
     private val network = "wifi:test"
 
     @Test
-    fun connectTimeoutRetriesThenFailsOverToNextCandidate() = runTest {
-        val msk = endpoint("msk", EndpointRouteClass.MskRelay, "Moscow")
+    fun connectTimeoutRetriesDirectThenFailsOverToRelay() = runTest {
+        val msk = endpoint("msk", EndpointRouteClass.MskRelay, "Finland")
         val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland")
         val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
         val operations = FakeTunnelOperations(
             preflightFailures = mutableMapOf(
-                msk.id to mutableListOf(ConnectFailureClass.ConnectTimeout, ConnectFailureClass.ConnectTimeout),
+                direct.id to mutableListOf(ConnectFailureClass.ConnectTimeout, ConnectFailureClass.ConnectTimeout),
             ),
         )
         val events = mutableListOf<ConnectProgress>()
@@ -30,24 +30,24 @@ class ConnectOrchestratorTest {
         )
 
         val success = assertIs<ConnectRunResult.Success>(result)
-        assertEquals(direct.id, success.endpoint.id)
+        assertEquals(msk.id, success.endpoint.id)
         assertEquals(3, success.attempts)
         assertEquals(
-            listOf("preflight:msk", "preflight:msk", "preflight:direct", "start:direct", "verify:direct"),
+            listOf("preflight:direct", "preflight:direct", "preflight:msk", "start:msk", "verify:msk"),
             operations.calls.filter { it != "teardown" },
         )
         val failures = events.filterIsInstance<ConnectProgress.AttemptFailed>()
         assertEquals(ConnectFailureClass.ConnectTimeout, failures.first().failureClass)
-        assertEquals(direct.id, failures.last().nextEndpoint?.id)
-        assertEquals(2, health.recordFor(msk.id, network)?.connectAttempts(10)?.size)
+        assertEquals(msk.id, failures.last().nextEndpoint?.id)
+        assertEquals(2, health.recordFor(direct.id, network)?.connectAttempts(10)?.size)
     }
 
     @Test
-    fun verificationFailureFailsOverWithoutSameEndpointRetry() = runTest {
-        val msk = endpoint("msk", EndpointRouteClass.MskRelay, "Moscow")
+    fun verificationFailureOnDirectFailsOverWithoutSameEndpointRetry() = runTest {
+        val msk = endpoint("msk", EndpointRouteClass.MskRelay, "Finland")
         val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland")
         val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
-        val operations = FakeTunnelOperations(verifyFailures = mutableSetOf(msk.id))
+        val operations = FakeTunnelOperations(verifyFailures = mutableSetOf(direct.id))
 
         val result = ConnectOrchestrator(health).connect(
             plan = ConnectPlan(endpoints = listOf(msk, direct), preferredEndpointId = null, networkKey = network),
@@ -55,10 +55,27 @@ class ConnectOrchestratorTest {
         )
 
         val success = assertIs<ConnectRunResult.Success>(result)
-        assertEquals(direct.id, success.endpoint.id)
+        assertEquals(msk.id, success.endpoint.id)
         assertEquals(2, success.attempts)
-        assertEquals(1, operations.calls.count { it == "verify:msk" })
-        assertEquals(ConnectFailureClass.TunnelVerification, health.recordFor(msk.id, network)?.lastFailureClass)
+        assertEquals(1, operations.calls.count { it == "verify:direct" })
+        assertEquals(ConnectFailureClass.TunnelVerification, health.recordFor(direct.id, network)?.lastFailureClass)
+    }
+
+    @Test
+    fun preferredExitEndpointDoesNotPinATransportInsideTheSameExit() = runTest {
+        val msk = endpoint("msk", EndpointRouteClass.MskRelay, "Finland")
+        val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        val operations = FakeTunnelOperations()
+
+        val result = ConnectOrchestrator(health).connect(
+            plan = ConnectPlan(endpoints = listOf(msk, direct), preferredEndpointId = msk.id, networkKey = network),
+            operations = operations,
+        )
+
+        val success = assertIs<ConnectRunResult.Success>(result)
+        assertEquals(direct.id, success.endpoint.id)
+        assertEquals("preflight:direct", operations.calls.first())
     }
 
     @Test

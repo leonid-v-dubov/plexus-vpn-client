@@ -110,11 +110,17 @@ object LegacySubscriptionParser {
             path = path,
             hostHeader = hostHeader,
             packetEncoding = packetEncoding,
-            routeClass = routeClass(fragment, protocol),
+            routeClass = routeClass(fragment, protocol, query["plexus-route"]),
         )
     }
 
-    private fun routeClass(fragment: String, protocol: TransportProtocol): EndpointRouteClass {
+    private fun routeClass(fragment: String, protocol: TransportProtocol, routeHint: String?): EndpointRouteClass {
+        when (routeHint?.lowercase()) {
+            "reality" -> return EndpointRouteClass.Direct
+            "xhttp" -> return EndpointRouteClass.XhttpFallback
+            "ru-exit" -> return EndpointRouteClass.MskRelay
+        }
+        if (routeHint?.lowercase()?.startsWith("reality-msk") == true) return EndpointRouteClass.MskRelay
         val decoded = percentDecode(fragment).lowercase()
         return when {
             "msk" in decoded || "moscow" in decoded || "ru-exit" in decoded ||

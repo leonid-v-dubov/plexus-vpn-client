@@ -38,6 +38,80 @@ class EndpointSelectionPolicyTest {
     }
 
     @Test
+    fun freshNetworkPrefersDirectBeforeRelay() {
+        val msk = endpoint("msk", EndpointRouteClass.MskRelay, title = "Finland")
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland")
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(msk, direct),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = network,
+        )
+
+        assertEquals(listOf(direct.id, msk.id), ranked.map { it.endpoint.id })
+    }
+
+    @Test
+    fun russianNetworkPrefersRussianRelayBeforeTheCloudflareReserve() {
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, title = "Finland")
+        val reserve = endpoint(
+            "reserve",
+            EndpointRouteClass.XhttpFallback,
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+        )
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(reserve, relay),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "wifi:home;cc=ru",
+        )
+
+        assertEquals(listOf(relay.id, reserve.id), ranked.map { it.endpoint.id })
+    }
+
+    @Test
+    fun foreignNetworkDoesNotTreatTheRussianRelayAsLocal() {
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, title = "Finland")
+        val reserve = endpoint(
+            "reserve",
+            EndpointRouteClass.XhttpFallback,
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+        )
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(relay, reserve),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "wifi:hotel;cc=de",
+        )
+
+        assertEquals(listOf(reserve.id, relay.id), ranked.map { it.endpoint.id })
+    }
+
+    @Test
+    fun stableDirectFailureMemoryPrefersTheRelayOnThatNetwork() {
+        val msk = endpoint("msk", EndpointRouteClass.MskRelay, title = "Finland")
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        repeat(4) {
+            health.recordConnectFailure(direct.id, network, ConnectFailureClass.ConnectTimeout)
+        }
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(direct, msk),
+            records = health.all(),
+            preferredEndpointId = null,
+            networkKey = network,
+        )
+
+        assertEquals(msk.id, ranked.first().endpoint.id)
+    }
+
+    @Test
     fun perNetworkHealthDoesNotLeakIntoAnotherNetwork() {
         val store = MemoryHealthStore()
         val health = EndpointHealthRepository(store, nowEpochSeconds = { 100 })

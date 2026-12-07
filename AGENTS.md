@@ -50,10 +50,20 @@ do not erode those boundaries inside this repository.
   exit, while primary REALITY/TLS transports and the xhttp reserve of that same
   exit remain one candidate universe. A reserve must never silently change the
   egress geography.
-- xhttp reserve rows are UI implementation detail while every same-exit primary
-  is viable; they stay in the internal failover candidate set even when hidden.
-  The rows reappear when the reserve is active or repeated primary failures make
-  the primary service unhealthy.
+- User-visible endpoint rows are logical exits, not transport mechanics. Direct
+  paths, country relays and the xhttp reserve of the same exit collapse into one
+  row; users never choose firstbyte/Beget/xhttp manually. Manual selection pins
+  the exit only, while transport choice inside it is automatic.
+- A fresh network tries the direct exit path first. Relay and reserve transports
+  take over from connect-level health evidence; Wi-Fi health is scoped by hashed
+  SSID plus the registered network country when Android exposes one; cellular
+  health uses hashed operator plus that country. Crossing into another country
+  starts with a fresh direct attempt instead of inheriting the previous
+  country's failure memory. The current relay inventory is Russian-fronting:
+  it leads indirect candidates for Russian or unknown-country networks, while
+  a known foreign network prefers the Cloudflare reserve before a non-local
+  Russian relay. Future relays in other countries need explicit country
+  metadata, not more name heuristics.
 - While a reserve is connected, `PlexusVpnService` probes primary transports
   outside the tunnel with credential-free TLS decoy fetches. Recovery requires a
   minimum reserve dwell, repeated probe successes and a pinned single-shot

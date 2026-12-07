@@ -90,10 +90,14 @@ class ConnectOrchestrator(
         operations: TunnelOperations,
         emit: suspend (ConnectProgress) -> Unit = {},
     ): ConnectRunResult {
+        // The caller's explicit choice pins the exit before this orchestrator is
+        // invoked. Inside that same-exit candidate universe transport selection is
+        // automatic: the preferred technical endpoint must not receive a manual
+        // bonus that would defeat direct-vs-relay health convergence.
         val ranked = selectionPolicy.rank(
             endpoints = plan.endpoints,
             records = health.all(),
-            preferredEndpointId = plan.preferredEndpointId,
+            preferredEndpointId = null,
             networkKey = plan.networkKey,
             currentEndpointId = plan.currentEndpointId,
             config = selectionConfig,
