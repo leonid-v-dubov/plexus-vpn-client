@@ -9,7 +9,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class TransportFailoverPolicyTest {
-    private val network = "wifi:test"
 
     @Test
     fun connectPlanNeverCrossesTheSelectedExit() {
@@ -56,81 +55,64 @@ class TransportFailoverPolicyTest {
     }
 
     @Test
-    fun reserveRowsAreHiddenWhilePrimaryHealthIsUnknownOrViable() {
-        val primary = endpoint("primary", "Finland", TransportProtocol.VlessReality)
-        val reserve = endpoint("reserve", "Finland", TransportProtocol.VlessXhttp)
+    fun sameExitTransportsCollapseIntoOneLogicalRow() {
+        val relay = endpoint("relay", "Finland", TransportProtocol.VlessReality, EndpointRouteClass.MskRelay)
+        val direct = endpoint("direct", "Finland", TransportProtocol.VlessReality, EndpointRouteClass.Direct)
+        val reserve = endpoint("reserve", "Finland", TransportProtocol.VlessXhttp, EndpointRouteClass.XhttpFallback)
 
         val visible = TransportFailoverPolicy.visibleEndpoints(
-            endpoints = listOf(primary, reserve),
-            records = emptyList(),
-            networkKey = network,
+            endpoints = listOf(relay, direct, reserve),
             activeEndpointId = null,
         )
 
-        assertEquals(listOf(primary.id), visible.map { it.id })
+        assertEquals(listOf(direct.id), visible.map { it.id })
     }
 
     @Test
-    fun activeReserveRowStaysVisible() {
-        val primary = endpoint("primary", "Finland", TransportProtocol.VlessReality)
-        val reserve = endpoint("reserve", "Finland", TransportProtocol.VlessXhttp)
+    fun activeReserveRepresentsTheSameSingleLogicalRow() {
+        val direct = endpoint("direct", "Finland", TransportProtocol.VlessReality, EndpointRouteClass.Direct)
+        val reserve = endpoint("reserve", "Finland", TransportProtocol.VlessXhttp, EndpointRouteClass.XhttpFallback)
 
         val visible = TransportFailoverPolicy.visibleEndpoints(
-            endpoints = listOf(primary, reserve),
-            records = emptyList(),
-            networkKey = network,
+            endpoints = listOf(direct, reserve),
             activeEndpointId = reserve.id,
         )
 
-        assertEquals(listOf(primary.id, reserve.id), visible.map { it.id })
+        assertEquals(listOf(reserve.id), visible.map { it.id })
     }
 
     @Test
-    fun reserveRowAppearsWhenEverySameExitPrimaryIsHardDown() {
-        val primary = endpoint("primary", "Finland", TransportProtocol.VlessReality)
-        val reserve = endpoint("reserve", "Finland", TransportProtocol.VlessXhttp)
-        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
-        repeat(4) {
-            health.recordConnectFailure(primary.id, network, ConnectFailureClass.ConnectTimeout)
-        }
+    fun multiplePrimariesOfOneExitNeverAppearAsParallelRows() {
+        val first = endpoint("first", "Finland", TransportProtocol.VlessReality, EndpointRouteClass.MskRelay)
+        val second = endpoint("second", "Finland", TransportProtocol.VlessReality, EndpointRouteClass.MskRelay)
 
         val visible = TransportFailoverPolicy.visibleEndpoints(
-            endpoints = listOf(primary, reserve),
-            records = health.all(),
-            networkKey = network,
+            endpoints = listOf(first, second),
             activeEndpointId = null,
         )
 
-        assertEquals(listOf(primary.id, reserve.id), visible.map { it.id })
+        assertEquals(1, visible.size)
     }
 
     @Test
-    fun reserveRowAppearsAfterRepeatedPrimaryServiceFailures() {
-        val primary = endpoint("primary", "Finland", TransportProtocol.VlessReality)
-        val reserve = endpoint("reserve", "Finland", TransportProtocol.VlessXhttp)
-        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
-        repeat(2) {
-            health.recordPassiveFailure(primary.id, network, ConnectFailureClass.TunnelVerification)
-        }
+    fun differentExitsStaySeparate() {
+        val finland = endpoint("finland", "Finland", TransportProtocol.VlessReality, EndpointRouteClass.Direct)
+        val moscow = endpoint("moscow", "Moscow", TransportProtocol.VlessReality, EndpointRouteClass.MskRelay)
 
         val visible = TransportFailoverPolicy.visibleEndpoints(
-            endpoints = listOf(primary, reserve),
-            records = health.all(),
-            networkKey = network,
+            endpoints = listOf(finland, moscow),
             activeEndpointId = null,
         )
 
-        assertEquals(listOf(primary.id, reserve.id), visible.map { it.id })
+        assertEquals(listOf(finland.id, moscow.id), visible.map { it.id })
     }
 
     @Test
-    fun reserveWithoutPrimaryStaysVisible() {
-        val reserve = endpoint("reserve", "Finland", TransportProtocol.VlessXhttp)
+    fun reserveWithoutPrimaryCanRepresentItsLogicalExit() {
+        val reserve = endpoint("reserve", "Finland", TransportProtocol.VlessXhttp, EndpointRouteClass.XhttpFallback)
 
         val visible = TransportFailoverPolicy.visibleEndpoints(
             endpoints = listOf(reserve),
-            records = emptyList(),
-            networkKey = network,
             activeEndpointId = null,
         )
 

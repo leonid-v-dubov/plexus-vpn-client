@@ -5,9 +5,11 @@ import ing.plexus.vpn.core.domain.EndpointRouteClass
 import ing.plexus.vpn.core.domain.TransportProtocol
 
 /** Explicit deterministic endpoint scoring. The weights are intentionally
- * readable: connect-level reliability dominates route preference. Latency is
- * display/probe evidence only here — transport failover must never turn into
- * latency-based exit picking. */
+ * readable: connect-level reliability dominates route preference. A direct
+ * same-exit path is preferred on a fresh network; relay and reserve paths take
+ * over only after connect-level evidence says direct is unhealthy there.
+ * Latency is display/probe evidence only here — transport failover must never
+ * turn into latency-based exit picking. */
 object EndpointSelectionPolicy {
     data class Config(
         val windowSize: Int = 10,
@@ -76,7 +78,7 @@ object EndpointSelectionPolicy {
             .map { endpoint ->
                 val assessment = assess(healthById[endpoint.id], config)
                 val reasons = mutableListOf<String>()
-                val static = staticPriority(endpoint)
+                val static = staticPriority(endpoint, networkCountry(networkKey))
                 var score = static
                 reasons += "static:$static"
                 val reserveWithPrimary = TransportFailoverPolicy.isReserveTransport(endpoint) && endpoints.any { candidate ->
@@ -175,16 +177,27 @@ object EndpointSelectionPolicy {
         return hash
     }
 
-    private fun staticPriority(endpoint: Endpoint): Int = when (endpoint.routeClass) {
-        EndpointRouteClass.MskRelay -> 100
-        EndpointRouteClass.Direct -> 90
+    private fun staticPriority(endpoint: Endpoint, networkCountry: String?): Int = when (endpoint.routeClass) {
+        EndpointRouteClass.Direct -> 110
+        EndpointRouteClass.MskRelay -> relayPriority(isRussia = networkCountry == null || networkCountry == "ru")
         EndpointRouteClass.XhttpFallback -> 72
         EndpointRouteClass.Unknown -> when (endpoint.protocol) {
             TransportProtocol.VlessXhttp -> 72
-            TransportProtocol.VlessReality, TransportProtocol.VlessTls -> if (isMskLike(endpoint)) 100 else 90
+            TransportProtocol.VlessReality, TransportProtocol.VlessTls ->
+                if (isMskLike(endpoint)) relayPriority(isRussia = networkCountry == null || networkCountry == "ru") else 110
             else -> 50
         }
     }
+
+    /** The current relay inventory is Russian-fronting. It is the first indirect
+     * candidate for Russian or unknown-country networks; outside Russia it is not
+     * a local relay and therefore yields to the Cloudflare reserve. When relays in
+     * other countries appear, their country must become explicit endpoint metadata
+     * rather than another name heuristic. */
+    private fun relayPriority(isRussia: Boolean): Int = if (isRussia) 100 else 70
+
+    private fun networkCountry(networkKey: String): String? =
+        Regex(";cc=([a-z]{2})(?:$|;)").find(networkKey)?.groupValues?.get(1)
 
     private fun isMskLike(endpoint: Endpoint): Boolean {
         val title = endpoint.title.lowercase()
