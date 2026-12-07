@@ -21,7 +21,10 @@ do not erode those boundaries inside this repository.
   acceptance before either path because provisioning sends `{"aup":true}` as
   abuse-handling evidence. Session cookies are credential material: only
   `EncryptedAuthStore` may persist them, with the same Android Keystore AES-GCM
-  discipline as subscription snapshots. A total tunnel failure triggers the
+  discipline as subscription snapshots. A provisioning 401/403 must be confirmed
+  against `/me` before wiping the credential copy; only a confirmed dead session
+  signs the user out locally and returns them to sign-in, while network ambiguity
+  stays retryable. A total tunnel failure triggers the
   rate-limited subscription refresh loop in `MainActivity` because throttle-lane
   changes invalidate cached endpoint ports.
 - Subscription URLs, endpoint UUIDs and cached transport parameters are credential
