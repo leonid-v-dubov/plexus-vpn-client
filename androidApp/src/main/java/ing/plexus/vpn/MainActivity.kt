@@ -895,15 +895,15 @@ class MainActivity : ComponentActivity() {
         cancelSpeedTestMeasurement()
         val activeHere = snapshot.phase.isTunnelActive() && snapshot.endpointId == endpointId
         if (subscription?.selectedEndpointId != endpointId) {
-            selectEndpoint(endpointId)
+            selectEndpoint(endpointId, invalidateSpeedTest = false)
         }
+        pendingSpeedTestEndpointId = endpointId.takeUnless { activeHere }
+        pendingSpeedTestObservedReconnect = false
         speedTestStates = speedTestStates + (endpointId to SpeedTestRowState.Connecting)
         if (activeHere) {
             runSpeedTest(endpointId)
             return
         }
-        pendingSpeedTestEndpointId = endpointId
-        pendingSpeedTestObservedReconnect = false
         if (!snapshot.phase.isTunnelActive()) {
             if (!vpnDisclosureAccepted()) {
                 showVpnDisclosure = true
@@ -998,8 +998,8 @@ class MainActivity : ComponentActivity() {
             ?: plan.endpoints.firstOrNull()
     }
 
-    private fun selectEndpoint(endpointId: String) {
-        cancelSpeedTestMeasurement()
+    private fun selectEndpoint(endpointId: String, invalidateSpeedTest: Boolean = true) {
+        if (invalidateSpeedTest) cancelSpeedTestMeasurement()
         val selectionChanged = subscription?.selectedEndpointId != endpointId
         val activeEndpointDiffers = snapshot.endpointId != endpointId
         val restartTunnel = snapshot.phase.isTunnelActive() && (selectionChanged || activeEndpointDiffers)

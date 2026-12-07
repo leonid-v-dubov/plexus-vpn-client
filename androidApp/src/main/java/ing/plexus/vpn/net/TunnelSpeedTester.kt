@@ -1,8 +1,11 @@
 package ing.plexus.vpn.net
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -69,11 +72,15 @@ object TunnelSpeedTester {
             var stallWindowStartBytes = 0L
             val maxDurationNanos = maxDurationNanos(totalBytes)
             val buffer = ByteArray(64 * 1024)
-            val job = coroutineContext.job
-            val cancellationHandler = job.invokeOnCompletion {
-                if (!job.isActive) connection.disconnect()
-            }
             input.use { stream ->
+                val cancellationCloser = CoroutineScope(coroutineContext).launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        runCatching { stream.close() }
+                        connection.disconnect()
+                    }
+                }
                 while (coroutineContext.isActive && measured < sizeBytes) {
                     val nowBeforeRead = System.nanoTime()
                     if (nowBeforeRead - startedAt > maxDurationNanos) throw MeasurementException("timeout")
@@ -112,8 +119,8 @@ object TunnelSpeedTester {
                         onProgress((measured.toDouble() / sizeBytes.toDouble()).toFloat().coerceAtMost(1f), liveMbps)
                     }
                 }
+                cancellationCloser.cancel()
             }
-            cancellationHandler.dispose()
             if (!coroutineContext.isActive) throw MeasurementException("cancelled")
             if (measured < sizeBytes / 2) throw MeasurementException("truncated")
             val elapsedNanos = System.nanoTime() - (if (firstByteAt > 0) firstByteAt else startedAt)
