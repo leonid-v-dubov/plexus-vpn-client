@@ -65,6 +65,22 @@ class VpnSettingsStore(context: Context) {
 
     fun killSwitchEnabled(): Boolean = preferences.getBoolean(KeyKillSwitchEnabled, false)
 
+
+    fun providerBaselineMbps(networkKey: String, nowEpochMs: Long, maxAgeMs: Long): Double? {
+        val measuredAt = preferences.getLong(providerBaselineAtKey(networkKey), 0L)
+        if (measuredAt <= 0L || nowEpochMs - measuredAt > maxAgeMs) return null
+        val value = preferences.getFloat(providerBaselineMbpsKey(networkKey), 0f).toDouble()
+        return value.takeIf { it.isFinite() && it > 0.0 }
+    }
+
+    fun setProviderBaselineMbps(networkKey: String, mbps: Double, nowEpochMs: Long) {
+        if (!mbps.isFinite() || mbps <= 0.0) return
+        preferences.edit()
+            .putFloat(providerBaselineMbpsKey(networkKey), mbps.toFloat())
+            .putLong(providerBaselineAtKey(networkKey), nowEpochMs)
+            .apply()
+    }
+
     companion object {
         private const val PreferencesName = "vpn_settings"
         private const val KeyThemeMode = "theme_mode"
@@ -72,6 +88,11 @@ class VpnSettingsStore(context: Context) {
         private const val KeySplitTunnelEnabled = "split_tunnel_enabled"
         private const val KeySplitTunnelExclusions = "split_tunnel_exclusions"
         private const val KeyKillSwitchEnabled = "kill_switch_enabled"
+        private const val ProviderBaselineMbpsPrefix = "provider_baseline_mbps_"
+        private const val ProviderBaselineAtPrefix = "provider_baseline_at_"
+
+        private fun providerBaselineMbpsKey(networkKey: String) = ProviderBaselineMbpsPrefix + networkKey
+        private fun providerBaselineAtKey(networkKey: String) = ProviderBaselineAtPrefix + networkKey
 
         fun languageTag(context: Context): String? = when (VpnSettingsStore(context).load().language) {
             PlexusLanguage.System -> null
