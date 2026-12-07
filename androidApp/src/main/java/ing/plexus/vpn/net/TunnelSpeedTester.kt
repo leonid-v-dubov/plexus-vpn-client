@@ -25,7 +25,7 @@ object TunnelSpeedTester {
 
     class MeasurementException(message: String) : Exception(message)
 
-    suspend fun measure(sizeBytes: Long, onProgress: (Float) -> Unit): Result = withContext(Dispatchers.IO) {
+    suspend fun measure(sizeBytes: Long, onProgress: (Float, Double?) -> Unit): Result = withContext(Dispatchers.IO) {
         val url = URL("https://api.plexus.ing/vpn/speedtest.bin")
         val connection = (url.openConnection() as HttpURLConnection).apply {
             connectTimeout = 10_000
@@ -51,7 +51,13 @@ object TunnelSpeedTester {
                     if (read < 0) break
                     if (firstByteAt == 0L) firstByteAt = System.nanoTime()
                     total += read
-                    onProgress((total.toDouble() / sizeBytes.toDouble()).toFloat().coerceAtMost(1f))
+                    val elapsedNanos = System.nanoTime() - firstByteAt
+                    val liveMbps = if (elapsedNanos > 250_000_000L) {
+                        total * 8.0 / (elapsedNanos / 1_000_000_000.0) / 1_000_000.0
+                    } else {
+                        null
+                    }
+                    onProgress((total.toDouble() / sizeBytes.toDouble()).toFloat().coerceAtMost(1f), liveMbps)
                 }
             }
             if (!coroutineContext.isActive) throw MeasurementException("cancelled")

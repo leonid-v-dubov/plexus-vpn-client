@@ -165,9 +165,13 @@
     <string name="sign_in_no_account">Noch kein Konto?</string>
     <string name="measure_speed">Geschwindigkeit messen</string>
     <string name="speed_test_title">Speedtest</string>
-    <string name="speed_test_body_active">Ein Testpaket wird durch den aktiven Tunnel geladen und die effektive Geschwindigkeit gemessen. Das Volumen zählt auf dein VPN-Kontingent.</string>
-    <string name="speed_test_body_connect">Der Tunnel verbindet sich zuerst mit diesem Server, danach wird ein Testpaket geladen und die effektive Geschwindigkeit gemessen. Das Volumen zählt auf dein VPN-Kontingent.</string>
+    <string name="speed_test_body_active">Verbraucht VPN-Kontingent.</string>
+    <string name="speed_test_body_connect">Verbindet zuerst, verbraucht dann VPN-Kontingent.</string>
     <string name="speed_test_start">Messen</string>
+    <string name="speed_test_size_label">Testvolumen</string>
+    <string name="speed_test_size_less">Weniger Daten</string>
+    <string name="speed_test_size_accurate">Genauer</string>
+    <string name="speed_test_provider_label">Anbieter</string>
     <string name="appearance_caption">Personalisierung</string>
     <string name="vpn_features_caption">Sicherheit</string>
     <string name="subscription_caption">Tarif</string>

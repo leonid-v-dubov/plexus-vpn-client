@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import ing.plexus.design.PlexusRadius
 import ing.plexus.design.PlexusTypography
 import ing.plexus.vpn.core.domain.Endpoint
+import ing.plexus.vpn.core.domain.EndpointHealth
 
 @Composable
 fun EndpointRow(
@@ -33,10 +34,10 @@ fun EndpointRow(
     selected: Boolean,
     latencyText: String,
     latencyMs: Int?,
-    healthText: String,
     summaryText: String,
     speedTestState: SpeedTestRowState,
     speedTestContentDescription: String,
+    speedTestProviderLabel: String,
     onSpeedTestClick: () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -90,7 +91,7 @@ fun EndpointRow(
             }
             Text(
                 text = latencyText,
-                color = latencyColor(colors, latencyMs),
+                color = latencyColor(colors, latencyMs, endpoint.health),
                 fontSize = PlexusTypography.Label.fontSize,
                 lineHeight = PlexusTypography.Label.lineHeight,
                 fontWeight = PlexusTypography.Label.fontWeight,
@@ -99,29 +100,23 @@ fun EndpointRow(
                 state = speedTestState,
                 enabled = enabled,
                 contentDescription = speedTestContentDescription,
+                providerLabel = speedTestProviderLabel,
                 onClick = onSpeedTestClick,
             )
-            Surface(
-                shape = RoundedCornerShape(PlexusRadius.Pill),
-                color = colors.surfaceRaised,
-            ) {
-                Text(
-                    text = healthText,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                    color = colors.textMuted,
-                    fontSize = PlexusTypography.Caption.fontSize,
-                    lineHeight = PlexusTypography.Caption.lineHeight,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                )
-            }
         }
     }
 }
 
-/** Latency color coding: green under 120 ms, yellow under 300 ms, red beyond —
- *  matching the thresholds a user actually feels on interactive traffic. */
-private fun latencyColor(colors: ing.plexus.design.PlexusSemanticColors, latencyMs: Int?): Color = when {
+/** Latency color coding: green under 120 ms, yellow under 300 ms, red beyond.
+ *  Passive health evidence caps the tint so a stale good latency cannot make a
+ *  failing endpoint look healthy. */
+private fun latencyColor(
+    colors: ing.plexus.design.PlexusSemanticColors,
+    latencyMs: Int?,
+    health: EndpointHealth,
+): Color = when {
+    health == EndpointHealth.Down -> colors.error
+    health == EndpointHealth.Degraded -> colors.warning
     latencyMs == null -> colors.textMuted
     latencyMs < 120 -> colors.success
     latencyMs < 300 -> colors.warning
