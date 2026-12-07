@@ -217,7 +217,7 @@ class MainActivity : ComponentActivity() {
                     pendingSpeedTestObservedReconnect = true
                 }
                 if (pendingId != null && serviceSnapshot.phase == ConnectionPhase.Connected) {
-                    if (serviceSnapshot.endpointId == pendingId) {
+                    if (sameLogicalExit(serviceSnapshot.endpointId, pendingId)) {
                         val restore = pendingSpeedTestRestore
                         pendingSpeedTestEndpointId = null
                         pendingSpeedTestObservedReconnect = false
@@ -900,7 +900,7 @@ class MainActivity : ComponentActivity() {
      *  consumed in the snapshot listener. */
     private fun startSpeedTest(endpointId: String) {
         cancelSpeedTestMeasurement()
-        val activeHere = snapshot.phase.isTunnelActive() && snapshot.endpointId == endpointId
+        val activeHere = snapshot.phase.isTunnelActive() && sameLogicalExit(snapshot.endpointId, endpointId)
         val restore = if (activeHere) {
             null
         } else {
@@ -986,6 +986,15 @@ class MainActivity : ComponentActivity() {
         val tunnelWasActive: Boolean,
         val selectedEndpointId: String?,
     )
+
+    private fun sameLogicalExit(firstId: String?, secondId: String?): Boolean {
+        if (firstId == null || secondId == null) return false
+        if (firstId == secondId) return true
+        val endpoints = subscription?.endpoints.orEmpty()
+        val first = endpoints.firstOrNull { it.id == firstId } ?: return false
+        val second = endpoints.firstOrNull { it.id == secondId } ?: return false
+        return TransportFailoverPolicy.sameExit(first, second)
+    }
 
     private fun currentProviderBaselineMbps(): Double? {
         val networkKey = networkIdentityProvider.currentNetworkKey()
