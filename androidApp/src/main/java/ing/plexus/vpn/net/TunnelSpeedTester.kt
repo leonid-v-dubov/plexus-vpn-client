@@ -2,6 +2,7 @@ package ing.plexus.vpn.net
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -64,15 +65,30 @@ object TunnelSpeedTester {
             var firstByteAt = 0L
             var transferred = 0L
             var measured = 0L
+            var stallWindowStartedAt = startedAt
+            var stallWindowStartBytes = 0L
+            val maxDurationNanos = maxDurationNanos(totalBytes)
             val buffer = ByteArray(64 * 1024)
+            val job = coroutineContext.job
+            val cancellationHandler = job.invokeOnCompletion {
+                if (!job.isActive) connection.disconnect()
+            }
             input.use { stream ->
                 while (coroutineContext.isActive && measured < sizeBytes) {
+                    val nowBeforeRead = System.nanoTime()
+                    if (nowBeforeRead - startedAt > maxDurationNanos) throw MeasurementException("timeout")
+                    if (nowBeforeRead - stallWindowStartedAt > StallTimeoutNanos &&
+                        measured - stallWindowStartBytes < StallMinimumBytes
+                    ) {
+                        throw MeasurementException("stalled")
+                    }
                     val remaining = (totalBytes - transferred).coerceAtMost(buffer.size.toLong()).toInt()
                     if (remaining <= 0) break
                     val before = transferred
                     val read = try {
                         stream.read(buffer, 0, remaining)
                     } catch (failure: IOException) {
+                        if (!coroutineContext.isActive) throw MeasurementException("cancelled")
                         if (measured >= sizeBytes / 2) -1 else throw failure
                     }
                     if (read < 0) break
@@ -83,6 +99,10 @@ object TunnelSpeedTester {
                     if (newlyMeasured > 0) {
                         if (firstByteAt == 0L) firstByteAt = System.nanoTime()
                         measured += newlyMeasured
+                        if (measured - stallWindowStartBytes >= StallMinimumBytes) {
+                            stallWindowStartedAt = System.nanoTime()
+                            stallWindowStartBytes = measured
+                        }
                         val elapsedNanos = System.nanoTime() - firstByteAt
                         val liveMbps = if (elapsedNanos > 250_000_000L) {
                             measured * 8.0 / (elapsedNanos / 1_000_000_000.0) / 1_000_000.0
@@ -93,6 +113,7 @@ object TunnelSpeedTester {
                     }
                 }
             }
+            cancellationHandler.dispose()
             if (!coroutineContext.isActive) throw MeasurementException("cancelled")
             if (measured < sizeBytes / 2) throw MeasurementException("truncated")
             val elapsedNanos = System.nanoTime() - (if (firstByteAt > 0) firstByteAt else startedAt)
@@ -101,6 +122,14 @@ object TunnelSpeedTester {
             connection.disconnect()
         }
     }
+
+    private fun maxDurationNanos(totalBytes: Long): Long {
+        val mib = (totalBytes + 1024 * 1024 - 1) / (1024 * 1024)
+        return (10_000L + mib * 2_000L) * 1_000_000L
+    }
+
+    private const val StallTimeoutNanos = 8_000_000_000L
+    private const val StallMinimumBytes = 32L * 1024L
 
     private val SpeedTestHosts = listOf("https://api.plexus.ing", "https://ru.api.plexus.ing")
 }
