@@ -145,6 +145,7 @@
     <string name="sign_in_password">Passwort</string>
     <string name="sign_in_action">Anmelden</string>
     <string name="sign_in_failed">Anmeldung oder VPN-Vorbereitung fehlgeschlagen. Prüfe die Zugangsdaten und versuche es erneut.</string>
+    <string name="sign_in_session_expired">Die Anmeldesitzung ist abgelaufen. Melde dich erneut an, um das VPN vorzubereiten.</string>
     <string name="sign_out">Abmelden</string>
     <string name="sign_out_summary">Entfernt die gespeicherte Sitzung und das lokale VPN-Profil</string>
     <string name="quota_daily_used">heute %1$s von %2$s</string>

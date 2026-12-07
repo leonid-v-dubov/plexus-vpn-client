@@ -117,6 +117,7 @@ class MainActivity : ComponentActivity() {
     private var provisioningSubscription by mutableStateOf(false)
     private var provisionSettingsError by mutableStateOf(false)
     private var authFailed by mutableStateOf(false)
+    private var authSessionExpired by mutableStateOf(false)
     private var provisionFailed by mutableStateOf(false)
     private var authGoogleClientId by mutableStateOf<String?>(null)
     private var refreshError by mutableStateOf<SubscriptionError?>(null)
@@ -500,6 +501,7 @@ class MainActivity : ComponentActivity() {
                         busy = authBusy,
                         provisioning = authBusy && authSignedIn,
                         error = authFailed,
+                        sessionExpired = authSessionExpired,
                         provisioningError = provisionFailed,
                         onPasswordSignIn = ::passwordSignIn,
                         onGoogleToken = ::googleSignIn,
@@ -509,6 +511,7 @@ class MainActivity : ComponentActivity() {
                             {
                                 signInRequested = false
                                 authFailed = false
+                                authSessionExpired = false
                             }
                         } else {
                             null
@@ -707,11 +710,13 @@ class MainActivity : ComponentActivity() {
         if (authBusy) return
         authBusy = true
         authFailed = false
+        authSessionExpired = false
         scope.launch {
             val success = withContext(Dispatchers.IO) { action() }
             if (success) {
                 authSignedIn = true
                 signInRequested = false
+                authSessionExpired = false
                 bootstrapProvisionedSubscription()
             } else {
                 authBusy = false
@@ -720,30 +725,57 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private data class ProvisionRun(
+        val result: SubscriptionOperationResult?,
+        val sessionExpired: Boolean = false,
+    )
+
     // plexus-auth grants VPN_BASE synchronously, while core's cached
     // permission projection may lag for a few seconds. Retry the
     // bootstrap briefly before surfacing a false provisioning error.
-    private suspend fun provisionWithRetries(): SubscriptionOperationResult? {
+    private suspend fun provisionWithRetries(): ProvisionRun {
         var last: SubscriptionOperationResult? = null
         repeat(3) { attempt ->
-            last = authClient.provision()?.let { repository.importSubscription(it) }
-            if (last?.success != true && attempt < 2) delay(2_000)
+            when (val provision = authClient.provision()) {
+                is VpnAuthClient.ProvisionResult.Success ->
+                    last = repository.importSubscription(provision.subscriptionUrl)
+                VpnAuthClient.ProvisionResult.Unauthorized ->
+                    return ProvisionRun(null, sessionExpired = true)
+                VpnAuthClient.ProvisionResult.Failed ->
+                    last = null
+            }
+            if (last?.success == true) return ProvisionRun(last)
+            if (attempt < 2) delay(2_000)
         }
-        return last
+        return ProvisionRun(last)
+    }
+
+    private fun handleExpiredAuthSession() {
+        authSignedIn = false
+        authFailed = false
+        authSessionExpired = true
+        provisionFailed = false
+        provisionSettingsError = false
+        signInRequested = true
+        loadAuthProviders()
     }
 
     private fun bootstrapProvisionedSubscription() {
         authBusy = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) { provisionWithRetries() }
+            val run = withContext(Dispatchers.IO) { provisionWithRetries() }
             authBusy = false
-            if (result?.success == true) {
-                subscription = result.snapshot
-                authFailed = false
-                provisionFailed = false
-                subscriptionError = null
-            } else {
-                provisionFailed = true
+            val result = run.result
+            when {
+                run.sessionExpired -> handleExpiredAuthSession()
+                result?.success == true -> {
+                    subscription = result.snapshot
+                    authFailed = false
+                    authSessionExpired = false
+                    provisionFailed = false
+                    subscriptionError = null
+                }
+                else -> provisionFailed = true
             }
         }
     }
@@ -762,22 +794,25 @@ class MainActivity : ComponentActivity() {
         provisionSettingsError = false
         subscriptionError = null
         scope.launch {
-            val result = withContext(Dispatchers.IO) { provisionWithRetries() }
+            val run = withContext(Dispatchers.IO) { provisionWithRetries() }
             provisioningSubscription = false
-            if (result?.success == true) {
-                val reconnectTunnel = snapshot.phase.isTunnelActive()
-                subscription = result.snapshot
-                refreshError = null
-                subscriptionError = null
-                provisionSettingsError = false
-                subscriptionEditorVisible = false
-                if (reconnectTunnel) {
-                    settingsVisible = false
-                    settingsPage = SettingsPage.Home
-                    connectTunnel()
+            val result = run.result
+            when {
+                run.sessionExpired -> handleExpiredAuthSession()
+                result?.success == true -> {
+                    val reconnectTunnel = snapshot.phase.isTunnelActive()
+                    subscription = result.snapshot
+                    refreshError = null
+                    subscriptionError = null
+                    provisionSettingsError = false
+                    subscriptionEditorVisible = false
+                    if (reconnectTunnel) {
+                        settingsVisible = false
+                        settingsPage = SettingsPage.Home
+                        connectTunnel()
+                    }
                 }
-            } else {
-                provisionSettingsError = true
+                else -> provisionSettingsError = true
             }
         }
     }
@@ -798,6 +833,7 @@ class MainActivity : ComponentActivity() {
             subscription = null
             authSignedIn = false
             authFailed = false
+            authSessionExpired = false
             provisionFailed = false
             settingsVisible = false
             loadAuthProviders()

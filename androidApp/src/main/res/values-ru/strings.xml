@@ -149,6 +149,7 @@
     <string name="sign_in_password">Пароль</string>
     <string name="sign_in_action">Войти</string>
     <string name="sign_in_failed">Не удалось войти или подготовить VPN. Проверьте данные и попробуйте снова.</string>
+    <string name="sign_in_session_expired">Сессия входа истекла. Войдите снова, чтобы подготовить VPN.</string>
     <string name="sign_out">Выйти</string>
     <string name="sign_out_summary">Удаляет сохранённую сессию и локальный VPN-профиль</string>
     <string name="quota_daily_used">сегодня %1$s из %2$s</string>

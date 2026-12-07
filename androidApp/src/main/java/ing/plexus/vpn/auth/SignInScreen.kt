@@ -117,6 +117,7 @@ fun SignInScreen(
     busy: Boolean,
     provisioning: Boolean,
     error: Boolean,
+    sessionExpired: Boolean,
     provisioningError: Boolean,
     onPasswordSignIn: (String, String) -> Unit,
     onGoogleToken: (String) -> Unit,
@@ -308,6 +309,15 @@ fun SignInScreen(
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://vpn.plexus.ing/terms")))
                 }.padding(horizontal = 8.dp, vertical = 4.dp),
             )
+            if (sessionExpired) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    stringResource(R.string.sign_in_session_expired),
+                    color = ErrorRed,
+                    fontSize = 13.5.sp,
+                    textAlign = TextAlign.Center,
+                )
+            }
             if (error) {
                 Spacer(Modifier.height(12.dp))
                 Text(stringResource(R.string.sign_in_failed), color = ErrorRed, fontSize = 13.5.sp)
