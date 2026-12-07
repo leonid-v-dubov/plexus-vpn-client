@@ -138,6 +138,7 @@ class MainActivity : ComponentActivity() {
     private var pendingSpeedTestEndpointId: String? = null
     private var pendingSpeedTestObservedReconnect = false
     private var pendingSpeedTestRestore: SpeedTestRestore? = null
+    private var activeSpeedTestRestore: SpeedTestRestore? = null
     private var speedTestJob: kotlinx.coroutines.Job? = null
     private var endpointPings by mutableStateOf<Map<String, Int>>(emptyMap())
     private var endpointPingJob: kotlinx.coroutines.Job? = null
@@ -232,18 +233,24 @@ class MainActivity : ComponentActivity() {
                         pendingSpeedTestRestore = null
                         runSpeedTest(pendingId, restore)
                     } else if (pendingSpeedTestObservedReconnect) {
+                        val restore = pendingSpeedTestRestore
                         pendingSpeedTestEndpointId = null
                         pendingSpeedTestObservedReconnect = false
                         pendingSpeedTestRestore = null
                         speedTestStates = speedTestStates + (pendingId to SpeedTestRowState.Failed)
+                        restoreTunnelAfterSpeedTest(restore)
                     }
                 }
                 if (serviceSnapshot.phase == ConnectionPhase.Error) {
                     pendingSpeedTestEndpointId?.let { failedId ->
+                        val restore = pendingSpeedTestRestore
                         pendingSpeedTestEndpointId = null
                         pendingSpeedTestObservedReconnect = false
                         pendingSpeedTestRestore = null
                         speedTestStates = speedTestStates + (failedId to SpeedTestRowState.Failed)
+                        // The measurement never started, but selecting its endpoint may
+                        // already have torn down the tunnel the user had — put it back.
+                        restoreTunnelAfterSpeedTest(restore)
                     }
                 }
                 settingsState = settingsState.copy(
@@ -907,12 +914,17 @@ class MainActivity : ComponentActivity() {
      *  to the target and the measurement fires once Connected — the pending arm is
      *  consumed in the snapshot listener. */
     private fun startSpeedTest(endpointId: String) {
+        // A measurement that is still pending or running owns the current tunnel
+        // state, so capturing it as the "pre-test" state would chain the wrong
+        // restore: rapid A-then-B switching must restore what the user had before
+        // measurement A, not the transient tunnel measurement A created.
+        val inheritedRestore = pendingSpeedTestRestore ?: activeSpeedTestRestore
         cancelSpeedTestMeasurement()
         val activeHere = snapshot.phase.isTunnelActive() && sameLogicalExit(snapshot.endpointId, endpointId)
         val restore = if (activeHere) {
             null
         } else {
-            SpeedTestRestore(
+            inheritedRestore ?: SpeedTestRestore(
                 tunnelWasActive = snapshot.phase.isTunnelActive(),
                 selectedEndpointId = subscription?.selectedEndpointId,
             )
@@ -939,6 +951,7 @@ class MainActivity : ComponentActivity() {
 
     private fun runSpeedTest(endpointId: String, restore: SpeedTestRestore?) {
         speedTestJob?.cancel()
+        activeSpeedTestRestore = restore
         speedTestJob = scope.launch {
             val job = coroutineContext.job
             try {
@@ -957,6 +970,7 @@ class MainActivity : ComponentActivity() {
             } finally {
                 if (speedTestJob == job) {
                     speedTestJob = null
+                    activeSpeedTestRestore = null
                     restoreTunnelAfterSpeedTest(restore)
                 }
             }
@@ -981,6 +995,7 @@ class MainActivity : ComponentActivity() {
         pendingSpeedTestEndpointId = null
         pendingSpeedTestObservedReconnect = false
         pendingSpeedTestRestore = null
+        activeSpeedTestRestore = null
         speedTestStates = speedTestStates.mapValues { (_, state) ->
             if (state is SpeedTestRowState.Connecting || state is SpeedTestRowState.Measuring) {
                 SpeedTestRowState.Idle
