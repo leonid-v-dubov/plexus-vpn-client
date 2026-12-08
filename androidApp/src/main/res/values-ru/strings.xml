@@ -196,6 +196,7 @@
     <string name="subscription_active_pill">Активна</string>
     <string name="update_check_started">Проверяем обновления…</string>
     <string name="update_check_no_update">Обновлений нет</string>
+    <string name="update_not_now">Не сейчас</string>
     <string name="update_check_failed">Не удалось проверить обновления</string>
     <string name="update_available_title">Доступно обновление %1$s</string>
     <string name="update_notification_channel_name">Обновления приложения</string>
