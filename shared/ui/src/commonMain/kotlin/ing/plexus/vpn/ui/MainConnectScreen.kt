@@ -1,7 +1,6 @@
 package ing.plexus.vpn.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -54,7 +53,6 @@ fun MainConnectScreen(
     profileTitle: String?,
     quotaText: String,
     refreshNotice: String?,
-    brandGlyph: Painter,
     connectGlyph: Painter,
     activeFeatureText: String?,
     appUpdateState: AppUpdateUiState?,
@@ -120,16 +118,10 @@ fun MainConnectScreen(
                     .padding(top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Image(
-                    painter = brandGlyph,
-                    contentDescription = null,
-                    modifier = Modifier.size(30.dp),
-                )
                 Text(
                     text = strings.appName,
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(start = 8.dp),
+                        .weight(1f),
                     color = colors.textPrimary,
                     fontSize = PlexusTypography.Title.fontSize,
                     lineHeight = PlexusTypography.Title.lineHeight,
