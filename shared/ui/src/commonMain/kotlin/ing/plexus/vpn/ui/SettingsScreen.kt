@@ -615,12 +615,12 @@ private fun SplitTunnelingSettingsScreen(
         }
         if (capabilities.perAppSplitTunneling) {
             SettingsSection(title = strings.countryPresetTitle) {
-                SettingsCaption(text = strings.countryPresetDescription)
                 CountryPresetRow(
-                    label = strings.countryPresetCurrent,
+                    label = strings.countryPresetDescription,
                     checked = state.countryPresetEnabled,
                     onCheckedChange = onCountryPresetChange,
                 )
+                SettingsCaption(text = strings.countryPresetCurrent)
             }
         }
         if (capabilities.perAppSplitTunneling && state.splitTunnelEnabled) {
