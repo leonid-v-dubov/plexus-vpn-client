@@ -184,6 +184,9 @@
     <string name="account_caption">Management</string>
     <string name="subscription_active_pill">Active</string>
     <string name="update_available_title">Update %1$s available</string>
+    <string name="update_notification_channel_name">App updates</string>
+    <string name="update_notification_title">Plexus VPN %1$s available</string>
+    <string name="update_notification_text">A new version is ready. Tap to open the app and install it.</string>
     <string name="update_available_body">A newer Plexus VPN build is ready. The APK is downloaded from the Plexus update server and checked before installation.</string>
     <string name="update_download">Download</string>
     <string name="update_downloading">Downloading update…</string>
