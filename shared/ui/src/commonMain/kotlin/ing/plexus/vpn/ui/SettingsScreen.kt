@@ -994,8 +994,32 @@ private fun SplitTunnelAppPicker(
         label = { Text(strings.splitTunnelSearchLabel) },
         singleLine = true,
     )
+    var onlySelected by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 36.dp)
+            .clip(RoundedCornerShape(PlexusRadius.Control))
+            .clickable { onlySelected = !onlySelected }
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = strings.splitTunnelOnlySelected,
+            modifier = Modifier.weight(1f),
+            color = colors.textPrimary,
+            fontSize = PlexusTypography.BodySmall.fontSize,
+            lineHeight = PlexusTypography.BodySmall.lineHeight,
+        )
+        Checkbox(
+            checked = onlySelected,
+            onCheckedChange = { onlySelected = it },
+            colors = CheckboxDefaults.colors(checkedColor = colors.accentBrand),
+        )
+    }
     val matchingApps = apps.filter {
-        query.isBlank() || it.label.contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true)
+        (query.isBlank() || it.label.contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true))
+            && (!onlySelected || it.packageName in exclusions)
     }
     val visibleApps = orderSplitTunnelApps(matchingApps, exclusions)
     if (visibleApps.isEmpty()) {

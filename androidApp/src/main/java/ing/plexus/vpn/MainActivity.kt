@@ -469,6 +469,7 @@ class MainActivity : ComponentActivity() {
                 splitTunnelUnsupported = stringResource(R.string.split_tunnel_unsupported),
                 splitTunnelSearchLabel = stringResource(R.string.split_tunnel_search),
                 splitTunnelNoApps = stringResource(R.string.split_tunnel_no_apps),
+                splitTunnelOnlySelected = stringResource(R.string.split_tunnel_only_selected),
                 splitTunnelActiveTunnelNotice = stringResource(R.string.split_tunnel_active_notice),
                 splitTunnelSelectedSummary = splitTunnelSelectedSummary,
                 countryPresetTitle = stringResource(R.string.country_preset_title),

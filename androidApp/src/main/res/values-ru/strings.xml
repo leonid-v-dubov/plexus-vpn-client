@@ -91,6 +91,7 @@
     <string name="split_tunnel_unsupported">Раздельное туннелирование по приложениям недоступно на этой платформе.</string>
     <string name="split_tunnel_search">Поиск приложений</string>
     <string name="split_tunnel_no_apps">Нет подходящих приложений.</string>
+    <string name="split_tunnel_only_selected">Только отмеченные</string>
     <string name="split_tunnel_active_notice">Туннель активен. Изменения ненадолго перезапустят его, чтобы применить маршруты приложений.</string>
     <plurals name="split_tunnel_selected_summary">
         <item quantity="one">%1$d приложение обходит VPN</item>

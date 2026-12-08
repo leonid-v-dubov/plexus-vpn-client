@@ -26,6 +26,7 @@ data class SettingsScreenStrings(
     val splitTunnelUnsupported: String,
     val splitTunnelSearchLabel: String,
     val splitTunnelNoApps: String,
+    val splitTunnelOnlySelected: String,
     val splitTunnelActiveTunnelNotice: String,
     val splitTunnelSelectedSummary: String,
     val countryPresetTitle: String,

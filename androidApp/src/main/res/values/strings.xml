@@ -89,6 +89,7 @@
     <string name="split_tunnel_unsupported">Per-app split tunneling is not available on this platform.</string>
     <string name="split_tunnel_search">Search apps</string>
     <string name="split_tunnel_no_apps">No apps match.</string>
+    <string name="split_tunnel_only_selected">Only selected</string>
     <string name="split_tunnel_active_notice">The tunnel is active. Changes briefly restart it to apply app routes.</string>
     <plurals name="split_tunnel_selected_summary">
         <item quantity="one">%1$d app bypasses the VPN</item>
