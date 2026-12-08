@@ -48,6 +48,7 @@ data class Endpoint(
     /** Server-supplied route identifier (plexus-route). Local ordering metadata
      * only — never user-facing and never transmitted anywhere. */
     val routeId: String? = null,
+    val routePriority: Int? = null,
 )
 
 data class QuotaSnapshot(

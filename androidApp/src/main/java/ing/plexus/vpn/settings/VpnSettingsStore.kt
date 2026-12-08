@@ -65,6 +65,11 @@ class VpnSettingsStore(context: Context) {
 
     fun killSwitchEnabled(): Boolean = preferences.getBoolean(KeyKillSwitchEnabled, false)
 
+    fun automaticSubscriptionRefreshAttemptAt(): Long = preferences.getLong(KeyAutomaticSubscriptionRefreshAttemptAt, 0L)
+
+    fun setAutomaticSubscriptionRefreshAttemptAt(epochMs: Long) {
+        preferences.edit().putLong(KeyAutomaticSubscriptionRefreshAttemptAt, epochMs).apply()
+    }
 
     fun providerBaselineMbps(networkKey: String, nowEpochMs: Long, maxAgeMs: Long): Double? {
         val measuredAt = preferences.getLong(providerBaselineAtKey(networkKey), 0L)
@@ -88,6 +93,7 @@ class VpnSettingsStore(context: Context) {
         private const val KeySplitTunnelEnabled = "split_tunnel_enabled"
         private const val KeySplitTunnelExclusions = "split_tunnel_exclusions"
         private const val KeyKillSwitchEnabled = "kill_switch_enabled"
+        private const val KeyAutomaticSubscriptionRefreshAttemptAt = "automatic_subscription_refresh_attempt_at"
         private const val ProviderBaselineMbpsPrefix = "provider_baseline_mbps_v4_"
         private const val ProviderBaselineAtPrefix = "provider_baseline_at_v4_"
 

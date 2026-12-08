@@ -163,7 +163,7 @@ class ConnectOrchestratorTest {
 
         val result = ConnectOrchestrator(
             health,
-            selectionConfig = EndpointSelectionPolicy.Config(maxCandidates = 1),
+            selectionConfig = EndpointSelectionPolicy.Config(baseCandidates = 1),
         ).connect(
             plan = ConnectPlan(
                 endpoints = listOf(primary, reserve),

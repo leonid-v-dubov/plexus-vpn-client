@@ -7,6 +7,7 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalEncodingApi::class)
@@ -133,6 +134,26 @@ class LegacySubscriptionParserTest {
             LegacySubscriptionParser.parseEndpoints(base + "&plexus-route=reality-ru#Plexus%20Finland"),
         )
         assertEquals("reality-ru", success.endpoints.single().routeId)
+    }
+
+    @Test
+    fun serverPriorityHintIsPreservedAsEndpointRoutePriority() {
+        val base = realityLink.substringBefore('?') + "?" + realityLink.substringAfter('?').substringBefore('#')
+        val success = assertIs<SubscriptionParseResult.Success>(
+            LegacySubscriptionParser.parseEndpoints(base + "&plexus-prio=80#Plexus%20Finland"),
+        )
+        assertEquals(80, success.endpoints.single().routePriority)
+    }
+
+    @Test
+    fun malformedServerPriorityHintsAreIgnored() {
+        val base = realityLink.substringBefore('?') + "?" + realityLink.substringAfter('?').substringBefore('#')
+        for (raw in listOf("garbage", "1.5", "99999999999999999999", "")) {
+            val success = assertIs<SubscriptionParseResult.Success>(
+                LegacySubscriptionParser.parseEndpoints(base + "&plexus-prio=$raw#Plexus%20Finland"),
+            )
+            assertNull(success.endpoints.single().routePriority, "priority must be absent for '$raw'")
+        }
     }
 
     @Test

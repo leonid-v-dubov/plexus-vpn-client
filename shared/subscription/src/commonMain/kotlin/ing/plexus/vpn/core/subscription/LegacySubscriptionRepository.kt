@@ -69,8 +69,7 @@ class LegacySubscriptionRepository(
 
     fun refreshDue(snapshot: SubscriptionSnapshot): Boolean {
         val fetchedAt = snapshot.fetchedAtEpochSeconds ?: return true
-        val intervalHours = snapshot.updateIntervalHours ?: 12
-        return nowEpochSeconds() - fetchedAt >= intervalHours * 3600L
+        return nowEpochSeconds() - fetchedAt >= automaticRefreshIntervalHours(snapshot) * 3600L
     }
 
     fun normalizeAndValidateUrl(rawUrl: String): String? {
@@ -142,4 +141,14 @@ class LegacySubscriptionRepository(
             SubscriptionParseError.NoEndpoints -> SubscriptionError.EmptySubscription
             else -> SubscriptionError.InvalidSubscription
         }
+
+    companion object {
+        const val DefaultUpdateIntervalHours = 12
+        const val MinimumAutomaticRefreshIntervalHours = 24
+
+        fun automaticRefreshIntervalHours(snapshot: SubscriptionSnapshot): Int = maxOf(
+            snapshot.updateIntervalHours ?: DefaultUpdateIntervalHours,
+            MinimumAutomaticRefreshIntervalHours,
+        )
+    }
 }
