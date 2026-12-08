@@ -115,6 +115,7 @@ class LegacySubscriptionRepository(
             quota = SubscriptionMetadataParser.quota(headers),
             fetchedAtEpochSeconds = nowEpochSeconds(),
             updateIntervalHours = SubscriptionMetadataParser.updateIntervalHours(headers),
+            bypassDomains = parsed.bypassDomains,
         )
         return runCatching {
             store.save(snapshot)

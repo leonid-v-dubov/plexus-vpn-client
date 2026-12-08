@@ -97,6 +97,9 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore {
         root.putNullable("profileTitle", snapshot.profileTitle)
         root.put("fetchedAtEpochSeconds", snapshot.fetchedAtEpochSeconds ?: JSONObject.NULL)
         root.put("updateIntervalHours", snapshot.updateIntervalHours ?: JSONObject.NULL)
+        root.put("bypassDomains", JSONArray().apply {
+            snapshot.bypassDomains.forEach { put(it) }
+        })
         root.put("quota", JSONObject().apply {
             put("usedBytes", snapshot.quota.usedBytes ?: JSONObject.NULL)
             put("totalBytes", snapshot.quota.totalBytes ?: JSONObject.NULL)
@@ -179,6 +182,9 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore {
             ),
             fetchedAtEpochSeconds = root.optNullableLong("fetchedAtEpochSeconds"),
             updateIntervalHours = if (root.isNull("updateIntervalHours")) null else root.optInt("updateIntervalHours"),
+            bypassDomains = root.optJSONArray("bypassDomains")?.let { array ->
+                List(array.length()) { index -> array.optString(index) }.filter { it.isNotBlank() }
+            }.orEmpty(),
         )
     }
 

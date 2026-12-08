@@ -14,6 +14,8 @@ object LegacySubscriptionParser {
     private val uuidPattern = Regex(
         "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
     )
+    private val bypassAtomPattern = Regex("(domain:|geosite:|geoip:|full:|keyword:)?[a-z0-9*_.-]+")
+    private const val BypassMetadataPrefix = "#plexus-bypass:"
 
     fun isJsonProfileBody(body: String): Boolean = body.trimStart().startsWith("[")
 
@@ -31,13 +33,31 @@ object LegacySubscriptionParser {
             .toList()
         val links = lines.filter { it.startsWith("vless://") }
         if (links.isEmpty()) return SubscriptionParseResult.Failure(SubscriptionParseError.NoEndpoints)
+        val bypassDomains = lines.firstOrNull { it.startsWith(BypassMetadataPrefix) }
+            ?.substringAfter(BypassMetadataPrefix)
+            ?.let(::sanitizeBypassDomains)
+            .orEmpty()
         val endpoints = mutableListOf<Endpoint>()
         for (link in links) {
             val endpoint = parseVlessLink(link)
                 ?: return SubscriptionParseResult.Failure(SubscriptionParseError.InvalidEndpoint)
             endpoints += endpoint
         }
-        return SubscriptionParseResult.Success(endpoints.distinctBy { it.id })
+        return SubscriptionParseResult.Success(endpoints.distinctBy { it.id }, bypassDomains)
+    }
+
+    /** The server owns validation; the client still drops malformed atoms
+     * because a foreign subscription can carry the same metadata line. regexp:
+     * is deliberately unsupported here exactly as on the server. */
+    internal fun sanitizeBypassDomains(raw: String): List<String> {
+        val out = linkedSetOf<String>()
+        for (entry in raw.split(Regex("""[,;\s]+"""))) {
+            val atom = entry.trim().removePrefix("*.").lowercase()
+            if (atom.isEmpty()) continue
+            if (atom.length > 120 || out.size >= 100 || !bypassAtomPattern.matches(atom)) continue
+            out += atom
+        }
+        return out.toList()
     }
 
     private fun parseVlessLink(link: String): Endpoint? {
@@ -237,6 +257,6 @@ enum class SubscriptionParseError {
 }
 
 sealed interface SubscriptionParseResult {
-    data class Success(val endpoints: List<Endpoint>) : SubscriptionParseResult
+    data class Success(val endpoints: List<Endpoint>, val bypassDomains: List<String> = emptyList()) : SubscriptionParseResult
     data class Failure(val error: SubscriptionParseError) : SubscriptionParseResult
 }

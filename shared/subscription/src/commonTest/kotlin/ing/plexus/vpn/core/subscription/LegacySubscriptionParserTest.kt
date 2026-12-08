@@ -198,4 +198,11 @@ class LegacySubscriptionParserTest {
         assertEquals(500L, quota.dailyTotalBytes)
         assertEquals(123999L, quota.dailyResetAtEpochSeconds)
     }
+    @Test
+    fun parsesBypassMetadataAndDropsMalformedAtoms() {
+        val raw = "#plexus-bypass: ru,xn--p1ai,userapi.com,regexp:bad\n$realityLink\n"
+        val success = assertIs<SubscriptionParseResult.Success>(LegacySubscriptionParser.parseEndpoints(raw))
+        assertEquals(listOf("ru", "xn--p1ai", "userapi.com"), success.bypassDomains)
+    }
+
 }

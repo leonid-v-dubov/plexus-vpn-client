@@ -192,7 +192,7 @@ class PlexusVpnService : VpnService() {
             health = healthRepository,
             backoffPolicy = BackoffPolicy(),
         )
-        val operations = AndroidTunnelOperations()
+        val operations = AndroidTunnelOperations(request.bypassDomains)
         val failover = TransportFailoverPolicy.plan(
             endpoints = request.endpoints,
             preferredEndpointId = request.preferredEndpointId,
@@ -673,7 +673,9 @@ class PlexusVpnService : VpnService() {
         TunnelStateBus.publish(stateMachine.snapshot)
     }
 
-    private inner class AndroidTunnelOperations : TunnelOperations {
+    private inner class AndroidTunnelOperations(
+        private val bypassDomains: List<String>,
+    ) : TunnelOperations {
         override suspend fun preflightConnect(endpoint: Endpoint, timeoutMs: Long): StageResult =
             withContext(Dispatchers.IO) {
                 if (endpoint.server.isBlank() || endpoint.port !in 1..65535) {
@@ -694,7 +696,7 @@ class PlexusVpnService : VpnService() {
 
         override suspend fun startTunnel(endpoint: Endpoint, timeoutMs: Long): StageResult =
             withContext(Dispatchers.IO) {
-                val clientConfig = runCatching { XrayConfigCompiler.clientConfig(endpoint) }.getOrElse {
+                val clientConfig = runCatching { XrayConfigCompiler.clientConfig(endpoint, bypassDomains) }.getOrElse {
                     return@withContext StageResult(false, ConnectFailureClass.ConfigInvalid)
                 }
                 startEngineWithInterface(endpoint, clientConfig)

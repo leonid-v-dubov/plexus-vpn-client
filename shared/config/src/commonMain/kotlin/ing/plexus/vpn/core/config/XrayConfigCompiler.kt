@@ -18,7 +18,7 @@ import kotlinx.serialization.json.putJsonArray
 object XrayConfigCompiler {
     private val json = Json
 
-    fun clientConfig(endpoint: Endpoint): String {
+    fun clientConfig(endpoint: Endpoint, bypassDomains: List<String> = emptyList()): String {
         if (endpoint.server.isBlank() || endpoint.port !in 1..65535 || endpoint.uuid.isBlank()) {
             throw IllegalArgumentException("endpoint endpoint fields are incomplete")
         }
@@ -57,7 +57,7 @@ object XrayConfigCompiler {
             }
             put("routing", buildJsonObject {
                 put("domainStrategy", "IPIfNonMatch")
-                put("rules", JsonArray(emptyList()))
+                put("rules", routingRules(bypassDomains))
             })
         }
         return json.encodeToString(JsonObject.serializer(), config)
@@ -80,6 +80,34 @@ object XrayConfigCompiler {
         out["log"] = JsonObject(log)
         out["inbounds"] = JsonArray(listOf(tunInbound(input)))
         return json.encodeToString(JsonObject.serializer(), JsonObject(out))
+    }
+
+    /** Uses the server renderer's atom normalization: bare atoms are promoted
+     * to domain: so they cover subdomains. Domain and geoip atoms stay in
+     * separate rules because xray ANDs different condition fields inside one
+     * rule; malformed atoms never reach the engine config. */
+    private fun routingRules(bypassDomains: List<String>): JsonArray {
+        val domains = mutableListOf<String>()
+        val ips = mutableListOf<String>()
+        val atomPattern = Regex("(domain:|geosite:|geoip:|full:|keyword:)?[a-z0-9*_.-]+")
+        bypassDomains.forEach { raw ->
+            val atom = raw.trim().removePrefix("*.").lowercase()
+            if (atom.isNotEmpty() && atom.length <= 120 && atomPattern.matches(atom)) {
+                if (atom.startsWith("geoip:")) ips += atom else domains += if (atom.contains(':')) atom else "domain:$atom"
+            }
+        }
+        val rules = mutableListOf<JsonObject>()
+        if (domains.isNotEmpty()) rules += buildJsonObject {
+            put("type", "field")
+            put("domain", JsonArray(domains.distinct().map(::JsonPrimitive)))
+            put("outboundTag", "direct")
+        }
+        if (ips.isNotEmpty()) rules += buildJsonObject {
+            put("type", "field")
+            put("ip", JsonArray(ips.distinct().map(::JsonPrimitive)))
+            put("outboundTag", "direct")
+        }
+        return JsonArray(rules)
     }
 
     private fun realityOutbound(endpoint: Endpoint): JsonObject {

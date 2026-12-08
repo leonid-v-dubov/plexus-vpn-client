@@ -90,4 +90,25 @@ class XrayConfigCompilerTest {
         assertEquals("/secret/", xhttp.getValue("path").jsonPrimitive.content)
         assertEquals("cdn.example", xhttp.getValue("host").jsonPrimitive.content)
     }
+    @Test
+    fun compilesBypassDomainsIntoDirectRules() {
+        val endpoint = Endpoint(
+            id = "endpoint", title = "Finland", protocol = TransportProtocol.VlessReality,
+            server = "vpn.example", port = 8443,
+            uuid = "11111111-2222-3333-4444-555555555555", security = "reality", transport = "tcp",
+            sni = "mirror.example", flow = "xtls-rprx-vision", publicKey = "public-key", shortId = "short-id",
+        )
+        val root = Json.parseToJsonElement(
+            XrayConfigCompiler.clientConfig(endpoint, listOf("ru", "userapi.com", "geoip:private")),
+        ).jsonObject
+        val rules = root.getValue("routing").jsonObject.getValue("rules").jsonArray
+        val domainRule = rules[0].jsonObject
+        assertEquals("direct", domainRule.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals(
+            listOf("domain:ru", "domain:userapi.com"),
+            domainRule.getValue("domain").jsonArray.map { it.jsonPrimitive.content },
+        )
+        assertEquals("geoip:private", rules[1].jsonObject.getValue("ip").jsonArray.single().jsonPrimitive.content)
+    }
+
 }
