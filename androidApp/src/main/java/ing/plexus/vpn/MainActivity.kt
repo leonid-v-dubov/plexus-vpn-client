@@ -155,6 +155,11 @@ class MainActivity : ComponentActivity() {
     private var providerBaselineJob: kotlinx.coroutines.Job? = null
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private val notificationPermissionRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        // The result is not acted on: notifications degrade silently without
+        // the permission, and the connect flow continues either way.
+    }
+
     private val vpnConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK) {
             connectTunnel()
@@ -1599,6 +1604,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun beginVpnConsent() {
+        // Connecting starts the foreground service whose status notification —
+        // and later the update-available notification — is only visible when
+        // the runtime notifications permission is granted. The connect moment
+        // is the honest context for the ask: the user just expressed the intent
+        // to run a persistent tunnel.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionRequest.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
         val consent = VpnService.prepare(this)
         if (consent == null) connectTunnel() else vpnConsent.launch(consent)
     }
