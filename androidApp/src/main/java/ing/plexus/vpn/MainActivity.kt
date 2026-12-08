@@ -472,7 +472,7 @@ class MainActivity : ComponentActivity() {
                 splitTunnelActiveTunnelNotice = stringResource(R.string.split_tunnel_active_notice),
                 splitTunnelSelectedSummary = splitTunnelSelectedSummary,
                 countryPresetTitle = stringResource(R.string.country_preset_title),
-                countryPresetRussia = stringResource(R.string.country_preset_russia),
+                countryPresetCurrent = stringResource(R.string.country_preset_current),
                 countryPresetDescription = stringResource(R.string.country_preset_description),
                 killSwitchTitle = stringResource(R.string.kill_switch_title),
                 enableKillSwitch = stringResource(R.string.enable_kill_switch),
@@ -660,7 +660,7 @@ class MainActivity : ComponentActivity() {
                         onLanguageChange = ::setLanguage,
                         onSplitTunnelEnabledChange = ::setSplitTunnelEnabled,
                         onSplitTunnelAppToggle = ::setSplitTunnelAppExcluded,
-                        onRussiaPresetApply = ::applyRussiaBypassPreset,
+                        onCountryPresetChange = ::setCountryPresetEnabled,
                         onKillSwitchEnabledChange = ::setKillSwitchEnabled,
                         onOpenSystemVpnSettings = ::openSystemVpnSettings,
                         onDiagnosticsVerboseEnabledChange = ::setDiagnosticsVerboseEnabled,
@@ -1317,11 +1317,17 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private fun applyRussiaBypassPreset() {
-        settingsStore.applySplitTunnelPreset(CountryBypassPresets.russiaPackages)
+    private fun setCountryPresetEnabled(enabled: Boolean) {
+        val packages = CountryBypassPresets.russiaPackages
+        settingsStore.setCountryPresetEnabled(enabled, packages)
         settingsState = settingsState.copy(
-            splitTunnelEnabled = true,
-            splitTunnelExclusions = settingsState.splitTunnelExclusions + CountryBypassPresets.russiaPackages,
+            countryPresetEnabled = enabled,
+            splitTunnelEnabled = enabled || settingsState.splitTunnelEnabled,
+            splitTunnelExclusions = if (enabled) {
+                settingsState.splitTunnelExclusions + packages
+            } else {
+                settingsState.splitTunnelExclusions - packages
+            },
         )
     }
 

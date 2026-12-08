@@ -67,7 +67,7 @@ fun SettingsScreen(
     onLanguageChange: (PlexusLanguage) -> Unit,
     onSplitTunnelEnabledChange: (Boolean) -> Unit,
     onSplitTunnelAppToggle: (String, Boolean) -> Unit,
-    onRussiaPresetApply: () -> Unit,
+    onCountryPresetChange: (Boolean) -> Unit,
     onKillSwitchEnabledChange: (Boolean) -> Unit,
     onOpenSystemVpnSettings: () -> Unit,
     onDiagnosticsVerboseEnabledChange: (Boolean) -> Unit,
@@ -112,7 +112,7 @@ fun SettingsScreen(
             onBack = { onPageChange(SettingsPage.Home) },
             onSplitTunnelEnabledChange = onSplitTunnelEnabledChange,
             onSplitTunnelAppToggle = onSplitTunnelAppToggle,
-            onRussiaPresetApply = onRussiaPresetApply,
+            onCountryPresetChange = onCountryPresetChange,
             modifier = modifier,
         )
         SettingsPage.KillSwitch -> KillSwitchSettingsScreen(
@@ -586,7 +586,7 @@ private fun SplitTunnelingSettingsScreen(
     onBack: () -> Unit,
     onSplitTunnelEnabledChange: (Boolean) -> Unit,
     onSplitTunnelAppToggle: (String, Boolean) -> Unit,
-    onRussiaPresetApply: () -> Unit,
+    onCountryPresetChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     SettingsScaffold(
@@ -616,9 +616,11 @@ private fun SplitTunnelingSettingsScreen(
         if (capabilities.perAppSplitTunneling) {
             SettingsSection(title = strings.countryPresetTitle) {
                 SettingsCaption(text = strings.countryPresetDescription)
-                Button(onClick = onRussiaPresetApply, modifier = Modifier.fillMaxWidth()) {
-                    Text(strings.countryPresetRussia)
-                }
+                CountryPresetRow(
+                    label = strings.countryPresetCurrent,
+                    checked = state.countryPresetEnabled,
+                    onCheckedChange = onCountryPresetChange,
+                )
             }
         }
         if (capabilities.perAppSplitTunneling && state.splitTunnelEnabled) {
@@ -936,6 +938,31 @@ private fun FeatureSwitchRow(
                 checkedBorderColor = colors.accentBrand,
             ),
         )
+    }
+}
+
+@Composable
+private fun CountryPresetRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val colors = plexusSemanticColors()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.weight(1f),
+            color = colors.textPrimary,
+            fontSize = PlexusTypography.BodySmall.fontSize,
+            lineHeight = PlexusTypography.BodySmall.lineHeight,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Checkbox(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 

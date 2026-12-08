@@ -29,7 +29,7 @@ data class SettingsScreenStrings(
     val splitTunnelActiveTunnelNotice: String,
     val splitTunnelSelectedSummary: String,
     val countryPresetTitle: String,
-    val countryPresetRussia: String,
+    val countryPresetCurrent: String,
     val countryPresetDescription: String,
     val killSwitchTitle: String,
     val enableKillSwitch: String,
