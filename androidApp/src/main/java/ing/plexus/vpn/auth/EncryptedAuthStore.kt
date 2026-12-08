@@ -18,25 +18,48 @@ class EncryptedAuthStore(context: Context) {
 
     @Synchronized
     fun load(): Map<String, String> {
-        val encoded = prefs.getString(PayloadKey, null) ?: return emptyMap()
-        return runCatching {
-            val plain = decrypt(Base64.decode(encoded, Base64.NO_WRAP)).decodeToString()
-            val root = JSONObject(plain)
-            buildMap {
-                for (name in listOf("SESSION", "JSESSIONID", "XSRF-TOKEN")) {
-                    if (!root.isNull(name)) put(name, root.getString(name))
-                }
+        val root = loadPayload() ?: return emptyMap()
+        return buildMap {
+            for (name in listOf("SESSION", "JSESSIONID", "XSRF-TOKEN")) {
+                if (!root.isNull(name)) put(name, root.getString(name))
             }
-        }.getOrElse {
-            clear()
-            emptyMap()
         }
+    }
+
+    /** Long-lived bearer token (`pxt_`) minted after a credential sign-in. It is the
+     * android auth continuity anchor: sessions are capped server-side, while the
+     * token slides with use and survives both session expiry and app updates. */
+    @Synchronized
+    fun loadBearer(): String? {
+        val root = loadPayload() ?: return null
+        return if (root.isNull(BearerKey)) null else root.getString(BearerKey)
+    }
+
+    @Synchronized
+    fun saveBearer(token: String) {
+        val root = loadPayload() ?: JSONObject()
+        root.put(BearerKey, token)
+        writePayload(root)
     }
 
     @Synchronized
     fun save(cookies: Map<String, String>) {
-        val root = JSONObject()
+        val root = loadPayload() ?: JSONObject()
         cookies.forEach { (name, value) -> root.put(name, value) }
+        writePayload(root)
+    }
+
+    private fun loadPayload(): JSONObject? {
+        val encoded = prefs.getString(PayloadKey, null) ?: return null
+        return runCatching {
+            JSONObject(decrypt(Base64.decode(encoded, Base64.NO_WRAP)).decodeToString())
+        }.getOrElse {
+            clear()
+            null
+        }
+    }
+
+    private fun writePayload(root: JSONObject) {
         val ok = prefs.edit().putString(
             PayloadKey,
             Base64.encodeToString(encrypt(root.toString().encodeToByteArray()), Base64.NO_WRAP),
@@ -81,5 +104,6 @@ class EncryptedAuthStore(context: Context) {
 
     private companion object {
         const val PayloadKey = "auth_session_v1"
+        const val BearerKey = "bearer"
     }
 }
