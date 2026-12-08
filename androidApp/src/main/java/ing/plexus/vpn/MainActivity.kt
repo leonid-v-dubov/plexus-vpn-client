@@ -628,7 +628,15 @@ class MainActivity : ComponentActivity() {
                         appUpdateStrings = appUpdateStrings,
                         onAppUpdatePrimaryClick = ::onAppUpdatePrimaryClick,
                         onAppUpdateCancelClick = ::cancelAppUpdateDownload,
-                        speedTestStates = speedTestStates,
+                        speedTestStates = displayEndpoints.associate { row ->
+                            // Rows are logical exits whose representative flips to the active technical
+                            // endpoint while the measurement tunnel is up; the state key stays the
+                            // click-time endpoint id. Resolve through same-exit matching so the spinner
+                            // and live gauge survive the representative switch.
+                            row.id to (speedTestStates[row.id]
+                                ?: speedTestStates.entries.firstOrNull { (key, _) -> sameLogicalExit(key, row.id) }?.value
+                                ?: SpeedTestRowState.Idle)
+                        },
                         speedTestSizeBytes = speedTestSizeBytes,
                         speedTestSizeChoices = speedTestSizeChoices(),
                         onSpeedTestSizeChange = { speedTestSizeBytes = it },
@@ -958,7 +966,8 @@ class MainActivity : ComponentActivity() {
                 val baselineMbps = currentProviderBaselineMbps()
                 speedTestStates = speedTestStates + (endpointId to SpeedTestRowState.Measuring(0f, baselineMbps = baselineMbps))
                 val result = runCatching {
-                    TunnelSpeedTester.measure(speedTestSizeBytes) { progress, liveMbps ->
+                    val warmupBytes = (speedTestSizeBytes / 4).coerceAtMost(SpeedTestWarmupCapBytes)
+                    TunnelSpeedTester.measure(speedTestSizeBytes - warmupBytes, warmupBytes = warmupBytes) { progress, liveMbps ->
                         speedTestStates = speedTestStates + (endpointId to SpeedTestRowState.Measuring(progress, liveMbps, baselineMbps))
                     }
                 }
@@ -1654,7 +1663,8 @@ class MainActivity : ComponentActivity() {
         private const val PolicyPrefsName = "policy-prefs"
         private const val VpnDisclosureAcceptedKey = "vpn-disclosure-accepted"
         private const val PrivacyPolicyUrl = "https://vpn.plexus.ing/datenschutz"
-        private const val DefaultSpeedTestBytes = 5L * 1024 * 1024
+        private const val DefaultSpeedTestBytes = 10L * 1024 * 1024
+        private const val SpeedTestWarmupCapBytes = 1L * 1024 * 1024
         private const val ProviderBaselineBytes = 10L * 1024 * 1024
         private const val ProviderBaselineWarmupBytes = 1L * 1024 * 1024
         private const val ProviderBaselineMaxAgeMs = 3L * 60 * 60 * 1000

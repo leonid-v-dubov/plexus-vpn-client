@@ -92,6 +92,12 @@ do not erode those boundaries inside this repository.
   ranges while keeping the selected total byte count unchanged. A single TCP
   flow measures per-flow VPN/TCP behavior, not the aggregate capacity users
   recognize from real applications or Speedtest-style measurements.
+- Endpoint measurements take their TCP ramp-up warm-up inside the
+  user-selected byte total, never on top of it: the size the user picks is the
+  quota cost. The baseline probe is the inverse case (unpicked background
+  traffic) and may spend its warm-up beyond the measured portion. The baseline
+  row is labelled "Direct" because it is a same-target comparison, not a
+  Speedtest-style estimate of ISP capacity.
 - The provider baseline is a direct comparison measurement to that same
   first-party payload host, not a Speedtest.net-style estimate of total internet
   capacity. It is measured only while the tunnel is down, excludes the warm-up
