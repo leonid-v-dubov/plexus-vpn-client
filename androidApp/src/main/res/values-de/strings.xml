@@ -203,7 +203,10 @@
     <string name="registration_title">Konto erstellen</string>
     <string name="registration_name">Anzeigename (optional)</string>
     <string name="registration_handle">Handle (optional)</string>
-    <string name="registration_password_hint">Mindestens 10 Zeichen, mit einem Buchstaben und einer Ziffer oder einem Symbol</string>
+    <string name="registration_password_hint_template">%1$s, mit %2$s und %3$s</string>
+    <string name="registration_password_hint_length">Mindestens 10 Zeichen</string>
+    <string name="registration_password_hint_letter">einem Buchstaben</string>
+    <string name="registration_password_hint_nonletter">einer Ziffer oder einem Symbol</string>
     <string name="registration_password_repeat">Passwort wiederholen</string>
     <string name="registration_password_mismatch">Passwörter stimmen nicht überein</string>
     <string name="registration_password_policy_error">Das Passwort erfüllt die Richtlinie nicht: mindestens 10 Zeichen, mit einem Buchstaben und einer Ziffer oder einem Symbol.</string>

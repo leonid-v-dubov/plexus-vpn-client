@@ -82,8 +82,10 @@ fun RegistrationScreen(
     // Mirrors the server-side policy exactly (min 10 chars, a letter and a
     // non-letter) so the applicant sees the violation while typing instead of
     // after a burned submit.
-    val passwordPolicyOk = password.length >= 10 &&
-        password.any { it.isLetter() } && password.any { !it.isLetter() }
+    val passwordLengthOk = password.length >= 10
+    val passwordLetterOk = password.any { it.isLetter() }
+    val passwordNonLetterOk = password.any { !it.isLetter() }
+    val passwordPolicyOk = passwordLengthOk && passwordLetterOk && passwordNonLetterOk
     val passwordPolicyViolated = password.isNotEmpty() && !passwordPolicyOk
     val formValid = email.isNotBlank() && passwordPolicyOk && passwordsMatch && termsAccepted
 
@@ -219,12 +221,41 @@ fun RegistrationScreen(
                     },
                 )
                 Spacer(Modifier.height(6.dp))
-                Text(
-                    stringResource(R.string.registration_password_hint),
-                    fontSize = 12.sp,
-                    color = if (passwordPolicyViolated) AuthErrorRed else AuthTextMuted,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                run {
+                    // Split the policy hint into per-condition segments so the
+                    // applicant sees exactly which requirement fails: a violated
+                    // condition turns red once typing starts, satisfied or
+                    // untouched ones stay muted.
+                    val segLength = stringResource(R.string.registration_password_hint_length)
+                    val segLetter = stringResource(R.string.registration_password_hint_letter)
+                    val segNonLetter = stringResource(R.string.registration_password_hint_nonletter)
+                    val template = stringResource(R.string.registration_password_hint_template)
+                    val full = String.format(template, segLength, segLetter, segNonLetter)
+                    val started = password.isNotEmpty()
+                    val hint = buildAnnotatedString {
+                        append(full)
+                        for ((segment, ok) in listOf(
+                            segLength to passwordLengthOk,
+                            segLetter to passwordLetterOk,
+                            segNonLetter to passwordNonLetterOk,
+                        )) {
+                            val start = full.indexOf(segment)
+                            if (start >= 0) {
+                                addStyle(
+                                    SpanStyle(color = if (started && !ok) AuthErrorRed else AuthTextMuted),
+                                    start,
+                                    start + segment.length,
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        hint,
+                        fontSize = 12.sp,
+                        color = AuthTextMuted,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = passwordRepeat,
