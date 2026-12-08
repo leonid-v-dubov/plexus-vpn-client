@@ -337,7 +337,6 @@ class MainActivity : ComponentActivity() {
                     subscriptionEditorVisible = false
                 }
             }
-            val brandGlyph = painterResource(R.drawable.ic_tunnel_glyph)
             val connectGlyph = painterResource(R.drawable.ic_connect_tunnel)
             val finland = stringResource(R.string.endpoint_finland)
             val moscow = stringResource(R.string.endpoint_moscow)
@@ -740,7 +739,6 @@ class MainActivity : ComponentActivity() {
                         profileTitle = currentSubscription?.profileTitle ?: currentSubscription?.let { fallbackProfileTitle },
                         quotaText = quotaText,
                         refreshNotice = refreshReason?.let { String.format(refreshFailedTemplate, it) },
-                        brandGlyph = brandGlyph,
                         connectGlyph = connectGlyph,
                         activeFeatureText = activeFeatureText,
                         appUpdateState = appUpdateState,
