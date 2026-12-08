@@ -74,6 +74,7 @@ import ing.plexus.vpn.ui.AppUpdateStage
 import ing.plexus.vpn.ui.AppUpdateStrings
 import ing.plexus.vpn.ui.AppUpdateUiState
 import ing.plexus.vpn.ui.ConnectScreenStrings
+import ing.plexus.vpn.ui.CountryBypassPresets
 import ing.plexus.vpn.ui.MainConnectScreen
 import ing.plexus.vpn.ui.PlexusLanguage
 import ing.plexus.vpn.ui.PlexusThemeMode
@@ -468,8 +469,12 @@ class MainActivity : ComponentActivity() {
                 splitTunnelUnsupported = stringResource(R.string.split_tunnel_unsupported),
                 splitTunnelSearchLabel = stringResource(R.string.split_tunnel_search),
                 splitTunnelNoApps = stringResource(R.string.split_tunnel_no_apps),
+                splitTunnelOnlySelected = stringResource(R.string.split_tunnel_only_selected),
                 splitTunnelActiveTunnelNotice = stringResource(R.string.split_tunnel_active_notice),
                 splitTunnelSelectedSummary = splitTunnelSelectedSummary,
+                countryPresetTitle = stringResource(R.string.country_preset_title),
+                countryPresetCurrent = stringResource(R.string.country_preset_current),
+                countryPresetDescription = stringResource(R.string.country_preset_description),
                 killSwitchTitle = stringResource(R.string.kill_switch_title),
                 enableKillSwitch = stringResource(R.string.enable_kill_switch),
                 killSwitchDescription = stringResource(R.string.kill_switch_description),
@@ -656,6 +661,7 @@ class MainActivity : ComponentActivity() {
                         onLanguageChange = ::setLanguage,
                         onSplitTunnelEnabledChange = ::setSplitTunnelEnabled,
                         onSplitTunnelAppToggle = ::setSplitTunnelAppExcluded,
+                        onCountryPresetChange = ::setCountryPresetEnabled,
                         onKillSwitchEnabledChange = ::setKillSwitchEnabled,
                         onOpenSystemVpnSettings = ::openSystemVpnSettings,
                         onDiagnosticsVerboseEnabledChange = ::setDiagnosticsVerboseEnabled,
@@ -1312,6 +1318,20 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private fun setCountryPresetEnabled(enabled: Boolean) {
+        val packages = CountryBypassPresets.russiaPackages
+        settingsStore.setCountryPresetEnabled(enabled, packages)
+        settingsState = settingsState.copy(
+            countryPresetEnabled = enabled,
+            splitTunnelEnabled = enabled || settingsState.splitTunnelEnabled,
+            splitTunnelExclusions = if (enabled) {
+                settingsState.splitTunnelExclusions + packages
+            } else {
+                settingsState.splitTunnelExclusions - packages
+            },
+        )
+    }
+
     private fun setKillSwitchEnabled(enabled: Boolean) {
         settingsStore.setKillSwitchEnabled(enabled)
         settingsState = settingsState.copy(killSwitchEnabled = enabled)
@@ -1780,12 +1800,18 @@ class MainActivity : ComponentActivity() {
         if (refreshingSubscription) return
         refreshingSubscription = true
         scope.launch {
+            val previousBypassDomains = subscription?.bypassDomains.orEmpty()
             val result = withContext(Dispatchers.IO) { repository.refresh() }
             refreshingSubscription = false
-            if (result.snapshot != null) subscription = result.snapshot
+            val refreshed = result.snapshot
+            val bypassChanged = refreshed != null && refreshed.bypassDomains != previousBypassDomains
+            if (refreshed != null) subscription = refreshed
             refreshError = result.error
             if (result.error == SubscriptionError.NoSubscription) {
                 subscription = null
+            }
+            if (bypassChanged && snapshot.phase.isTunnelActive()) {
+                connectTunnel()
             }
         }
     }
@@ -1875,6 +1901,7 @@ class MainActivity : ComponentActivity() {
         TunnelRuntime.pendingStart = PendingTunnelStart(
             preferredEndpointId = preferredEndpointId,
             endpoints = orderedEndpoints,
+            bypassDomains = current?.bypassDomains.orEmpty(),
         )
         val intent = Intent(this@MainActivity, PlexusVpnService::class.java).setAction(PlexusVpnService.ActionStart)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

@@ -67,6 +67,7 @@ fun SettingsScreen(
     onLanguageChange: (PlexusLanguage) -> Unit,
     onSplitTunnelEnabledChange: (Boolean) -> Unit,
     onSplitTunnelAppToggle: (String, Boolean) -> Unit,
+    onCountryPresetChange: (Boolean) -> Unit,
     onKillSwitchEnabledChange: (Boolean) -> Unit,
     onOpenSystemVpnSettings: () -> Unit,
     onDiagnosticsVerboseEnabledChange: (Boolean) -> Unit,
@@ -111,6 +112,7 @@ fun SettingsScreen(
             onBack = { onPageChange(SettingsPage.Home) },
             onSplitTunnelEnabledChange = onSplitTunnelEnabledChange,
             onSplitTunnelAppToggle = onSplitTunnelAppToggle,
+            onCountryPresetChange = onCountryPresetChange,
             modifier = modifier,
         )
         SettingsPage.KillSwitch -> KillSwitchSettingsScreen(
@@ -584,6 +586,7 @@ private fun SplitTunnelingSettingsScreen(
     onBack: () -> Unit,
     onSplitTunnelEnabledChange: (Boolean) -> Unit,
     onSplitTunnelAppToggle: (String, Boolean) -> Unit,
+    onCountryPresetChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     SettingsScaffold(
@@ -608,6 +611,16 @@ private fun SplitTunnelingSettingsScreen(
             )
             if (capabilities.perAppSplitTunneling && state.splitTunnelEnabled && state.tunnelActive) {
                 SettingsCaption(text = strings.splitTunnelActiveTunnelNotice, emphasis = true)
+            }
+        }
+        if (capabilities.perAppSplitTunneling) {
+            SettingsSection(title = strings.countryPresetTitle) {
+                CountryPresetRow(
+                    label = strings.countryPresetDescription,
+                    checked = state.countryPresetEnabled,
+                    onCheckedChange = onCountryPresetChange,
+                )
+                SettingsCaption(text = strings.countryPresetCurrent)
             }
         }
         if (capabilities.perAppSplitTunneling && state.splitTunnelEnabled) {
@@ -929,6 +942,31 @@ private fun FeatureSwitchRow(
 }
 
 @Composable
+private fun CountryPresetRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val colors = plexusSemanticColors()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.weight(1f),
+            color = colors.textPrimary,
+            fontSize = PlexusTypography.BodySmall.fontSize,
+            lineHeight = PlexusTypography.BodySmall.lineHeight,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Checkbox(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
 private fun SettingsCaption(text: String, emphasis: Boolean = false) {
     val colors = plexusSemanticColors()
     Text(
@@ -956,8 +994,32 @@ private fun SplitTunnelAppPicker(
         label = { Text(strings.splitTunnelSearchLabel) },
         singleLine = true,
     )
+    var onlySelected by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 36.dp)
+            .clip(RoundedCornerShape(PlexusRadius.Control))
+            .clickable { onlySelected = !onlySelected }
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = strings.splitTunnelOnlySelected,
+            modifier = Modifier.weight(1f),
+            color = colors.textPrimary,
+            fontSize = PlexusTypography.BodySmall.fontSize,
+            lineHeight = PlexusTypography.BodySmall.lineHeight,
+        )
+        Checkbox(
+            checked = onlySelected,
+            onCheckedChange = { onlySelected = it },
+            colors = CheckboxDefaults.colors(checkedColor = colors.accentBrand),
+        )
+    }
     val matchingApps = apps.filter {
-        query.isBlank() || it.label.contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true)
+        (query.isBlank() || it.label.contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true))
+            && (!onlySelected || it.packageName in exclusions)
     }
     val visibleApps = orderSplitTunnelApps(matchingApps, exclusions)
     if (visibleApps.isEmpty()) {

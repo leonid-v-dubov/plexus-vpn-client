@@ -14,6 +14,7 @@ object TunnelRuntime {
 data class PendingTunnelStart(
     val preferredEndpointId: String,
     val endpoints: List<Endpoint>,
+    val bypassDomains: List<String> = emptyList(),
 )
 
 object TunnelStateBus {

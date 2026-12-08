@@ -19,6 +19,7 @@ class VpnSettingsStore(context: Context) {
             ?: PlexusLanguage.System,
         splitTunnelEnabled = preferences.getBoolean(KeySplitTunnelEnabled, false),
         splitTunnelExclusions = effectiveSplitTunnelExclusions(),
+        countryPresetEnabled = preferences.getBoolean(KeyCountryPresetEnabled, false),
         killSwitchEnabled = preferences.getBoolean(KeyKillSwitchEnabled, false),
     )
 
@@ -33,6 +34,23 @@ class VpnSettingsStore(context: Context) {
     fun setSplitTunnelEnabled(enabled: Boolean) {
         preferences.edit().putBoolean(KeySplitTunnelEnabled, enabled).apply()
     }
+
+    /** The country preset is a persistent checkbox: enabling unions the preset
+     * packages into the exclusions and turns split tunneling on; disabling
+     * subtracts them again. A package the user picked by hand overlaps only if
+     * it is literally part of the preset, so the subtractive edge is narrow. */
+    fun setCountryPresetEnabled(enabled: Boolean, packageNames: Set<String>) {
+        val updated = preferences.getStringSet(KeySplitTunnelExclusions, emptySet()).orEmpty().toMutableSet()
+        if (enabled) updated.addAll(packageNames) else updated.removeAll(packageNames)
+        updated.remove(ownPackageName)
+        preferences.edit()
+            .putBoolean(KeyCountryPresetEnabled, enabled)
+            .putBoolean(KeySplitTunnelEnabled, enabled || preferences.getBoolean(KeySplitTunnelEnabled, false))
+            .putStringSet(KeySplitTunnelExclusions, updated)
+            .apply()
+    }
+
+    fun countryPresetEnabled(): Boolean = preferences.getBoolean(KeyCountryPresetEnabled, false)
 
     fun setSplitTunnelExcluded(packageName: String, excluded: Boolean) {
         val updated = preferences.getStringSet(KeySplitTunnelExclusions, emptySet()).orEmpty().toMutableSet()
@@ -92,6 +110,7 @@ class VpnSettingsStore(context: Context) {
         private const val KeyLanguage = "language"
         private const val KeySplitTunnelEnabled = "split_tunnel_enabled"
         private const val KeySplitTunnelExclusions = "split_tunnel_exclusions"
+        private const val KeyCountryPresetEnabled = "country_preset_enabled"
         private const val KeyKillSwitchEnabled = "kill_switch_enabled"
         private const val KeyAutomaticSubscriptionRefreshAttemptAt = "automatic_subscription_refresh_attempt_at"
         private const val ProviderBaselineMbpsPrefix = "provider_baseline_mbps_v4_"
