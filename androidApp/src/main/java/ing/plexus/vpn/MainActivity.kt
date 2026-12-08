@@ -601,6 +601,7 @@ class MainActivity : ComponentActivity() {
                             settingsPage = page
                             if (page != SettingsPage.Subscription) subscriptionEditorVisible = false
                         },
+                        versionText = "Plexus VPN " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")",
                     )
                 } else {
                     MainConnectScreen(
