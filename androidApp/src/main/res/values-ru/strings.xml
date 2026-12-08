@@ -29,6 +29,8 @@
     <string name="subscription_input_title">Введите ссылку на подписку Plexus</string>
     <string name="subscription_url_label">URL подписки</string>
     <string name="paste">Вставить</string>
+    <string name="subscription_copy_url">Скопировать URL подписки</string>
+    <string name="subscription_url_copied">URL подписки скопирован</string>
     <string name="import_subscription">Добавить подписку</string>
     <string name="importing">Добавление…</string>
     <string name="cancel">Отмена</string>
@@ -166,6 +168,7 @@
     <string name="sign_in_progress">Вход…</string>
     <string name="provisioning_progress">Готовим подписку…</string>
     <string name="get_configuration">Получить конфигурацию</string>
+    <string name="get_new_configuration">Получить новую конфигурацию</string>
     <string name="provision_replace_title">Заменить текущую подписку?</string>
     <string name="provision_replace_body">VPN-профиль, привязанный к вашему аккаунту Plexus, будет подготовлен на сервере и заменит текущую подписку на этом устройстве.</string>
     <string name="sign_in_or_email">или по почте</string>

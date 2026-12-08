@@ -1,5 +1,8 @@
 package ing.plexus.vpn
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.widget.Toast
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -469,8 +472,10 @@ class MainActivity : ComponentActivity() {
                 subscriptionInputTitle = stringResource(R.string.subscription_input_title),
                 subscriptionUrlLabel = stringResource(R.string.subscription_url_label),
                 paste = stringResource(R.string.paste),
+                copySubscriptionUrl = stringResource(R.string.subscription_copy_url),
                 importing = stringResource(R.string.importing),
                 getConfiguration = stringResource(R.string.get_configuration),
+                getNewConfiguration = stringResource(R.string.get_new_configuration),
                 provisioningInProgress = stringResource(R.string.provisioning_progress),
                 provisionReplaceTitle = stringResource(R.string.provision_replace_title),
                 provisionReplaceBody = stringResource(R.string.provision_replace_body),
@@ -632,6 +637,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onImportSubscription = ::importSubscription,
                         onDeleteSubscription = ::deleteSubscription,
+                        onCopySubscriptionUrl = ::copySubscriptionUrlToClipboard,
                         onProvisionSubscription = ::provisionSubscriptionFromSettings,
                         onDeleteAccount = ::openAccountDeletion,
                         onSignOut = ::signOutAndWipeLocalProfile,
@@ -1504,6 +1510,16 @@ class MainActivity : ComponentActivity() {
                 subscriptionError = result.error
             }
         }
+    }
+
+    private fun copySubscriptionUrlToClipboard() {
+        // User-initiated export of the portable credential: the URL leaves the
+        // encrypted store only into the system clipboard, never into logs,
+        // files or composition state.
+        val url = repository.current()?.subscriptionUrl ?: return
+        val clipboard = getSystemService(ClipboardManager::class.java) ?: return
+        clipboard.setPrimaryClip(ClipData.newPlainText("plexus-subscription", url))
+        Toast.makeText(this, R.string.subscription_url_copied, Toast.LENGTH_SHORT).show()
     }
 
     private fun deleteSubscription() {
