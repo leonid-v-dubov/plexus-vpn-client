@@ -20,6 +20,7 @@ object TunnelStateBus {
     @Volatile var listener: ((ConnectionSnapshot) -> Unit)? = null
     @Volatile var lastSnapshot: ConnectionSnapshot? = null
     @Volatile var hardLockdownEnabled: Boolean? = null
+    @Volatile var explicitThroughputMeasurementActive: Boolean = false
 
     fun publish(snapshot: ConnectionSnapshot) {
         lastSnapshot = snapshot

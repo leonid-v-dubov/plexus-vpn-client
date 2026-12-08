@@ -62,6 +62,8 @@ data class EndpointHealthRecord(
     val lastFailureClass: ConnectFailureClass? = null,
     val lastSuccessAtEpochSeconds: Long? = null,
     val lastLatencyMs: Long? = null,
+    val throughputSamples: List<EndpointThroughputSample> = emptyList(),
+    val throughputState: EndpointThroughputState = EndpointThroughputState(),
 ) {
     val key: String get() = "$networkKey|$endpointId"
 
@@ -78,6 +80,15 @@ data class EndpointHealthRecord(
             lastLatencyMs = event.latencyMs ?: lastLatencyMs,
         )
     }
+
+    fun withThroughputSample(
+        sample: EndpointThroughputSample,
+        state: EndpointThroughputState,
+        maxSamples: Int,
+    ): EndpointHealthRecord = copy(
+        throughputSamples = (throughputSamples + sample).takeLast(maxSamples),
+        throughputState = state,
+    )
 
     fun connectAttempts(windowSize: Int): List<EndpointHealthEvent> =
         events.filter { it.kind == HealthEventKind.ConnectAttempt }.takeLast(windowSize)
@@ -121,9 +132,19 @@ data class EndpointHealthEventLine(
     val event: EndpointHealthEvent,
 )
 
+@Serializable
+data class EndpointThroughputEventLine(
+    val endpointId: String,
+    val networkKey: String,
+    val sample: EndpointThroughputSample,
+    val verdict: ThroughputSampleVerdict,
+    val referenceMbps: Double? = null,
+)
+
 sealed interface EndpointHealthJournalLine {
     data class Snapshot(val record: EndpointHealthRecord) : EndpointHealthJournalLine
     data class Event(val line: EndpointHealthEventLine) : EndpointHealthJournalLine
+    data class Throughput(val line: EndpointThroughputEventLine) : EndpointHealthJournalLine
 }
 
 object EndpointHealthCodec {
@@ -142,19 +163,24 @@ object EndpointHealthCodec {
     fun encodeEvent(line: EndpointHealthEventLine): String =
         json.encodeToString(EndpointHealthEventLine.serializer(), line)
 
+    fun encodeThroughputEvent(line: EndpointThroughputEventLine): String =
+        json.encodeToString(EndpointThroughputEventLine.serializer(), line)
+
     /** Journal lines are either full-record snapshots or single-event envelopes.
-     * The envelope check must come first: envelopes also carry endpointId and
+     * The envelope checks must come first: envelopes also carry endpointId and
      * networkKey, so they would otherwise parse as a record with an empty event
      * window and wipe replayed state. */
     fun decodeLine(line: String): EndpointHealthJournalLine? {
         val element = runCatching { json.parseToJsonElement(line) }.getOrNull()
             as? kotlinx.serialization.json.JsonObject ?: return null
-        return if (element.containsKey("event")) {
-            runCatching {
+        return when {
+            element.containsKey("sample") -> runCatching {
+                json.decodeFromString(EndpointThroughputEventLine.serializer(), line)
+            }.getOrNull()?.let(EndpointHealthJournalLine::Throughput)
+            element.containsKey("event") -> runCatching {
                 json.decodeFromString(EndpointHealthEventLine.serializer(), line)
             }.getOrNull()?.let(EndpointHealthJournalLine::Event)
-        } else {
-            decode(line)?.let(EndpointHealthJournalLine::Snapshot)
+            else -> decode(line)?.let(EndpointHealthJournalLine::Snapshot)
         }
     }
 }
@@ -163,7 +189,11 @@ object EndpointHealthJournal {
     /** Replays a mixed journal of snapshot and event lines in order. Event lines
      * fold into the current state through the same windowed [EndpointHealthRecord.withEvent]
      * the runtime uses, so the reloaded state matches the pre-restart one. */
-    fun replay(lines: Sequence<String>, windowSize: Int): List<EndpointHealthRecord> {
+    fun replay(
+        lines: Sequence<String>,
+        windowSize: Int,
+        throughputConfig: ThroughputEvidenceConfig = ThroughputEvidenceConfig(),
+    ): List<EndpointHealthRecord> {
         val latest = linkedMapOf<String, EndpointHealthRecord>()
         for (line in lines) {
             when (val decoded = EndpointHealthCodec.decodeLine(line)) {
@@ -173,6 +203,22 @@ object EndpointHealthJournal {
                     val current = latest[key]
                         ?: EndpointHealthRecord(decoded.line.endpointId, decoded.line.networkKey)
                     latest[key] = current.withEvent(decoded.line.event, windowSize)
+                }
+                is EndpointHealthJournalLine.Throughput -> {
+                    val key = "${decoded.line.networkKey}|${decoded.line.endpointId}"
+                    val current = latest[key]
+                        ?: EndpointHealthRecord(decoded.line.endpointId, decoded.line.networkKey)
+                    val state = ThroughputEvidenceEvaluator.nextState(
+                        current.throughputState,
+                        decoded.line.verdict,
+                        decoded.line.sample.atEpochSeconds,
+                        throughputConfig,
+                    )
+                    latest[key] = current.withThroughputSample(
+                        decoded.line.sample,
+                        state,
+                        throughputConfig.maxStoredSamples,
+                    )
                 }
                 null -> Unit
             }
@@ -186,17 +232,84 @@ object EndpointHealthJournal {
 interface EndpointHealthStore {
     fun load(): List<EndpointHealthRecord>
     fun appendEvent(endpointId: String, networkKey: String, event: EndpointHealthEvent)
+    fun appendThroughputEvent(line: EndpointThroughputEventLine)
 }
 
 class EndpointHealthRepository(
     private val store: EndpointHealthStore,
     private val nowEpochSeconds: () -> Long,
     private val windowSize: Int = DefaultWindowSize,
+    private val throughputConfig: ThroughputEvidenceConfig = ThroughputEvidenceConfig(),
 ) {
     private val records = linkedMapOf<String, EndpointHealthRecord>()
 
     init {
-        store.load().forEach { record -> records[record.key] = record }
+        reloadFromStore()
+    }
+
+    /** The journal is append-only and every writer is durable-before-return, so
+     * a reload is the safe cross-writer synchronization point inside one app
+     * process. Throughput verdicts need sibling samples written by both the UI
+     * measurement path and the VPN service monitor. */
+    fun reloadFromStore() {
+        val loaded = store.load()
+        records.clear()
+        loaded.forEach { record -> records[record.key] = record }
+    }
+
+    fun currentEpochSeconds(): Long = nowEpochSeconds()
+
+    fun recordThroughputSample(
+        endpointId: String,
+        networkKey: String,
+        bytes: Long,
+        durationMs: Long,
+        source: ThroughputSampleSource,
+        siblingEndpointIds: Set<String>,
+    ): EndpointHealthRecord? {
+        if (bytes <= 0L || durationMs <= 0L) return recordFor(endpointId, networkKey)
+        val megabitsPerSecond = bytes * 8.0 / (durationMs / 1000.0) / 1_000_000.0
+        if (!megabitsPerSecond.isFinite() || megabitsPerSecond <= 0.0) return recordFor(endpointId, networkKey)
+        reloadFromStore()
+        val now = nowEpochSeconds()
+        val sample = EndpointThroughputSample(
+            atEpochSeconds = now,
+            megabitsPerSecond = megabitsPerSecond,
+            bytes = bytes,
+            durationMs = durationMs,
+            source = source,
+        )
+        val referenceMbps = ThroughputEvidenceEvaluator.siblingReferenceMbps(
+            records = records.values,
+            networkKey = networkKey,
+            endpointId = endpointId,
+            siblingEndpointIds = siblingEndpointIds,
+            nowEpochSeconds = now,
+            config = throughputConfig,
+        )
+        val verdict = ThroughputEvidenceEvaluator.verdictFor(sample, referenceMbps, throughputConfig)
+        val key = "$networkKey|$endpointId"
+        val previous = records[key]
+        val base = previous ?: EndpointHealthRecord(endpointId, networkKey)
+        val state = ThroughputEvidenceEvaluator.nextState(base.throughputState, verdict, now, throughputConfig)
+        val updated = base.withThroughputSample(sample, state, throughputConfig.maxStoredSamples)
+        records[key] = updated
+        try {
+            store.appendThroughputEvent(
+                EndpointThroughputEventLine(
+                    endpointId = endpointId,
+                    networkKey = networkKey,
+                    sample = sample,
+                    verdict = verdict,
+                    referenceMbps = referenceMbps,
+                ),
+            )
+        } catch (_: Throwable) {
+            // Keep memory and disk together exactly like connectivity events.
+            if (previous == null) records.remove(key) else records[key] = previous
+            return previous
+        }
+        return updated
     }
 
     fun recordConnectSuccess(endpointId: String, networkKey: String, latencyMs: Long?) =

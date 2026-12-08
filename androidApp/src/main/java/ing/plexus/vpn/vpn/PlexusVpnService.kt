@@ -30,8 +30,10 @@ import ing.plexus.vpn.core.control.ConnectRunResult
 import ing.plexus.vpn.core.control.ConnectionStateMachine
 import ing.plexus.vpn.core.control.EndpointHealthRepository
 import ing.plexus.vpn.core.control.EngineStartRequest
+import ing.plexus.vpn.core.control.PassiveThroughputWindowCounter
 import ing.plexus.vpn.core.control.ReconnectPolicy
 import ing.plexus.vpn.core.control.StageResult
+import ing.plexus.vpn.core.control.ThroughputSampleSource
 import ing.plexus.vpn.core.control.TransportFailoverPolicy
 import ing.plexus.vpn.core.control.TunnelOperations
 import ing.plexus.vpn.core.domain.Endpoint
@@ -276,6 +278,8 @@ class PlexusVpnService : VpnService() {
         var lastRecoveryProbeAtMs = 0L
         var recoverySuppressedUntilMs = 0L
         val recoverySuccesses = mutableMapOf<String, Int>()
+        val throughputWindowCounter = PassiveThroughputWindowCounter()
+        var throughputAttributionKey: String? = null
 
         suspend fun recoveryTarget(endpoint: Endpoint): Endpoint? {
             if (!TransportFailoverPolicy.isReserveTransport(endpoint)) return null
@@ -414,6 +418,31 @@ class PlexusVpnService : VpnService() {
             // loop exists for. The threshold filters the previous iteration's
             // own probe bytes and xray's idle chatter out of the evidence.
             val trafficNow = trafficBytes()
+            val throughputKey = endpoint.id + "|" + activeNetworkKey
+            if (throughputAttributionKey != throughputKey) {
+                throughputWindowCounter.reset()
+                throughputAttributionKey = throughputKey
+            }
+            if (TunnelStateBus.explicitThroughputMeasurementActive) {
+                // Explicit measurements are recorded once as speedtest evidence.
+                // Resetting the passive window prevents the same bytes from being
+                // counted a second time as independent poor/good evidence.
+                throughputWindowCounter.reset()
+            } else {
+                throughputWindowCounter.observe(trafficNow, SystemClock.elapsedRealtime())?.let { window ->
+                    healthRepository.recordThroughputSample(
+                        endpointId = endpoint.id,
+                        networkKey = activeNetworkKey,
+                        bytes = window.bytes,
+                        durationMs = window.durationMs,
+                        source = ThroughputSampleSource.PassiveTraffic,
+                        siblingEndpointIds = request.endpoints
+                            .filter { TransportFailoverPolicy.sameExit(it, endpoint) }
+                            .map { it.id }
+                            .toSet(),
+                    )
+                }
+            }
             val passiveProven = trafficNow >= 0 && lastMonitorTrafficBytes >= 0 &&
                 trafficNow - lastMonitorTrafficBytes > PassiveTrafficThresholdBytes
             lastMonitorTrafficBytes = trafficNow

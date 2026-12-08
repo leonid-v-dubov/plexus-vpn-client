@@ -46,7 +46,11 @@ import ing.plexus.vpn.core.control.ConnectionPhase
 import ing.plexus.vpn.core.control.ConnectionSnapshot
 import ing.plexus.vpn.core.control.ConnectionStateMachine
 import ing.plexus.vpn.core.control.EndpointHealthRecord
+import ing.plexus.vpn.core.control.EndpointHealthRepository
 import ing.plexus.vpn.core.control.ProgressStallDetector
+import ing.plexus.vpn.core.control.ThroughputEvidenceAttribution
+import ing.plexus.vpn.core.control.ThroughputMeasurementAttribution
+import ing.plexus.vpn.core.control.ThroughputSampleSource
 import ing.plexus.vpn.core.control.TransportFailoverPolicy
 import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.core.domain.EndpointRouteClass
@@ -109,6 +113,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var authClient: VpnAuthClient
     private lateinit var settingsStore: VpnSettingsStore
     private lateinit var healthStore: JsonlEndpointHealthStore
+    private lateinit var healthRepository: EndpointHealthRepository
     private lateinit var networkIdentityProvider: AndroidNetworkIdentityProvider
     private lateinit var updateController: AppUpdateController
     private val appUpdatesEnabled = BuildConfig.FLAVOR == "full"
@@ -208,6 +213,10 @@ class MainActivity : ComponentActivity() {
         }
         settingsStore = VpnSettingsStore(applicationContext)
         healthStore = JsonlEndpointHealthStore(applicationContext)
+        healthRepository = EndpointHealthRepository(
+            healthStore,
+            nowEpochSeconds = { System.currentTimeMillis() / 1000L },
+        )
         networkIdentityProvider = AndroidNetworkIdentityProvider(applicationContext)
         healthRecords = healthStore.load()
         settingsState = settingsStore.load()
@@ -1039,6 +1048,12 @@ class MainActivity : ComponentActivity() {
     private fun runSpeedTest(endpointId: String, restore: SpeedTestRestore?) {
         speedTestJob?.cancel()
         activeSpeedTestRestore = restore
+        val evidenceStart = ThroughputEvidenceAttribution.beginSpeedTest(
+            activeEndpointId = snapshot.endpointId,
+            networkKey = networkIdentityProvider.currentNetworkKey(),
+            tunnelActive = snapshot.phase.isTunnelActive(),
+        )
+        TunnelStateBus.explicitThroughputMeasurementActive = true
         speedTestJob = scope.launch {
             val job = coroutineContext.job
             try {
@@ -1052,17 +1067,47 @@ class MainActivity : ComponentActivity() {
                 }
                 if (!coroutineContext.isActive) return@launch
                 speedTestStates = speedTestStates + (endpointId to result.fold(
-                    onSuccess = { SpeedTestRowState.Result(it.mbps, baselineMbps) },
+                    onSuccess = { measurement ->
+                        recordSpeedTestEvidence(evidenceStart, measurement)
+                        SpeedTestRowState.Result(measurement.mbps, baselineMbps)
+                    },
                     onFailure = { SpeedTestRowState.Failed },
                 ))
             } finally {
                 if (speedTestJob == job) {
                     speedTestJob = null
                     activeSpeedTestRestore = null
+                    TunnelStateBus.explicitThroughputMeasurementActive = false
                     restoreTunnelAfterSpeedTest(restore)
                 }
             }
         }
+    }
+
+    private fun recordSpeedTestEvidence(
+        evidenceStart: ThroughputMeasurementAttribution?,
+        measurement: TunnelSpeedTester.Result,
+    ) {
+        val networkKey = networkIdentityProvider.currentNetworkKey()
+        val attribution = ThroughputEvidenceAttribution.completeSpeedTest(
+            start = evidenceStart,
+            activeEndpointId = snapshot.endpointId,
+            networkKey = networkKey,
+            tunnelActive = snapshot.phase.isTunnelActive(),
+        ) ?: return
+        val siblingIds = ThroughputEvidenceAttribution.siblingEndpointIds(
+            subscription?.endpoints.orEmpty(),
+            attribution.endpointId,
+        ) ?: return
+        healthRepository.recordThroughputSample(
+            endpointId = attribution.endpointId,
+            networkKey = attribution.networkKey,
+            bytes = measurement.bytes,
+            durationMs = measurement.elapsedMs,
+            source = ThroughputSampleSource.ExplicitSpeedTest,
+            siblingEndpointIds = siblingIds,
+        )
+        healthRecords = healthStore.load()
     }
 
     private fun restoreTunnelAfterSpeedTest(restore: SpeedTestRestore?) {
@@ -1080,6 +1125,7 @@ class MainActivity : ComponentActivity() {
     private fun cancelSpeedTestMeasurement() {
         speedTestJob?.cancel()
         speedTestJob = null
+        TunnelStateBus.explicitThroughputMeasurementActive = false
         pendingSpeedTestEndpointId = null
         pendingSpeedTestObservedReconnect = false
         pendingSpeedTestRestore = null

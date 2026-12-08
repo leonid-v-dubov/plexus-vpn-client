@@ -20,6 +20,8 @@ object EndpointSelectionPolicy {
         val manualPreferenceBonus: Int = 80,
         val currentStickinessBonus: Int = 18,
         val hysteresisMargin: Int = 24,
+        val throughputDemotionPenalty: Int = 72,
+        val throughputEvidence: ThroughputEvidenceConfig = ThroughputEvidenceConfig(),
     )
 
     data class Assessment(
@@ -36,6 +38,7 @@ object EndpointSelectionPolicy {
         val score: Int,
         val assessment: Assessment,
         val reasons: List<String>,
+        val throughputDemoted: Boolean = false,
     )
 
     fun assess(record: EndpointHealthRecord?, config: Config = Config()): Assessment {
@@ -69,10 +72,22 @@ object EndpointSelectionPolicy {
         currentEndpointId: String? = null,
         config: Config = Config(),
         tiebreakSalt: String? = null,
+        nowEpochSeconds: Long? = null,
     ): List<ScoredEndpoint> {
         val healthById = records
             .filter { it.networkKey == networkKey }
             .associateBy { it.endpointId }
+        fun throughputDemoted(endpointId: String): Boolean {
+            val state = healthById[endpointId]?.throughputState ?: return false
+            val effective = nowEpochSeconds?.let {
+                ThroughputEvidenceEvaluator.effectiveState(state, it, config.throughputEvidence)
+            } ?: state
+            return effective.demoted
+        }
+        val demotedDirectPathKeys = endpoints
+            .filter { it.routeClass == EndpointRouteClass.Direct && throughputDemoted(it.id) }
+            .map { it.server.lowercase() + ":" + it.port }
+            .toSet()
         val scored = endpoints
             .filter { it.protocol != TransportProtocol.Unsupported }
             .map { endpoint ->
@@ -118,7 +133,20 @@ object EndpointSelectionPolicy {
                     score -= verificationPenalty
                     reasons += "verification:-$verificationPenalty"
                 }
-                ScoredEndpoint(endpoint, score, assessment, reasons)
+                // The two REALITY decoys of one edge are independent connect-level
+                // candidates but the same throughput path: host, port and outer
+                // transport are identical. A demotion measured on either variant
+                // therefore applies to the shared direct path as a whole; otherwise
+                // the decoy collapse would silently resurrect the slow path under
+                // the sibling identity.
+                val directPathKey = endpoint.server.lowercase() + ":" + endpoint.port
+                val throughputDemoted = throughputDemoted(endpoint.id) ||
+                    (endpoint.routeClass == EndpointRouteClass.Direct && directPathKey in demotedDirectPathKeys)
+                if (throughputDemoted) {
+                    score -= config.throughputDemotionPenalty
+                    reasons += "throughput:-${config.throughputDemotionPenalty}"
+                }
+                ScoredEndpoint(endpoint, score, assessment, reasons, throughputDemoted)
             }
             .sortedWith(
                 compareByDescending<ScoredEndpoint> { it.score }

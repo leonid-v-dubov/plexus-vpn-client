@@ -147,12 +147,24 @@ class EndpointHealthTest {
     }
 }
 
-class MemoryHealthStore : EndpointHealthStore {
+class MemoryHealthStore(
+    private val windowSize: Int = EndpointHealthRepository.DefaultWindowSize,
+    private val throughputConfig: ThroughputEvidenceConfig = ThroughputEvidenceConfig(),
+) : EndpointHealthStore {
     val appendedEvents = mutableListOf<EndpointHealthEvent>()
+    val appendedThroughputEvents = mutableListOf<EndpointThroughputEventLine>()
+    private val journalLines = mutableListOf<String>()
 
-    override fun load(): List<EndpointHealthRecord> = emptyList()
+    override fun load(): List<EndpointHealthRecord> =
+        EndpointHealthJournal.replay(journalLines.asSequence(), windowSize, throughputConfig)
 
     override fun appendEvent(endpointId: String, networkKey: String, event: EndpointHealthEvent) {
         appendedEvents += event
+        journalLines += EndpointHealthCodec.encodeEvent(EndpointHealthEventLine(endpointId, networkKey, event))
+    }
+
+    override fun appendThroughputEvent(line: EndpointThroughputEventLine) {
+        appendedThroughputEvents += line
+        journalLines += EndpointHealthCodec.encodeThroughputEvent(line)
     }
 }
