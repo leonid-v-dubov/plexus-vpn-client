@@ -2,6 +2,7 @@ package ing.plexus.vpn.ui
 
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -63,15 +64,24 @@ fun ConnectButton(
         ConnectionPhase.Connecting, ConnectionPhase.Reconnecting, ConnectionPhase.Selecting -> colors.success
         else -> colors.textMuted
     }
-    val tileAlpha = when (phase) {
-        ConnectionPhase.Connected -> 1f
-        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting, ConnectionPhase.Selecting -> 0.82f
-        else -> 0.68f
+    val litTile = when (phase) {
+        ConnectionPhase.Connected,
+        ConnectionPhase.Connecting,
+        ConnectionPhase.Reconnecting,
+        ConnectionPhase.Selecting,
+        -> true
+        else -> false
     }
-    val tileColorFilter = if (phase == ConnectionPhase.Connected) {
+    val tileSaturation by animateFloatAsState(
+        targetValue = if (litTile) 1f else 0f,
+        animationSpec = tween(durationMillis = if (litTile) 2000 else 500),
+        label = "tileSaturation",
+    )
+    val tileAlpha = 0.68f + 0.32f * tileSaturation
+    val tileColorFilter = if (tileSaturation > 0.995f) {
         null
     } else {
-        ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+        ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(tileSaturation) })
     }
     val connecting = phase == ConnectionPhase.Connecting ||
         phase == ConnectionPhase.Reconnecting ||
