@@ -59,7 +59,7 @@ fun ConnectButton(
         ConnectionPhase.Connected -> colors.success
         ConnectionPhase.Error -> colors.error
         ConnectionPhase.Degraded -> colors.warning
-        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting, ConnectionPhase.Selecting -> colors.accentPrimary
+        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting, ConnectionPhase.Selecting -> colors.success
         else -> colors.textMuted
     }
     val tileAlpha = when (phase) {
