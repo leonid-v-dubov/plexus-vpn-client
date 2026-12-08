@@ -237,4 +237,19 @@
     <string name="diagnostics_export_action">Export log</string>
     <string name="diagnostics_export_failed">Diagnostic log export failed</string>
     <string name="diagnostics_share_title">Share diagnostic log</string>
+    <string name="settings_support">Support</string>
+    <string name="feedback_caption">Contact</string>
+    <string name="feedback_title">Feedback or suggestion</string>
+    <string name="feedback_home_summary">Report a problem or suggest an improvement</string>
+    <string name="feedback_input_label">What would you like to tell us?</string>
+    <string name="feedback_input_placeholder">Describe the problem or idea…</string>
+    <string name="feedback_attach_diagnostics">Attach app logs</string>
+    <string name="feedback_attach_diagnostics_description">Includes only the sanitized local diagnostic log: event types, timings, sizes, versions and error classes. No subscription links, account identifiers, network names or traffic content.</string>
+    <string name="feedback_send">Send</string>
+    <string name="feedback_sending">Sending…</string>
+    <string name="feedback_sent_title">Feedback sent</string>
+    <string name="feedback_sent_body">Thank you. Your message was sent to the Plexus team.</string>
+    <string name="feedback_error_network">Feedback could not be sent. Check the connection and try again.</string>
+    <string name="feedback_error_rate_limited">Too many feedback messages were sent recently. Please try again later.</string>
+    <string name="feedback_sign_in_required">Sign in to your Plexus account to send feedback.</string>
 </resources>

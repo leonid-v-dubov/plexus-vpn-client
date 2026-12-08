@@ -1,12 +1,45 @@
 package ing.plexus.vpn.auth
 
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.UUID
 
-/** Small client for the machine-API host family (api.plexus.ing): sign-in and
- * provisioning rows live there so the vpn.* web host can ride the Cloudflare proxy.
+internal data class MultipartRequestBody(val bytes: ByteArray, val contentType: String)
+
+/** Multipart body for the core's VPN feedback row. The diagnostics attachment is
+ * present only after an explicit user opt-in in the feedback form. */
+internal fun feedbackMultipartBody(
+    text: String,
+    diagnostics: ByteArray?,
+    boundary: String = "----PlexusVpnFeedback" + UUID.randomUUID().toString(),
+): MultipartRequestBody {
+    val output = ByteArrayOutputStream()
+    fun ascii(value: String) {
+        output.write(value.toByteArray(Charsets.US_ASCII))
+    }
+    ascii("--" + boundary + "\r\n")
+    ascii("Content-Disposition: form-data; name=\"text\"\r\n\r\n")
+    output.write(text.encodeToByteArray())
+    ascii("\r\n")
+    if (diagnostics != null) {
+        ascii("--" + boundary + "\r\n")
+        ascii("Content-Disposition: form-data; name=\"diagnostics\"; filename=\"plexus-vpn-diagnostics.txt\"\r\n")
+        ascii("Content-Type: text/plain\r\n\r\n")
+        output.write(diagnostics)
+        ascii("\r\n")
+    }
+    ascii("--" + boundary + "--\r\n")
+    return MultipartRequestBody(
+        bytes = output.toByteArray(),
+        contentType = "multipart/form-data; boundary=" + boundary,
+    )
+}
+
+/** Small client for the machine-API host family (api.plexus.ing): sign-in,
+ * provisioning and user-initiated feedback rows live there so the vpn.* web host can ride the Cloudflare proxy.
  * Uses platform TLS validation and never follows redirects: login responses must
  * not be replayed to a redirect-chosen host. The edge rewrites the bare product
  * namespaces onto the backend rows: /auth/... is central auth, /vpn/... the core's
@@ -22,6 +55,13 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
         data object Success : RegisterResult
         data object PasswordPolicy : RegisterResult
         data object Failed : RegisterResult
+    }
+
+    sealed interface FeedbackResult {
+        data object Success : FeedbackResult
+        data object RateLimited : FeedbackResult
+        data object Unauthorized : FeedbackResult
+        data object Failed : FeedbackResult
     }
 
     private data class HttpResponse(val code: Int, val body: String?)
@@ -98,6 +138,24 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
         return ProvisionResult.Failed
     }
 
+    /** Sends user-initiated feedback through the VPN-namespaced core row. The
+     * diagnostics bytes are already sanitized by DiagnosticLog; this method only
+     * transports them and never logs their content. */
+    fun submitFeedback(text: String, diagnostics: ByteArray?): FeedbackResult {
+        ensureBearer()
+        csrf()
+        val payload = feedbackMultipartBody(text, diagnostics)
+        val response = requestDetailed("POST", "/vpn/feedback", payload.bytes, payload.contentType, csrf = true)
+            ?: return FeedbackResult.Failed
+        if (response.code in 200..299) return FeedbackResult.Success
+        if (response.code == 429) return FeedbackResult.RateLimited
+        if ((response.code == 401 || response.code == 403) && sessionDefinitelyInvalid()) {
+            clear()
+            return FeedbackResult.Unauthorized
+        }
+        return FeedbackResult.Failed
+    }
+
     fun altchaChallenge(): String? {
         return request("GET", "/altcha/challenge", null, csrf = false)
     }
@@ -145,12 +203,21 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
             ?.takeIf { it.code in 200..299 }
             ?.body
 
-    private fun requestDetailed(method: String, path: String, body: String?, csrf: Boolean): HttpResponse? {
+    private fun requestDetailed(method: String, path: String, body: String?, csrf: Boolean): HttpResponse? =
+        requestDetailed(method, path, body?.encodeToByteArray(), "application/json", csrf)
+
+    private fun requestDetailed(
+        method: String,
+        path: String,
+        body: ByteArray?,
+        contentType: String,
+        csrf: Boolean,
+    ): HttpResponse? {
         val start = hostIndex
         repeat(hosts.size) { offset ->
             val index = (start + offset) % hosts.size
             try {
-                val result = perform(hosts[index] + path, method, body, csrf)
+                val result = perform(hosts[index] + path, method, body, contentType, csrf)
                 hostIndex = index
                 return result
             } catch (_: IOException) {
@@ -166,7 +233,13 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
         return response.code == 401 || response.code == 403
     }
 
-    private fun perform(base: String, method: String, body: String?, csrf: Boolean): HttpResponse {
+    private fun perform(
+        base: String,
+        method: String,
+        body: ByteArray?,
+        contentType: String,
+        csrf: Boolean,
+    ): HttpResponse {
         val connection = URL(base).openConnection() as HttpURLConnection
         connection.connectTimeout = 10_000
         connection.readTimeout = 15_000
@@ -182,8 +255,9 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
         if (csrf) cookies["XSRF-TOKEN"]?.let { connection.setRequestProperty("X-XSRF-TOKEN", it) }
         if (body != null) {
             connection.doOutput = true
-            connection.setRequestProperty("Content-Type", "application/json")
-            connection.outputStream.use { it.write(body.encodeToByteArray()) }
+            connection.setRequestProperty("Content-Type", contentType)
+            connection.setFixedLengthStreamingMode(body.size)
+            connection.outputStream.use { it.write(body) }
         }
         val code = connection.responseCode
         captureCookies(connection)

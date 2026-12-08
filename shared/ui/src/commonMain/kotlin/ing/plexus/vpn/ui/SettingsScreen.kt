@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
@@ -71,6 +72,10 @@ fun SettingsScreen(
     onOpenSystemVpnSettings: () -> Unit,
     onDiagnosticsVerboseEnabledChange: (Boolean) -> Unit,
     onExportDiagnostics: () -> Unit,
+    feedbackState: FeedbackUiState,
+    onFeedbackTextChange: (String) -> Unit,
+    onFeedbackAttachDiagnosticsChange: (Boolean) -> Unit,
+    onSendFeedback: () -> Unit,
     subscriptionState: SubscriptionSettingsUiState,
     onSubscriptionEditorVisibilityChange: (Boolean) -> Unit,
     onImportSubscription: (String) -> Unit,
@@ -97,6 +102,7 @@ fun SettingsScreen(
             onOpenKillSwitch = { onPageChange(SettingsPage.KillSwitch) },
             onOpenSubscription = { onPageChange(SettingsPage.Subscription) },
             onOpenDiagnostics = { onPageChange(SettingsPage.Diagnostics) },
+            onOpenFeedback = { onPageChange(SettingsPage.Feedback) },
             subscriptionState = subscriptionState,
             onDeleteAccount = onDeleteAccount,
             onSignOut = onSignOut,
@@ -141,6 +147,15 @@ fun SettingsScreen(
             onExportDiagnostics = onExportDiagnostics,
             modifier = modifier,
         )
+        SettingsPage.Feedback -> FeedbackSettingsScreen(
+            strings = strings,
+            state = feedbackState,
+            onBack = { onPageChange(SettingsPage.Home) },
+            onTextChange = onFeedbackTextChange,
+            onAttachDiagnosticsChange = onFeedbackAttachDiagnosticsChange,
+            onSend = onSendFeedback,
+            modifier = modifier,
+        )
     }
 }
 
@@ -156,6 +171,7 @@ private fun SettingsHomeScreen(
     onOpenKillSwitch: () -> Unit,
     onOpenSubscription: () -> Unit,
     onOpenDiagnostics: () -> Unit,
+    onOpenFeedback: () -> Unit,
     subscriptionState: SubscriptionSettingsUiState,
     onDeleteAccount: () -> Unit,
     onSignOut: () -> Unit,
@@ -230,6 +246,16 @@ private fun SettingsHomeScreen(
                 meta = subscriptionState.summary,
                 pill = if (subscriptionState.installed) strings.subscriptionActivePill else null,
                 onClick = onOpenSubscription,
+            )
+        }
+
+        HomeSection(title = strings.supportTitle, caption = strings.feedbackCaption) {
+            IconNavigationRow(
+                icon = { Icon(Icons.Default.Email, contentDescription = null, tint = plexusSemanticColors().accentBrand, modifier = Modifier.size(20.dp)) },
+                title = strings.feedbackTitle,
+                summary = strings.feedbackHomeSummary,
+                enabled = true,
+                onClick = onOpenFeedback,
             )
         }
 
@@ -776,7 +802,7 @@ internal fun SettingsScaffold(
 }
 
 @Composable
-private fun SettingsSection(
+internal fun SettingsSection(
     title: String?,
     content: @Composable () -> Unit,
 ) {
@@ -929,7 +955,7 @@ private fun FeatureSwitchRow(
 }
 
 @Composable
-private fun SettingsCaption(text: String, emphasis: Boolean = false) {
+internal fun SettingsCaption(text: String, emphasis: Boolean = false) {
     val colors = plexusSemanticColors()
     Text(
         text = text,

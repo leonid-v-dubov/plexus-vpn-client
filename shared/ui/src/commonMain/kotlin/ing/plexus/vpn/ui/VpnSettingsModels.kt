@@ -8,7 +8,23 @@ enum class SettingsPage {
     KillSwitch,
     Subscription,
     Diagnostics,
+    Feedback,
 }
+
+enum class FeedbackSendError {
+    Network,
+    RateLimited,
+    SignInRequired,
+}
+
+data class FeedbackUiState(
+    val text: String = "",
+    val attachDiagnostics: Boolean = false,
+    val authenticated: Boolean = true,
+    val sending: Boolean = false,
+    val sent: Boolean = false,
+    val error: FeedbackSendError? = null,
+)
 
 data class SubscriptionQuotaUiState(
     val label: String,

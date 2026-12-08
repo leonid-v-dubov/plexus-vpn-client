@@ -1,7 +1,9 @@
 package ing.plexus.vpn.diagnostics
 
 import android.content.Context
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.OutputStream
 import java.time.Instant
 import java.util.Locale
 
@@ -34,15 +36,28 @@ class DiagnosticLog(context: Context) {
             target.parentFile?.let { parent ->
                 if (!parent.exists() && !parent.mkdirs()) return false
             }
-            target.outputStream().buffered().use { output ->
-                output.write(ExportHeader.toByteArray(Charsets.UTF_8))
-                listOf(rotatedFile, currentFile).forEach { file ->
-                    if (file.isFile) file.inputStream().buffered().use { it.copyTo(output) }
-                }
-            }
+            target.outputStream().buffered().use { output -> writeExportLocked(output) }
         }
         true
     }.getOrDefault(false)
+
+    /** In-memory export for an explicit user-initiated feedback attachment. The
+     * ring buffer is small by design, so this never materializes user traffic or
+     * unbounded payloads. */
+    fun exportBytes(): ByteArray? = runCatching {
+        synchronized(WriteLock) {
+            val output = ByteArrayOutputStream(ExportInitialBytes)
+            writeExportLocked(output)
+            output.toByteArray()
+        }
+    }.getOrNull()
+
+    private fun writeExportLocked(output: OutputStream) {
+        output.write(ExportHeader.toByteArray(Charsets.UTF_8))
+        listOf(rotatedFile, currentFile).forEach { file ->
+            if (file.isFile) file.inputStream().buffered().use { it.copyTo(output) }
+        }
+    }
 
     fun storedBytes(): Long = synchronized(WriteLock) {
         (if (rotatedFile.isFile) rotatedFile.length() else 0L) +
@@ -105,6 +120,7 @@ class DiagnosticLog(context: Context) {
         private const val KeyVerboseEnabled = "verbose_enabled"
         private const val MaxChunkBytes = 192 * 1024
         private const val MaxFieldChars = 96
+        private const val ExportInitialBytes = 384 * 1024
         private const val ExportHeader = "# Plexus VPN diagnostic log\n# local-only sanitized operational events\n"
         private val WriteLock = Any()
     }
