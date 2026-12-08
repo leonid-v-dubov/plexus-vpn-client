@@ -39,6 +39,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
+
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +78,7 @@ fun SettingsScreen(
     onSignOut: () -> Unit,
     page: SettingsPage,
     onPageChange: (SettingsPage) -> Unit,
+    versionText: String,
     modifier: Modifier = Modifier,
 ) {
     when (page) {
@@ -91,6 +95,7 @@ fun SettingsScreen(
             subscriptionState = subscriptionState,
             onDeleteAccount = onDeleteAccount,
             onSignOut = onSignOut,
+            versionText = versionText,
             modifier = modifier,
         )
         SettingsPage.SplitTunneling -> SplitTunnelingSettingsScreen(
@@ -138,6 +143,7 @@ private fun SettingsHomeScreen(
     subscriptionState: SubscriptionSettingsUiState,
     onDeleteAccount: () -> Unit,
     onSignOut: () -> Unit,
+    versionText: String,
     modifier: Modifier = Modifier,
 ) {
     SettingsScaffold(
@@ -227,6 +233,15 @@ private fun SettingsHomeScreen(
                 onClick = onDeleteAccount,
             )
         }
+        Text(
+            text = versionText,
+            color = plexusSemanticColors().textMuted,
+            fontSize = 12.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp),
+        )
     }
 }
 
