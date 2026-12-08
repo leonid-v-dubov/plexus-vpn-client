@@ -6,6 +6,7 @@ import android.widget.Toast
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -1400,7 +1401,7 @@ class MainActivity : ComponentActivity() {
                         }
                         val mime = contentResolver.getType(uri).orEmpty()
                         if (!mime.startsWith("image/") || size > FeedbackMaxScreenshotBytes) null else {
-                            FeedbackScreenshotUiState(uri.toString(), name.substringAfterLast('/'), size)
+                            FeedbackScreenshotUiState(uri.toString(), name.substringAfterLast('/'), size, decodeFeedbackPreview(uri))
                         }
                     }.getOrNull()
                 }
@@ -1410,6 +1411,17 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    private fun decodeFeedbackPreview(uri: Uri): androidx.compose.ui.graphics.ImageBitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        val largest = maxOf(bounds.outWidth, bounds.outHeight)
+        if (largest <= 0) return null
+        var sample = 1
+        while (largest / (sample * 2) >= 192) sample *= 2
+        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }?.asImageBitmap()
+    }.getOrNull()
 
     private fun removeFeedbackScreenshot(id: String) {
         feedbackState = feedbackState.copy(

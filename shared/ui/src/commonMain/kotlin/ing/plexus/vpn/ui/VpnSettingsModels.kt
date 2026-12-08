@@ -21,6 +21,7 @@ data class FeedbackScreenshotUiState(
     val id: String,
     val name: String,
     val sizeBytes: Long,
+    val preview: ImageBitmap? = null,
 )
 
 data class FeedbackUiState(
