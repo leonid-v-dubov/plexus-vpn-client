@@ -109,6 +109,26 @@ class AppUpdateController(private val context: Context) {
         return id
     }
 
+    /** Update checks are cheap (a small JSON manifest) but must not hammer the
+     * hosts: after a successful fetch the next one is due in an hour, after a
+     * network failure a retry is allowed much sooner because the typical cause
+     * is a transient path problem — frequently the machine host being
+     * unreachable until the tunnel comes up. */
+    fun updateCheckDue(nowMs: Long): Boolean {
+        val lastAt = preferences.getLong(KeyLastCheckAt, 0L)
+        if (lastAt <= 0L) return true
+        val succeeded = preferences.getBoolean(KeyLastCheckOk, false)
+        val interval = if (succeeded) CheckSuccessIntervalMs else CheckFailureIntervalMs
+        return nowMs - lastAt >= interval
+    }
+
+    fun noteUpdateCheckAttempt(nowMs: Long, succeeded: Boolean) {
+        preferences.edit()
+            .putLong(KeyLastCheckAt, nowMs)
+            .putBoolean(KeyLastCheckOk, succeeded)
+            .apply()
+    }
+
     fun storedDownload(): StoredDownload? {
         val id = preferences.getLong(KeyDownloadId, -1L)
         val version = preferences.getString(KeyVersion, null)
@@ -231,6 +251,10 @@ class AppUpdateController(private val context: Context) {
         private const val KeySha256 = "sha256"
         private const val KeySizeBytes = "size_bytes"
         private const val KeyDownloadBaseUrl = "download_base_url"
+        private const val KeyLastCheckAt = "last_check_at"
+        private const val KeyLastCheckOk = "last_check_ok"
+        private const val CheckSuccessIntervalMs = 60L * 60L * 1000L
+        private const val CheckFailureIntervalMs = 10L * 60L * 1000L
         private const val ManifestPath = "/downloads/latest.json"
         private const val DownloadsPath = "/downloads"
         private const val ApkMimeType = "application/vnd.android.package-archive"
