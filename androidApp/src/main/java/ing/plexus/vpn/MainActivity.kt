@@ -331,7 +331,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             val brandGlyph = painterResource(R.drawable.ic_tunnel_glyph)
-            val connectGlyph = painterResource(R.drawable.ic_tunnel_glyph)
+            val connectGlyph = painterResource(R.drawable.ic_connect_tunnel)
             val finland = stringResource(R.string.endpoint_finland)
             val moscow = stringResource(R.string.endpoint_moscow)
             val fallbackProfileTitle = stringResource(R.string.subscription_ready)
