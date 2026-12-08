@@ -226,4 +226,16 @@
     <string name="registration_success_title">Проверьте почту</string>
     <string name="registration_success_body">Мы отправили вам ссылку для подтверждения. Перейдите по ней, затем войдите — VPN-профиль подготовится автоматически при первом входе.</string>
     <string name="registration_back_to_sign_in">Назад ко входу</string>
+    <string name="settings_diagnostics">Диагностика</string>
+    <string name="diagnostics_caption">Только локально</string>
+    <string name="diagnostics_home_summary">Локальный журнал диагностики и экспорт</string>
+    <string name="diagnostics_log_title">Журнал диагностики</string>
+    <string name="diagnostics_verbose_title">Подробный журнал</string>
+    <string name="diagnostics_verbose_description">Добавляет детальные события проверки обновлений. Базовые рабочие события всегда хранятся локально.</string>
+    <string name="diagnostics_privacy_description">Журнал содержит типы событий, время, размеры, версии и классы ошибок. В нём нет ссылок подписки, идентификаторов аккаунта, имён сетей или содержимого трафика.</string>
+    <string name="diagnostics_export_title">Экспорт журнала диагностики</string>
+    <string name="diagnostics_export_description">Открывает системное меню «Поделиться». Журнал покидает устройство, только если вы сами выберете, куда его отправить.</string>
+    <string name="diagnostics_export_action">Экспортировать журнал</string>
+    <string name="diagnostics_export_failed">Не удалось экспортировать журнал диагностики</string>
+    <string name="diagnostics_share_title">Поделиться журналом диагностики</string>
 </resources>

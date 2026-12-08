@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.core.content.FileProvider
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.view.WindowInsetsControllerCompat
 import ing.plexus.vpn.api.AndroidSubscriptionTransport
@@ -59,6 +60,7 @@ import ing.plexus.vpn.core.domain.TransportProtocol
 import ing.plexus.vpn.core.subscription.LegacySubscriptionRepository
 import ing.plexus.vpn.core.subscription.SubscriptionError
 import ing.plexus.vpn.core.subscription.SubscriptionOperationResult
+import ing.plexus.vpn.diagnostics.DiagnosticLog
 import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
 import ing.plexus.vpn.net.EndpointPingProber
 import ing.plexus.vpn.net.TunnelSpeedTester
@@ -67,6 +69,7 @@ import ing.plexus.vpn.settings.VpnSettingsStore
 import ing.plexus.vpn.storage.EncryptedSubscriptionStore
 import ing.plexus.vpn.storage.JsonlEndpointHealthStore
 import ing.plexus.vpn.update.AppUpdateController
+import ing.plexus.vpn.update.UpdateCheckSource
 import ing.plexus.vpn.ui.AppUpdateStage
 import ing.plexus.vpn.ui.AppUpdateStrings
 import ing.plexus.vpn.ui.AppUpdateUiState
@@ -116,6 +119,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var healthRepository: EndpointHealthRepository
     private lateinit var networkIdentityProvider: AndroidNetworkIdentityProvider
     private lateinit var updateController: AppUpdateController
+    private lateinit var diagnosticLog: DiagnosticLog
     private val appUpdatesEnabled = BuildConfig.FLAVOR == "full"
     private var appUpdateState by mutableStateOf<AppUpdateUiState?>(null)
     private var currentAppUpdate: AppUpdateController.Update? = null
@@ -162,6 +166,7 @@ class MainActivity : ComponentActivity() {
     private var providerBaselineMbps by mutableStateOf<Double?>(null)
     private var providerBaselineNetworkKey: String? = null
     private var providerBaselineJob: kotlinx.coroutines.Job? = null
+    private var diagnosticsExportInProgress = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val notificationPermissionRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -212,6 +217,7 @@ class MainActivity : ComponentActivity() {
             window.isNavigationBarContrastEnforced = false
         }
         settingsStore = VpnSettingsStore(applicationContext)
+        diagnosticLog = DiagnosticLog(applicationContext)
         healthStore = JsonlEndpointHealthStore(applicationContext)
         healthRepository = EndpointHealthRepository(
             healthStore,
@@ -219,7 +225,9 @@ class MainActivity : ComponentActivity() {
         )
         networkIdentityProvider = AndroidNetworkIdentityProvider(applicationContext)
         healthRecords = healthStore.load()
-        settingsState = settingsStore.load()
+        settingsState = settingsStore.load().copy(
+            diagnosticsVerboseEnabled = diagnosticLog.verboseEnabled,
+        )
         applySystemBarAppearance(settingsState.themeMode)
         loadSplitTunnelApps()
         val store = EncryptedSubscriptionStore(applicationContext)
@@ -496,6 +504,16 @@ class MainActivity : ComponentActivity() {
                 deleteAccountSummary = stringResource(R.string.delete_account_summary),
                 signOutTitle = stringResource(R.string.sign_out),
                 signOutSummary = stringResource(R.string.sign_out_summary),
+                diagnosticsTitle = stringResource(R.string.settings_diagnostics),
+                diagnosticsCaption = stringResource(R.string.diagnostics_caption),
+                diagnosticsHomeSummary = stringResource(R.string.diagnostics_home_summary),
+                diagnosticsLogTitle = stringResource(R.string.diagnostics_log_title),
+                diagnosticsVerboseTitle = stringResource(R.string.diagnostics_verbose_title),
+                diagnosticsVerboseDescription = stringResource(R.string.diagnostics_verbose_description),
+                diagnosticsPrivacyDescription = stringResource(R.string.diagnostics_privacy_description),
+                diagnosticsExportTitle = stringResource(R.string.diagnostics_export_title),
+                diagnosticsExportDescription = stringResource(R.string.diagnostics_export_description),
+                diagnosticsExportAction = stringResource(R.string.diagnostics_export_action),
                 enabled = stringResource(R.string.enabled),
                 disabled = stringResource(R.string.disabled),
             )
@@ -640,6 +658,8 @@ class MainActivity : ComponentActivity() {
                         onSplitTunnelAppToggle = ::setSplitTunnelAppExcluded,
                         onKillSwitchEnabledChange = ::setKillSwitchEnabled,
                         onOpenSystemVpnSettings = ::openSystemVpnSettings,
+                        onDiagnosticsVerboseEnabledChange = ::setDiagnosticsVerboseEnabled,
+                        onExportDiagnostics = ::exportDiagnosticsLog,
                         subscriptionState = subscriptionSettingsState,
                         onSubscriptionEditorVisibilityChange = { visible ->
                             subscriptionEditorVisible = visible
@@ -1300,6 +1320,59 @@ class MainActivity : ComponentActivity() {
         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://vpn.plexus.ing/delete-account")))
     }
 
+    private fun setDiagnosticsVerboseEnabled(enabled: Boolean) {
+        diagnosticLog.setVerboseEnabled(enabled)
+        settingsState = settingsState.copy(diagnosticsVerboseEnabled = diagnosticLog.verboseEnabled)
+    }
+
+    private fun exportDiagnosticsLog() {
+        if (diagnosticsExportInProgress) return
+        diagnosticsExportInProgress = true
+        scope.launch {
+            val exportFile = withContext(Dispatchers.IO) {
+                runCatching {
+                    val directory = File(cacheDir, "diagnostic-export")
+                    directory.listFiles()
+                        ?.filter { it.isFile && it.name.startsWith("plexus-vpn-diagnostics-") }
+                        ?.forEach { it.delete() }
+                    val target = File(directory, "plexus-vpn-diagnostics-${System.currentTimeMillis()}.txt")
+                    if (diagnosticLog.exportTo(target)) target else null
+                }.getOrNull()
+            }
+            diagnosticsExportInProgress = false
+            if (exportFile == null) {
+                diagnosticLog.basic("diagnostics.export.failed", "stage" to "write")
+                Toast.makeText(this@MainActivity, R.string.diagnostics_export_failed, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            diagnosticLog.basic("diagnostics.export.created", "bytes" to exportFile.length())
+            val opened = runCatching {
+                val uri = FileProvider.getUriForFile(
+                    this@MainActivity,
+                    packageName + DiagnosticsProviderSuffix,
+                    exportFile,
+                )
+                val shareTitle = getString(R.string.diagnostics_share_title)
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, shareTitle)
+                    clipData = ClipData.newUri(contentResolver, shareTitle, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivity(
+                    Intent.createChooser(shareIntent, shareTitle).apply {
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    },
+                )
+            }.isSuccess
+            if (!opened) {
+                diagnosticLog.basic("diagnostics.export.failed", "stage" to "share")
+                Toast.makeText(this@MainActivity, R.string.diagnostics_export_failed, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     private fun openSystemVpnSettings() {
         runCatching { startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) }
     }
@@ -1324,24 +1397,67 @@ class MainActivity : ComponentActivity() {
 
     private fun checkForAppUpdate() {
         if (!appUpdatesEnabled || appUpdateJob?.isActive == true) return
-        if (!updateController.updateCheckDue(System.currentTimeMillis())) return
+        val supportedAbis = Build.SUPPORTED_ABIS.toList()
+        updateController.discoveredUpdate(BuildConfig.VERSION_CODE, supportedAbis)?.let(::presentAvailableAppUpdate)
+        val due = updateController.updateCheckDue(System.currentTimeMillis())
+        diagnosticLog.verbose(
+            "update.check.rate-limit",
+            "source" to UpdateCheckSource.InApp.wireValue,
+            "due" to due,
+        )
+        if (!due) return
+        diagnosticLog.basic(
+            "update.check.start",
+            "source" to UpdateCheckSource.InApp.wireValue,
+            "currentVersionCode" to BuildConfig.VERSION_CODE,
+        )
         appUpdateJob = scope.launch {
+            val startedAtMs = System.currentTimeMillis()
             val outcome = runCatching {
                 withContext(Dispatchers.IO) {
-                    updateController.checkForUpdate(BuildConfig.VERSION_CODE, Build.SUPPORTED_ABIS.toList())
+                    updateController.checkForUpdate(
+                        currentVersionCode = BuildConfig.VERSION_CODE,
+                        supportedAbis = supportedAbis,
+                        diagnosticLog = diagnosticLog,
+                        source = UpdateCheckSource.InApp,
+                    )
                 }
             }
             updateController.noteUpdateCheckAttempt(System.currentTimeMillis(), outcome.isSuccess)
             val update = outcome.getOrNull()
-            if (update != null) {
-                currentAppUpdate = update
-                appUpdateState = AppUpdateUiState(
-                    version = update.version,
-                    stage = AppUpdateStage.Available,
-                    totalBytes = update.artifact.sizeBytes,
+            val failure = outcome.exceptionOrNull()
+            when {
+                failure != null -> diagnosticLog.basic(
+                    "update.check.failure",
+                    "source" to UpdateCheckSource.InApp.wireValue,
+                    "error" to failure,
+                    "durationMs" to (System.currentTimeMillis() - startedAtMs),
+                )
+                update != null -> presentAvailableAppUpdate(update)
+                else -> diagnosticLog.basic(
+                    "update.check.finish",
+                    "source" to UpdateCheckSource.InApp.wireValue,
+                    "outcome" to "no-update",
+                    "durationMs" to (System.currentTimeMillis() - startedAtMs),
                 )
             }
         }
+    }
+
+    private fun presentAvailableAppUpdate(update: AppUpdateController.Update) {
+        when (appUpdateState?.stage) {
+            AppUpdateStage.Downloading,
+            AppUpdateStage.Verifying,
+            AppUpdateStage.ReadyToInstall,
+            -> return
+            else -> Unit
+        }
+        currentAppUpdate = update
+        appUpdateState = AppUpdateUiState(
+            version = update.version,
+            stage = AppUpdateStage.Available,
+            totalBytes = update.artifact.sizeBytes,
+        )
     }
 
     private fun updateFromStored(stored: AppUpdateController.StoredDownload): AppUpdateController.Update =
@@ -1834,6 +1950,7 @@ class MainActivity : ComponentActivity() {
         private const val PolicyPrefsName = "policy-prefs"
         private const val VpnDisclosureAcceptedKey = "vpn-disclosure-accepted"
         private const val PrivacyPolicyUrl = "https://vpn.plexus.ing/datenschutz"
+        private const val DiagnosticsProviderSuffix = ".diagnostics.provider"
         private const val DefaultSpeedTestBytes = 10L * 1024 * 1024
         private const val SpeedTestWarmupCapBytes = 1L * 1024 * 1024
         private const val ProviderBaselineBytes = 10L * 1024 * 1024
