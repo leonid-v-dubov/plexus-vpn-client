@@ -95,6 +95,10 @@ class ConnectOrchestrator(
         // invoked. Inside that same-exit candidate universe transport selection is
         // automatic: the preferred technical endpoint must not receive a manual
         // bonus that would defeat direct-vs-relay health convergence.
+        // Throughput evidence can be written both by this service monitor and
+        // by the explicit speedtest UI path. Reload the durable journal before
+        // ordering so a long-lived monitor never ranks from stale memory.
+        health.reloadFromStore()
         val ranked = selectionPolicy.rank(
             endpoints = plan.endpoints,
             records = health.all(),
@@ -103,6 +107,7 @@ class ConnectOrchestrator(
             currentEndpointId = plan.currentEndpointId,
             config = selectionConfig,
             tiebreakSalt = plan.selectionTiebreakSalt,
+            nowEpochSeconds = health.currentEpochSeconds(),
         ).map { it.endpoint }
         val candidates = if (plan.pinnedEndpointId == null) {
             ranked

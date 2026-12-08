@@ -9,6 +9,8 @@ import ing.plexus.vpn.core.control.EndpointHealthJournal
 import ing.plexus.vpn.core.control.EndpointHealthRecord
 import ing.plexus.vpn.core.control.EndpointHealthRepository
 import ing.plexus.vpn.core.control.EndpointHealthStore
+import ing.plexus.vpn.core.control.EndpointThroughputEventLine
+import ing.plexus.vpn.core.control.ThroughputEvidenceConfig
 import java.io.File
 
 /** Append-first local health journal. Lines contain only endpoint hash ids,
@@ -20,12 +22,13 @@ import java.io.File
 class JsonlEndpointHealthStore(
     context: Context,
     private val windowSize: Int = EndpointHealthRepository.DefaultWindowSize,
+    private val throughputConfig: ThroughputEvidenceConfig = ThroughputEvidenceConfig(),
 ) : EndpointHealthStore {
     private val file = File(context.filesDir, FileName)
 
     override fun load(): List<EndpointHealthRecord> = synchronized(Lock) {
         if (!file.exists()) return@synchronized emptyList()
-        EndpointHealthJournal.replay(readLinesLocked().asSequence(), windowSize)
+        EndpointHealthJournal.replay(readLinesLocked().asSequence(), windowSize, throughputConfig)
     }
 
     override fun appendEvent(endpointId: String, networkKey: String, event: EndpointHealthEvent) {
@@ -45,8 +48,20 @@ class JsonlEndpointHealthStore(
         }
     }
 
+    override fun appendThroughputEvent(line: EndpointThroughputEventLine) {
+        synchronized(Lock) {
+            try {
+                file.appendText(EndpointHealthCodec.encodeThroughputEvent(line) + "\n", Charsets.UTF_8)
+            } catch (error: Throwable) {
+                Log.w(LogTag, "health journal append failed: ${error.javaClass.simpleName}")
+                throw error
+            }
+            if (file.length() > CompactBytes) compactLocked()
+        }
+    }
+
     private fun compactLocked() {
-        val records = EndpointHealthJournal.replay(readLinesLocked().asSequence(), windowSize)
+        val records = EndpointHealthJournal.replay(readLinesLocked().asSequence(), windowSize, throughputConfig)
         val body = records.joinToString("") { EndpointHealthCodec.encode(it) + "\n" }
         val temp = File(file.parentFile, "$FileName.tmp")
         temp.writeText(body, Charsets.UTF_8)
