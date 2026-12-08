@@ -177,7 +177,7 @@
     <string name="speed_test_size_label">Testvolumen</string>
     <string name="speed_test_size_less">Weniger Daten</string>
     <string name="speed_test_size_accurate">Genauer</string>
-    <string name="speed_test_provider_label">Anbieter</string>
+    <string name="speed_test_provider_label">Direkt</string>
     <string name="appearance_caption">Personalisierung</string>
     <string name="vpn_features_caption">Sicherheit</string>
     <string name="subscription_caption">Tarif</string>

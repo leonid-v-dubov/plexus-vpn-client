@@ -181,7 +181,7 @@
     <string name="speed_test_size_label">Объём замера</string>
     <string name="speed_test_size_less">Меньше данных</string>
     <string name="speed_test_size_accurate">Точнее</string>
-    <string name="speed_test_provider_label">Провайдер</string>
+    <string name="speed_test_provider_label">Напрямую</string>
     <string name="appearance_caption">Персонализация</string>
     <string name="vpn_features_caption">Безопасность</string>
     <string name="subscription_caption">Тариф</string>
