@@ -2,5 +2,6 @@
 <resources>
     <style name="Theme.Plexus" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_tile</item>
     </style>
 </resources>
