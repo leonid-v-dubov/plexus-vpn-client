@@ -186,6 +186,9 @@
     <string name="subscription_caption">Plan</string>
     <string name="account_caption">Management</string>
     <string name="subscription_active_pill">Active</string>
+    <string name="update_check_started">Checking for updates…</string>
+    <string name="update_check_no_update">No update available</string>
+    <string name="update_check_failed">Could not check for updates</string>
     <string name="update_available_title">Update %1$s available</string>
     <string name="update_notification_channel_name">App updates</string>
     <string name="update_notification_title">Plexus VPN %1$s available</string>
@@ -222,4 +225,16 @@
     <string name="registration_success_title">Check your email</string>
     <string name="registration_success_body">We sent a verification link to your address. Confirm it, then sign in — the VPN profile is prepared automatically on your first sign-in.</string>
     <string name="registration_back_to_sign_in">Back to sign in</string>
+    <string name="settings_diagnostics">Diagnostics</string>
+    <string name="diagnostics_caption">Local only</string>
+    <string name="diagnostics_home_summary">Local diagnostic log and export</string>
+    <string name="diagnostics_log_title">Diagnostic log</string>
+    <string name="diagnostics_verbose_title">Verbose logging</string>
+    <string name="diagnostics_verbose_description">Adds detailed update-check events. Basic operational events are always kept locally.</string>
+    <string name="diagnostics_privacy_description">The log contains event types, timings, sizes, versions and error classes. It does not contain subscription links, account identifiers, network names or traffic content.</string>
+    <string name="diagnostics_export_title">Export diagnostic log</string>
+    <string name="diagnostics_export_description">Opens the system share sheet. The log leaves this device only if you choose where to send it.</string>
+    <string name="diagnostics_export_action">Export log</string>
+    <string name="diagnostics_export_failed">Diagnostic log export failed</string>
+    <string name="diagnostics_share_title">Share diagnostic log</string>
 </resources>

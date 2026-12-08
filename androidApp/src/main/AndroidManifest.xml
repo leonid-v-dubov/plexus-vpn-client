@@ -52,5 +52,15 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="vpn" />
         </service>
+
+        <provider
+            android:name=".diagnostics.DiagnosticsFileProvider"
+            android:authorities="ing.plexus.vpn.diagnostics.provider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/diagnostic_file_paths" />
+        </provider>
     </application>
 </manifest>

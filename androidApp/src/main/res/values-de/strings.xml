@@ -186,6 +186,9 @@
     <string name="subscription_caption">Tarif</string>
     <string name="account_caption">Verwaltung</string>
     <string name="subscription_active_pill">Aktiv</string>
+    <string name="update_check_started">Updates werden geprüft…</string>
+    <string name="update_check_no_update">Kein Update verfügbar</string>
+    <string name="update_check_failed">Update-Prüfung fehlgeschlagen</string>
     <string name="update_available_title">Update %1$s verfügbar</string>
     <string name="update_notification_channel_name">App-Updates</string>
     <string name="update_notification_title">Plexus VPN %1$s verfügbar</string>
@@ -222,4 +225,16 @@
     <string name="registration_success_title">Posteingang prüfen</string>
     <string name="registration_success_body">Wir haben dir einen Bestätigungslink geschickt. Bestätige ihn und melde dich danach an — das VPN-Profil wird bei der ersten Anmeldung automatisch vorbereitet.</string>
     <string name="registration_back_to_sign_in">Zurück zur Anmeldung</string>
+    <string name="settings_diagnostics">Diagnose</string>
+    <string name="diagnostics_caption">Nur lokal</string>
+    <string name="diagnostics_home_summary">Lokales Diagnoseprotokoll und Export</string>
+    <string name="diagnostics_log_title">Diagnoseprotokoll</string>
+    <string name="diagnostics_verbose_title">Ausführliche Protokollierung</string>
+    <string name="diagnostics_verbose_description">Ergänzt detaillierte Update-Prüfereignisse. Grundlegende Betriebsereignisse werden immer lokal gespeichert.</string>
+    <string name="diagnostics_privacy_description">Das Protokoll enthält Ereignistypen, Zeiten, Größen, Versionen und Fehlerklassen. Es enthält keine Abo-Links, Konto-IDs, Netzwerknamen oder Verkehrsinhalte.</string>
+    <string name="diagnostics_export_title">Diagnoseprotokoll exportieren</string>
+    <string name="diagnostics_export_description">Öffnet das System-Freigabemenü. Das Protokoll verlässt das Gerät nur, wenn du auswählst, wohin es gesendet wird.</string>
+    <string name="diagnostics_export_action">Protokoll exportieren</string>
+    <string name="diagnostics_export_failed">Export des Diagnoseprotokolls fehlgeschlagen</string>
+    <string name="diagnostics_share_title">Diagnoseprotokoll teilen</string>
 </resources>

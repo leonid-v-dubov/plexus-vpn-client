@@ -69,6 +69,8 @@ fun SettingsScreen(
     onSplitTunnelAppToggle: (String, Boolean) -> Unit,
     onKillSwitchEnabledChange: (Boolean) -> Unit,
     onOpenSystemVpnSettings: () -> Unit,
+    onDiagnosticsVerboseEnabledChange: (Boolean) -> Unit,
+    onExportDiagnostics: () -> Unit,
     subscriptionState: SubscriptionSettingsUiState,
     onSubscriptionEditorVisibilityChange: (Boolean) -> Unit,
     onImportSubscription: (String) -> Unit,
@@ -80,6 +82,7 @@ fun SettingsScreen(
     page: SettingsPage,
     onPageChange: (SettingsPage) -> Unit,
     versionText: String,
+    onVersionClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     when (page) {
@@ -93,10 +96,12 @@ fun SettingsScreen(
             onOpenSplitTunneling = { onPageChange(SettingsPage.SplitTunneling) },
             onOpenKillSwitch = { onPageChange(SettingsPage.KillSwitch) },
             onOpenSubscription = { onPageChange(SettingsPage.Subscription) },
+            onOpenDiagnostics = { onPageChange(SettingsPage.Diagnostics) },
             subscriptionState = subscriptionState,
             onDeleteAccount = onDeleteAccount,
             onSignOut = onSignOut,
             versionText = versionText,
+            onVersionClick = onVersionClick,
             modifier = modifier,
         )
         SettingsPage.SplitTunneling -> SplitTunnelingSettingsScreen(
@@ -128,6 +133,14 @@ fun SettingsScreen(
             onProvisionSubscription = onProvisionSubscription,
             modifier = modifier,
         )
+        SettingsPage.Diagnostics -> DiagnosticsSettingsScreen(
+            strings = strings,
+            state = state,
+            onBack = { onPageChange(SettingsPage.Home) },
+            onDiagnosticsVerboseEnabledChange = onDiagnosticsVerboseEnabledChange,
+            onExportDiagnostics = onExportDiagnostics,
+            modifier = modifier,
+        )
     }
 }
 
@@ -142,10 +155,12 @@ private fun SettingsHomeScreen(
     onOpenSplitTunneling: () -> Unit,
     onOpenKillSwitch: () -> Unit,
     onOpenSubscription: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
     subscriptionState: SubscriptionSettingsUiState,
     onDeleteAccount: () -> Unit,
     onSignOut: () -> Unit,
     versionText: String,
+    onVersionClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     SettingsScaffold(
@@ -218,6 +233,16 @@ private fun SettingsHomeScreen(
             )
         }
 
+        HomeSection(title = strings.diagnosticsTitle, caption = strings.diagnosticsCaption) {
+            IconNavigationRow(
+                icon = { Icon(Icons.Default.Share, contentDescription = null, tint = plexusSemanticColors().accentBrand, modifier = Modifier.size(20.dp)) },
+                title = strings.diagnosticsLogTitle,
+                summary = strings.diagnosticsHomeSummary,
+                enabled = true,
+                onClick = onOpenDiagnostics,
+            )
+        }
+
         HomeSection(title = strings.accountTitle, caption = strings.accountCaption) {
             IconNavigationRow(
                 icon = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = plexusSemanticColors().accentBrand, modifier = Modifier.size(20.dp)) },
@@ -242,6 +267,7 @@ private fun SettingsHomeScreen(
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
+                .clickable(onClick = onVersionClick)
                 .padding(top = 4.dp),
         )
     }
@@ -660,6 +686,45 @@ private fun KillSwitchSettingsScreen(
 }
 
 @Composable
+private fun DiagnosticsSettingsScreen(
+    strings: SettingsScreenStrings,
+    state: VpnSettingsUiState,
+    onBack: () -> Unit,
+    onDiagnosticsVerboseEnabledChange: (Boolean) -> Unit,
+    onExportDiagnostics: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    SettingsScaffold(
+        title = strings.diagnosticsTitle,
+        backContentDescription = strings.back,
+        onBack = onBack,
+        modifier = modifier,
+    ) {
+        SettingsSection(title = null) {
+            FeatureSwitchRow(
+                title = strings.diagnosticsVerboseTitle,
+                checked = state.diagnosticsVerboseEnabled,
+                enabled = true,
+                onCheckedChange = onDiagnosticsVerboseEnabledChange,
+            )
+            SettingsCaption(text = strings.diagnosticsVerboseDescription)
+        }
+        SettingsSection(title = strings.diagnosticsExportTitle) {
+            SettingsCaption(text = strings.diagnosticsPrivacyDescription)
+            SettingsCaption(text = strings.diagnosticsExportDescription)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Button(onClick = onExportDiagnostics) {
+                    Text(strings.diagnosticsExportAction)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun SettingsScaffold(
     title: String,
     backContentDescription: String,
@@ -871,6 +936,7 @@ private fun SettingsCaption(text: String, emphasis: Boolean = false) {
         color = if (emphasis) colors.warning else colors.textMuted,
         fontSize = PlexusTypography.Caption.fontSize,
         lineHeight = PlexusTypography.Caption.lineHeight,
+        textAlign = TextAlign.Justify,
     )
 }
 

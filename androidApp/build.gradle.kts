@@ -90,6 +90,10 @@ android {
         buildConfig = true
     }
 
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -130,5 +134,6 @@ dependencies {
     implementation(project(":shared:ui"))
     implementation(project(":platform-drivers"))
     implementation(project(":engines:xray"))
+    testImplementation("junit:junit:4.13.2")
     implementation(files("../engines/xray/libs/libXray.aar"))
 }
