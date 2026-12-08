@@ -169,7 +169,8 @@ do not erode those boundaries inside this repository.
 - The diagnostic log is a local-only ring buffer in private app storage. Basic
   operational events may always be written; verbose detail is opt-in from the
   Settings diagnostics page. Export is user-initiated through the system share
-  sheet — the zero-telemetry invariant means the log must never leave the
+  sheet, or as an explicitly checked attachment to a user-written feedback
+  submission — the zero-telemetry invariant means the log must never leave the
   device automatically.
 - Diagnostic entries carry event types, error classes, timings, sizes and
   versions only. They must never contain subscription URLs, endpoint UUIDs,
