@@ -1,0 +1,111 @@
+package ing.plexus.vpn.diagnostics
+
+import android.content.Context
+import java.io.File
+import java.time.Instant
+import java.util.Locale
+
+class DiagnosticLog(context: Context) {
+    private val appContext = context.applicationContext
+    private val preferences = appContext.getSharedPreferences(PreferencesName, Context.MODE_PRIVATE)
+    private val directory = File(appContext.filesDir, "diagnostics")
+    private val currentFile = File(directory, "diagnostics.log")
+    private val rotatedFile = File(directory, "diagnostics.log.1")
+
+    val verboseEnabled: Boolean
+        get() = preferences.getBoolean(KeyVerboseEnabled, false)
+
+    fun setVerboseEnabled(enabled: Boolean) {
+        if (verboseEnabled == enabled) return
+        preferences.edit().putBoolean(KeyVerboseEnabled, enabled).apply()
+        basic("diagnostics.verbose.changed", "enabled" to enabled)
+    }
+
+    fun basic(event: String, vararg fields: Pair<String, Any?>) {
+        append(verbose = false, event = event, fields = fields)
+    }
+
+    fun verbose(event: String, vararg fields: Pair<String, Any?>) {
+        append(verbose = true, event = event, fields = fields)
+    }
+
+    fun exportTo(target: File): Boolean = runCatching {
+        synchronized(WriteLock) {
+            target.parentFile?.let { parent ->
+                if (!parent.exists() && !parent.mkdirs()) return false
+            }
+            target.outputStream().buffered().use { output ->
+                output.write(ExportHeader.toByteArray(Charsets.UTF_8))
+                listOf(rotatedFile, currentFile).forEach { file ->
+                    if (file.isFile) file.inputStream().buffered().use { it.copyTo(output) }
+                }
+            }
+        }
+        true
+    }.getOrDefault(false)
+
+    fun storedBytes(): Long = synchronized(WriteLock) {
+        (if (rotatedFile.isFile) rotatedFile.length() else 0L) +
+            (if (currentFile.isFile) currentFile.length() else 0L)
+    }
+
+    private fun append(verbose: Boolean, event: String, fields: Array<out Pair<String, Any?>>) {
+        if (verbose && !verboseEnabled) return
+        runCatching {
+            val line = buildString {
+                append(Instant.now().toString())
+                append(' ')
+                append(if (verbose) "verbose" else "basic")
+                append(' ')
+                append(safeText(event))
+                fields.forEach { (key, value) ->
+                    append(' ')
+                    append(safeText(key))
+                    append('=')
+                    append(renderValue(value))
+                }
+                append('\n')
+            }.toByteArray(Charsets.UTF_8)
+            synchronized(WriteLock) {
+                if (!directory.exists() && !directory.mkdirs()) return
+                if (currentFile.exists() && currentFile.length() + line.size > MaxChunkBytes && !rotateLocked()) return
+                currentFile.appendBytes(line)
+            }
+        }
+    }
+
+    private fun rotateLocked(): Boolean {
+        if (!currentFile.exists()) return true
+        if (rotatedFile.exists() && !rotatedFile.delete()) return false
+        if (currentFile.renameTo(rotatedFile)) return true
+        return runCatching {
+            rotatedFile.writeBytes(currentFile.readBytes())
+            if (!currentFile.delete()) return false
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun renderValue(value: Any?): String = safeText(
+        when (value) {
+            null -> "null"
+            is Throwable -> value.javaClass.simpleName.ifBlank { "Throwable" }
+            is Enum<*> -> value.name.lowercase(Locale.US)
+            else -> value.toString()
+        },
+    )
+
+    private fun safeText(value: String): String = value
+        .map { character -> if (character.isLetterOrDigit() || character in "._-") character else '_' }
+        .joinToString("")
+        .take(MaxFieldChars)
+        .ifBlank { "empty" }
+
+    companion object {
+        private const val PreferencesName = "diagnostics"
+        private const val KeyVerboseEnabled = "verbose_enabled"
+        private const val MaxChunkBytes = 192 * 1024
+        private const val MaxFieldChars = 96
+        private const val ExportHeader = "# Plexus VPN diagnostic log\n# local-only sanitized operational events\n"
+        private val WriteLock = Any()
+    }
+}

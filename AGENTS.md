@@ -157,6 +157,25 @@ do not erode those boundaries inside this repository.
   the retryable failure state instead of an indefinite progress spinner.
 - The `play` flavor must never gain the update check, `REQUEST_INSTALL_PACKAGES`
   or the update provider; store distribution owns updates there.
+- Update discoveries are shared state, not tied to the path that fetched the
+  manifest: a successful in-app or service-loop check persists the newest
+  compatible version, and the service loop may post the one-per-version system
+  notification for that persisted discovery without another network fetch. The
+  shared rate limiter paces manifest fetches only; it must not gate posting an
+  already discovered update.
+
+## Diagnostics
+
+- The diagnostic log is a local-only ring buffer in private app storage. Basic
+  operational events may always be written; verbose detail is opt-in from the
+  Settings diagnostics page. Export is user-initiated through the system share
+  sheet — the zero-telemetry invariant means the log must never leave the
+  device automatically.
+- Diagnostic entries carry event types, error classes, timings, sizes and
+  versions only. They must never contain subscription URLs, endpoint UUIDs,
+  tokens, account identifiers, SSIDs, network names, user traffic or content.
+  Throwable messages are not logged; use exception classes so unexpected
+  credential-bearing messages cannot leak into exports.
 
 ## Rules
 

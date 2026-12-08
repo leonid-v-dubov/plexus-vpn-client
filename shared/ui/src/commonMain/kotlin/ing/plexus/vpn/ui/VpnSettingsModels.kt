@@ -7,6 +7,7 @@ enum class SettingsPage {
     SplitTunneling,
     KillSwitch,
     Subscription,
+    Diagnostics,
 }
 
 data class SubscriptionQuotaUiState(
@@ -62,6 +63,7 @@ data class VpnSettingsUiState(
     val splitTunnelExclusions: Set<String> = emptySet(),
     val splitTunnelApps: List<SplitTunnelAppChoice> = emptyList(),
     val killSwitchEnabled: Boolean = false,
+    val diagnosticsVerboseEnabled: Boolean = false,
     val tunnelActive: Boolean = false,
     val hardLockdownEnabled: Boolean? = null,
 )

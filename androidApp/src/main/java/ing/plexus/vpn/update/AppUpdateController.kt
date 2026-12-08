@@ -7,7 +7,9 @@ import android.net.Uri
 import android.os.Environment
 import androidx.core.content.FileProvider
 import ing.plexus.vpn.core.api.AppUpdateArtifact
+import ing.plexus.vpn.core.api.AppUpdateManifest
 import ing.plexus.vpn.core.api.AppUpdateManifestParser
+import ing.plexus.vpn.diagnostics.DiagnosticLog
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -15,6 +17,16 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+
+enum class UpdateCheckSource(val wireValue: String) {
+    InApp("in-app"),
+    ServiceLoop("service-loop"),
+    Unknown("unknown"),
+}
+
+private class UpdateHttpStatusException(val httpStatus: Int) : IOException("update host unavailable: $httpStatus")
+
+class UpdateOverallTimeoutException : IOException("overall update check timeout")
 
 /** Direct-distribution update control plane. The manifest and binaries are
  * fetched from the DNS-only machine hosts, never through the Cloudflare-facing
@@ -57,30 +69,123 @@ class AppUpdateController(private val context: Context) {
         val totalBytes: Long,
     )
 
+    private data class FetchResponse(
+        val statusCode: Int,
+        val body: String,
+        val byteCount: Int,
+    )
+
     private val preferences = context.getSharedPreferences(PreferencesName, Context.MODE_PRIVATE)
     private val downloadManager: DownloadManager? = context.getSystemService(DownloadManager::class.java)
 
-    fun checkForUpdate(currentVersionCode: Int, supportedAbis: List<String>): Update? {
+    fun checkForUpdate(
+        currentVersionCode: Int,
+        supportedAbis: List<String>,
+        diagnosticLog: DiagnosticLog? = null,
+        source: UpdateCheckSource = UpdateCheckSource.Unknown,
+        throwIfCancelled: () -> Unit = {},
+        overallDeadlineMs: Long? = null,
+    ): Update? {
         var lastFailure: IOException? = null
         UpdateHosts.forEach { host ->
+            throwIfPastDeadline(overallDeadlineMs, throwIfCancelled)
+            val hostLabel = hostLabel(host)
+            val startedAtNanos = System.nanoTime()
+            diagnosticLog?.verbose(
+                "update.fetch.start",
+                "source" to source.wireValue,
+                "host" to hostLabel,
+            )
             try {
-                val body = fetch(host + ManifestPath)
-                val manifest = AppUpdateManifestParser.parse(body)
-                    ?: throw IOException("invalid update manifest")
-                if (manifest.versionCode <= currentVersionCode) return null
-                val (abi, artifact) = manifest.selectArtifact(supportedAbis) ?: return null
-                return Update(
+                val response = fetch(host + ManifestPath, throwIfCancelled, overallDeadlineMs)
+                diagnosticLog?.verbose(
+                    "update.fetch.finish",
+                    "source" to source.wireValue,
+                    "host" to hostLabel,
+                    "httpStatus" to response.statusCode,
+                    "bytes" to response.byteCount,
+                    "durationMs" to elapsedMs(startedAtNanos),
+                )
+                val manifest = AppUpdateManifestParser.parse(response.body)
+                if (manifest == null) {
+                    diagnosticLog?.basic(
+                        "update.manifest.invalid",
+                        "source" to source.wireValue,
+                        "host" to hostLabel,
+                    )
+                    throw IOException("invalid update manifest")
+                }
+                diagnosticLog?.verbose(
+                    "update.manifest.parsed",
+                    "source" to source.wireValue,
+                    "host" to hostLabel,
+                    "manifestVersionCode" to manifest.versionCode,
+                    "artifactCount" to manifest.artifacts.size,
+                )
+                if (manifest.versionCode <= currentVersionCode) {
+                    diagnosticLog?.verbose(
+                        "update.selection",
+                        "source" to source.wireValue,
+                        "outcome" to "up-to-date",
+                        "currentVersionCode" to currentVersionCode,
+                        "manifestVersionCode" to manifest.versionCode,
+                    )
+                    return null
+                }
+                val (abi, artifact) = manifest.selectArtifact(supportedAbis) ?: run {
+                    diagnosticLog?.verbose(
+                        "update.selection",
+                        "source" to source.wireValue,
+                        "outcome" to "no-supported-artifact",
+                        "currentVersionCode" to currentVersionCode,
+                        "manifestVersionCode" to manifest.versionCode,
+                    )
+                    return null
+                }
+                val update = Update(
                     version = manifest.version,
                     versionCode = manifest.versionCode,
                     abi = abi,
                     artifact = artifact,
                     downloadBaseUrl = host + DownloadsPath,
                 )
+                noteDiscoveredUpdate(update)
+                diagnosticLog?.basic(
+                    "update.discovered",
+                    "source" to source.wireValue,
+                    "version" to update.version,
+                    "versionCode" to update.versionCode,
+                    "abi" to update.abi,
+                    "sizeBytes" to update.artifact.sizeBytes,
+                )
+                return update
+            } catch (timeout: UpdateOverallTimeoutException) {
+                diagnosticLog?.basic(
+                    "update.fetch.timeout",
+                    "source" to source.wireValue,
+                    "host" to hostLabel,
+                    "durationMs" to elapsedMs(startedAtNanos),
+                )
+                throw timeout
             } catch (failure: IOException) {
                 lastFailure = failure
+                val fields = mutableListOf<Pair<String, Any?>>(
+                    "source" to source.wireValue,
+                    "host" to hostLabel,
+                    "error" to failure,
+                    "durationMs" to elapsedMs(startedAtNanos),
+                )
+                (failure as? UpdateHttpStatusException)?.let { fields += "httpStatus" to it.httpStatus }
+                diagnosticLog?.verbose("update.fetch.failure", *fields.toTypedArray())
             }
         }
-        throw lastFailure ?: IOException("update host unavailable")
+        val failure = lastFailure ?: IOException("update host unavailable")
+        diagnosticLog?.basic(
+            "update.check.failed",
+            "source" to source.wireValue,
+            "error" to failure,
+        )
+        throw failure
     }
 
     fun startDownload(update: Update): Long {
@@ -127,6 +232,41 @@ class AppUpdateController(private val context: Context) {
             .putLong(KeyLastCheckAt, nowMs)
             .putBoolean(KeyLastCheckOk, succeeded)
             .apply()
+    }
+
+    fun discoveredUpdate(currentVersionCode: Int, supportedAbis: List<String>): Update? {
+        val version = preferences.getString(KeyDiscoveredVersion, null)
+        val versionCode = preferences.getInt(KeyDiscoveredVersionCode, -1)
+        val abi = preferences.getString(KeyDiscoveredAbi, null)
+        val fileName = preferences.getString(KeyDiscoveredFileName, null)
+        val sha256 = preferences.getString(KeyDiscoveredSha256, null)
+        val sizeBytes = preferences.getLong(KeyDiscoveredSizeBytes, -1L)
+        val downloadBaseUrl = preferences.getString(KeyDiscoveredDownloadBaseUrl, null)
+        if (version.isNullOrBlank() || version.length > 64 || versionCode <= currentVersionCode) return null
+        if (abi.isNullOrBlank() || (abi != AppUpdateManifest.UniversalAbi && abi !in supportedAbis)) return null
+        if (fileName.isNullOrBlank() || !safeFileName(fileName)) return null
+        if (sha256.isNullOrBlank() || !Sha256Pattern.matches(sha256)) return null
+        if (sizeBytes <= 0L) return null
+        if (downloadBaseUrl.isNullOrBlank() || downloadBaseUrl !in UpdateHosts.map { it + DownloadsPath }) return null
+        return Update(
+            version = version,
+            versionCode = versionCode,
+            abi = abi,
+            artifact = AppUpdateArtifact(fileName, sha256, sizeBytes),
+            downloadBaseUrl = downloadBaseUrl,
+        )
+    }
+
+    private fun noteDiscoveredUpdate(update: Update) {
+        preferences.edit()
+            .putString(KeyDiscoveredVersion, update.version)
+            .putInt(KeyDiscoveredVersionCode, update.versionCode)
+            .putString(KeyDiscoveredAbi, update.abi)
+            .putString(KeyDiscoveredFileName, update.artifact.fileName)
+            .putString(KeyDiscoveredSha256, update.artifact.sha256)
+            .putLong(KeyDiscoveredSizeBytes, update.artifact.sizeBytes)
+            .putString(KeyDiscoveredDownloadBaseUrl, update.downloadBaseUrl)
+            .commit()
     }
 
     fun storedDownload(): StoredDownload? {
@@ -194,7 +334,16 @@ class AppUpdateController(private val context: Context) {
     }
 
     fun clearStoredDownload() {
-        preferences.edit().clear().apply()
+        preferences.edit()
+            .remove(KeyDownloadId)
+            .remove(KeyVersion)
+            .remove(KeyVersionCode)
+            .remove(KeyAbi)
+            .remove(KeyFileName)
+            .remove(KeySha256)
+            .remove(KeySizeBytes)
+            .remove(KeyDownloadBaseUrl)
+            .apply()
     }
 
     fun canRequestPackageInstalls(): Boolean = context.packageManager.canRequestPackageInstalls()
@@ -207,36 +356,54 @@ class AppUpdateController(private val context: Context) {
         }
     }
 
-    private fun fetch(url: String): String {
+    private fun fetch(url: String, throwIfCancelled: () -> Unit, overallDeadlineMs: Long?): FetchResponse {
         val connection = URL(url).openConnection() as HttpURLConnection
         connection.connectTimeout = 10_000
-        connection.readTimeout = 15_000
+        connection.readTimeout = 5_000
         connection.instanceFollowRedirects = false
         connection.requestMethod = "GET"
         connection.setRequestProperty("Accept", "application/json")
         connection.setRequestProperty("User-Agent", "plexus-vpn-android/0.3")
         return try {
+            throwIfPastDeadline(overallDeadlineMs, throwIfCancelled)
             val code = connection.responseCode
-            if (code !in 200..299) throw IOException("update host unavailable: $code")
-            connection.inputStream.use { readLimited(it, MaxManifestBytes) }
+            throwIfPastDeadline(overallDeadlineMs, throwIfCancelled)
+            if (code !in 200..299) throw UpdateHttpStatusException(code)
+            val body = connection.inputStream.use { readLimited(it, MaxManifestBytes, throwIfCancelled, overallDeadlineMs) }
+            FetchResponse(code, body.decodeToString(), body.size)
         } finally {
             connection.disconnect()
         }
     }
 
-    private fun readLimited(input: InputStream, maxBytes: Int): String {
+    private fun readLimited(
+        input: InputStream,
+        maxBytes: Int,
+        throwIfCancelled: () -> Unit,
+        overallDeadlineMs: Long?,
+    ): ByteArray {
         val output = ByteArrayOutputStream()
         val buffer = ByteArray(8192)
         var total = 0
         while (true) {
+            throwIfPastDeadline(overallDeadlineMs, throwIfCancelled)
             val read = input.read(buffer)
             if (read < 0) break
             total += read
             if (total > maxBytes) throw IOException("update manifest too large")
             output.write(buffer, 0, read)
         }
-        return output.toByteArray().decodeToString()
+        return output.toByteArray()
     }
+
+    private fun throwIfPastDeadline(overallDeadlineMs: Long?, throwIfCancelled: () -> Unit) {
+        throwIfCancelled()
+        if (overallDeadlineMs != null && System.currentTimeMillis() >= overallDeadlineMs) throw UpdateOverallTimeoutException()
+    }
+
+    private fun elapsedMs(startedAtNanos: Long): Long = (System.nanoTime() - startedAtNanos) / 1_000_000L
+
+    private fun hostLabel(host: String): String = host.removePrefix("https://")
 
     private fun safeFileName(fileName: String): Boolean =
         fileName.isNotBlank() && !fileName.contains('/') && !fileName.contains('\\') && !fileName.contains("..")
@@ -253,6 +420,13 @@ class AppUpdateController(private val context: Context) {
         private const val KeyDownloadBaseUrl = "download_base_url"
         private const val KeyLastCheckAt = "last_check_at"
         private const val KeyLastCheckOk = "last_check_ok"
+        private const val KeyDiscoveredVersion = "discovered_version"
+        private const val KeyDiscoveredVersionCode = "discovered_version_code"
+        private const val KeyDiscoveredAbi = "discovered_abi"
+        private const val KeyDiscoveredFileName = "discovered_file_name"
+        private const val KeyDiscoveredSha256 = "discovered_sha256"
+        private const val KeyDiscoveredSizeBytes = "discovered_size_bytes"
+        private const val KeyDiscoveredDownloadBaseUrl = "discovered_download_base_url"
         private const val CheckSuccessIntervalMs = 60L * 60L * 1000L
         private const val CheckFailureIntervalMs = 10L * 60L * 1000L
         private const val ManifestPath = "/downloads/latest.json"
@@ -262,5 +436,6 @@ class AppUpdateController(private val context: Context) {
         private const val MaxManifestBytes = 64 * 1024
         private const val DefaultDownloadBaseUrl = "https://api.plexus.ing$DownloadsPath"
         private val UpdateHosts = listOf("https://api.plexus.ing", "https://ru.api.plexus.ing")
+        private val Sha256Pattern = Regex("[0-9a-fA-F]{64}")
     }
 }

@@ -15,8 +15,10 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
+import ing.plexus.vpn.diagnostics.DiagnosticLog
 import ing.plexus.vpn.update.AppUpdateController
 import ing.plexus.vpn.update.AppUpdateNotifier
+import ing.plexus.vpn.update.UpdateCheckSource
 import ing.plexus.vpn.BuildConfig
 import ing.plexus.vpn.R
 import ing.plexus.vpn.core.config.XrayConfigCompiler
@@ -390,14 +392,52 @@ class PlexusVpnService : VpnService() {
             // controller paces the actual network fetches, so attempting the
             // check every iteration is close to free; fire-and-forget on the
             // service scope so update detection never delays health probing.
-            if (BuildConfig.FLAVOR == "full" && updateCheckJob?.isActive != true) {
-                updateCheckJob = serviceScope.launch(Dispatchers.IO) {
-                    runCatching {
-                        AppUpdateNotifier(applicationContext).checkAndNotify(
-                            AppUpdateController(applicationContext),
-                            BuildConfig.VERSION_CODE,
-                            android.os.Build.SUPPORTED_ABIS.toList(),
-                        )
+            if (BuildConfig.FLAVOR == "full") {
+                val controller = AppUpdateController(applicationContext)
+                val notifier = AppUpdateNotifier(applicationContext)
+                val supportedAbis = android.os.Build.SUPPORTED_ABIS.toList()
+                val diagnosticLog = DiagnosticLog(applicationContext)
+                val unnotifiedDiscovery = notifier.hasUnnotifiedDiscoveredUpdate(
+                    controller,
+                    BuildConfig.VERSION_CODE,
+                    supportedAbis,
+                )
+                val updateFetchDue = controller.updateCheckDue(System.currentTimeMillis())
+                if (!unnotifiedDiscovery && !updateFetchDue) {
+                    diagnosticLog.verbose(
+                        "update.check.rate-limit",
+                        "source" to UpdateCheckSource.ServiceLoop.wireValue,
+                        "due" to false,
+                    )
+                }
+                val updateCheckWanted = unnotifiedDiscovery || updateFetchDue
+                if (updateCheckWanted && updateCheckJob?.isActive != true) {
+                    diagnosticLog.basic("update.job.start")
+                    val jobStartedAtMs = SystemClock.elapsedRealtime()
+                    updateCheckJob = serviceScope.launch(Dispatchers.IO) {
+                        var outcome = "failed"
+                        try {
+                            outcome = notifier.checkAndNotify(
+                                controller,
+                                BuildConfig.VERSION_CODE,
+                                supportedAbis,
+                                diagnosticLog,
+                            ).wireValue
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            outcome = "cancelled"
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            diagnosticLog.basic(
+                                "update.job.failure",
+                                "error" to failure,
+                            )
+                        } finally {
+                            diagnosticLog.basic(
+                                "update.job.finish",
+                                "outcome" to outcome,
+                                "durationMs" to (SystemClock.elapsedRealtime() - jobStartedAtMs),
+                            )
+                        }
                     }
                 }
             }
