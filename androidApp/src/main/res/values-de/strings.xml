@@ -29,6 +29,8 @@
     <string name="subscription_input_title">Geben Sie Ihren Plexus-Abonnementlink ein</string>
     <string name="subscription_url_label">Abonnement-URL</string>
     <string name="paste">Einfügen</string>
+    <string name="subscription_copy_url">Abo-URL kopieren</string>
+    <string name="subscription_url_copied">Abo-URL kopiert</string>
     <string name="import_subscription">Hinzufügen</string>
     <string name="importing">Wird hinzugefügt…</string>
     <string name="cancel">Abbrechen</string>
@@ -162,6 +164,7 @@
     <string name="sign_in_progress">Anmeldung…</string>
     <string name="provisioning_progress">Abo wird vorbereitet…</string>
     <string name="get_configuration">Konfiguration abrufen</string>
+    <string name="get_new_configuration">Neue Konfiguration abrufen</string>
     <string name="provision_replace_title">Aktuelles Abo ersetzen?</string>
     <string name="provision_replace_body">Das mit deinem Plexus-Konto verknüpfte VPN-Profil wird auf dem Server vorbereitet und ersetzt das aktuelle Abo auf diesem Gerät.</string>
     <string name="sign_in_or_email">oder per E-Mail</string>

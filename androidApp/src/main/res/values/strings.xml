@@ -29,6 +29,8 @@
     <string name="subscription_input_title">Enter your Plexus subscription link</string>
     <string name="subscription_url_label">Subscription URL</string>
     <string name="paste">Paste</string>
+    <string name="subscription_copy_url">Copy subscription URL</string>
+    <string name="subscription_url_copied">Subscription URL copied</string>
     <string name="import_subscription">Add subscription</string>
     <string name="importing">Adding…</string>
     <string name="cancel">Cancel</string>
@@ -162,6 +164,7 @@
     <string name="sign_in_progress">Signing in…</string>
     <string name="provisioning_progress">Preparing your subscription…</string>
     <string name="get_configuration">Get configuration</string>
+    <string name="get_new_configuration">Get new configuration</string>
     <string name="provision_replace_title">Replace the current subscription?</string>
     <string name="provision_replace_body">The VPN profile linked to your Plexus account will be prepared on the server and replace the current subscription on this device.</string>
     <string name="sign_in_or_email">or by email</string>
