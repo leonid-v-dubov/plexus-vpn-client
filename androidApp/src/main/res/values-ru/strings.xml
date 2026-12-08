@@ -190,6 +190,9 @@
     <string name="subscription_caption">Тариф</string>
     <string name="account_caption">Управление</string>
     <string name="subscription_active_pill">Активна</string>
+    <string name="update_check_started">Проверяем обновления…</string>
+    <string name="update_check_no_update">Обновлений нет</string>
+    <string name="update_check_failed">Не удалось проверить обновления</string>
     <string name="update_available_title">Доступно обновление %1$s</string>
     <string name="update_notification_channel_name">Обновления приложения</string>
     <string name="update_notification_title">Доступна версия Plexus VPN %1$s</string>

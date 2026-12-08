@@ -82,6 +82,7 @@ fun SettingsScreen(
     page: SettingsPage,
     onPageChange: (SettingsPage) -> Unit,
     versionText: String,
+    onVersionClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     when (page) {
@@ -100,6 +101,7 @@ fun SettingsScreen(
             onDeleteAccount = onDeleteAccount,
             onSignOut = onSignOut,
             versionText = versionText,
+            onVersionClick = onVersionClick,
             modifier = modifier,
         )
         SettingsPage.SplitTunneling -> SplitTunnelingSettingsScreen(
@@ -158,6 +160,7 @@ private fun SettingsHomeScreen(
     onDeleteAccount: () -> Unit,
     onSignOut: () -> Unit,
     versionText: String,
+    onVersionClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     SettingsScaffold(
@@ -264,6 +267,7 @@ private fun SettingsHomeScreen(
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
+                .clickable(onClick = onVersionClick)
                 .padding(top = 4.dp),
         )
     }

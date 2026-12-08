@@ -677,6 +677,7 @@ class MainActivity : ComponentActivity() {
                             if (page != SettingsPage.Subscription) subscriptionEditorVisible = false
                         },
                         versionText = "Plexus VPN " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")",
+                        onVersionClick = ::checkForAppUpdateManually,
                     )
                 } else {
                     MainConnectScreen(
@@ -1395,7 +1396,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun checkForAppUpdate() {
+    private fun checkForAppUpdateManually() {
+        if (!appUpdatesEnabled) return
+        if (appUpdateJob?.isActive == true) {
+            Toast.makeText(this, R.string.update_check_started, Toast.LENGTH_SHORT).show()
+            return
+        }
+        checkForAppUpdate(force = true, notifyUser = true)
+    }
+
+    private fun checkForAppUpdate(force: Boolean = false, notifyUser: Boolean = false) {
         if (!appUpdatesEnabled || appUpdateJob?.isActive == true) return
         val supportedAbis = Build.SUPPORTED_ABIS.toList()
         updateController.discoveredUpdate(BuildConfig.VERSION_CODE, supportedAbis)?.let(::presentAvailableAppUpdate)
@@ -1405,11 +1415,15 @@ class MainActivity : ComponentActivity() {
             "source" to UpdateCheckSource.InApp.wireValue,
             "due" to due,
         )
-        if (!due) return
+        if (!force && !due) return
+        if (notifyUser) {
+            Toast.makeText(this, R.string.update_check_started, Toast.LENGTH_SHORT).show()
+        }
         diagnosticLog.basic(
             "update.check.start",
             "source" to UpdateCheckSource.InApp.wireValue,
             "currentVersionCode" to BuildConfig.VERSION_CODE,
+            "manual" to force,
         )
         appUpdateJob = scope.launch {
             val startedAtMs = System.currentTimeMillis()
@@ -1427,19 +1441,30 @@ class MainActivity : ComponentActivity() {
             val update = outcome.getOrNull()
             val failure = outcome.exceptionOrNull()
             when {
-                failure != null -> diagnosticLog.basic(
-                    "update.check.failure",
-                    "source" to UpdateCheckSource.InApp.wireValue,
-                    "error" to failure,
-                    "durationMs" to (System.currentTimeMillis() - startedAtMs),
-                )
-                update != null -> presentAvailableAppUpdate(update)
-                else -> diagnosticLog.basic(
-                    "update.check.finish",
-                    "source" to UpdateCheckSource.InApp.wireValue,
-                    "outcome" to "no-update",
-                    "durationMs" to (System.currentTimeMillis() - startedAtMs),
-                )
+                failure != null -> {
+                    diagnosticLog.basic(
+                        "update.check.failure",
+                        "source" to UpdateCheckSource.InApp.wireValue,
+                        "error" to failure,
+                        "durationMs" to (System.currentTimeMillis() - startedAtMs),
+                    )
+                    if (notifyUser) Toast.makeText(this@MainActivity, R.string.update_check_failed, Toast.LENGTH_SHORT).show()
+                }
+                update != null -> {
+                    presentAvailableAppUpdate(update)
+                    if (notifyUser) {
+                        Toast.makeText(this@MainActivity, getString(R.string.update_available_title, update.version), Toast.LENGTH_LONG).show()
+                    }
+                }
+                else -> {
+                    diagnosticLog.basic(
+                        "update.check.finish",
+                        "source" to UpdateCheckSource.InApp.wireValue,
+                        "outcome" to "no-update",
+                        "durationMs" to (System.currentTimeMillis() - startedAtMs),
+                    )
+                    if (notifyUser) Toast.makeText(this@MainActivity, R.string.update_check_no_update, Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
