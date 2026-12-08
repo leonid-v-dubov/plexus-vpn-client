@@ -35,7 +35,7 @@ internal fun feedbackMultipartBody(
         ascii("\r\n")
     }
     images.forEachIndexed { index, image ->
-        val filename = image.name.replace('\\', '_').replace('"', '_').ifBlank { "screenshot-" + (index + 1) }
+        val filename = image.name.replace('\\', '_').replace('"', '_').replace(Regex("[\\r\\n]"), "_").ifBlank { "screenshot-" + (index + 1) }
         ascii("--" + boundary + "\r\n")
         ascii("Content-Disposition: form-data; name=\"files\"; filename=\"" + filename + "\"\r\n")
         ascii("Content-Type: " + image.mime + "\r\n\r\n")
