@@ -64,14 +64,7 @@ fun ConnectButton(
         ConnectionPhase.Connecting, ConnectionPhase.Reconnecting, ConnectionPhase.Selecting -> colors.success
         else -> colors.textMuted
     }
-    val litTile = when (phase) {
-        ConnectionPhase.Connected,
-        ConnectionPhase.Connecting,
-        ConnectionPhase.Reconnecting,
-        ConnectionPhase.Selecting,
-        -> true
-        else -> false
-    }
+    val litTile = phase == ConnectionPhase.Connected
     val tileSaturation by animateFloatAsState(
         targetValue = if (litTile) 1f else 0f,
         animationSpec = tween(durationMillis = if (litTile) 2000 else 500),
