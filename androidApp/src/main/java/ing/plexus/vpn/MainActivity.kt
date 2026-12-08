@@ -161,6 +161,7 @@ class MainActivity : ComponentActivity() {
     private var settingsState by mutableStateOf(VpnSettingsUiState())
     private var feedbackState by mutableStateOf(FeedbackUiState())
     private var showVpnDisclosure by mutableStateOf(false)
+    private var appUpdateDialogVisible by mutableStateOf(false)
     private var speedTestStates by mutableStateOf<Map<String, SpeedTestRowState>>(emptyMap())
     private var speedTestSizeBytes by mutableStateOf(DefaultSpeedTestBytes)
     private var pendingSpeedTestEndpointId: String? = null
@@ -798,6 +799,64 @@ class MainActivity : ComponentActivity() {
                         dismissButton = {
                             TextButton(onClick = ::dismissVpnDisclosure) {
                                 Text(stringResource(R.string.vpn_disclosure_not_now))
+                            }
+                        },
+                    )
+                }
+                val dialogUpdateState = appUpdateState
+                if (appUpdateDialogVisible && dialogUpdateState != null) {
+                    fun String.withUpdateVersion(): String = replace("%1\$s", dialogUpdateState.version)
+                    val updateDialogTitle = when (dialogUpdateState.stage) {
+                        AppUpdateStage.Available -> appUpdateStrings.availableTitle.withUpdateVersion()
+                        AppUpdateStage.Downloading -> appUpdateStrings.downloadingTitle
+                        AppUpdateStage.Verifying -> appUpdateStrings.verifyingTitle
+                        AppUpdateStage.ReadyToInstall -> if (dialogUpdateState.installPermissionRequired) {
+                            appUpdateStrings.permissionTitle
+                        } else {
+                            appUpdateStrings.readyTitle
+                        }
+                        AppUpdateStage.Failed -> appUpdateStrings.failedTitle
+                    }
+                    val updateDialogBody = when (dialogUpdateState.stage) {
+                        AppUpdateStage.Available -> appUpdateStrings.availableBody.withUpdateVersion()
+                        AppUpdateStage.Downloading -> dialogUpdateState.progressText
+                        AppUpdateStage.Verifying -> null
+                        AppUpdateStage.ReadyToInstall -> if (dialogUpdateState.installPermissionRequired) {
+                            appUpdateStrings.permissionBody
+                        } else {
+                            appUpdateStrings.readyBody.withUpdateVersion()
+                        }
+                        AppUpdateStage.Failed -> appUpdateStrings.failedBody
+                    }
+                    AlertDialog(
+                        onDismissRequest = { appUpdateDialogVisible = false },
+                        title = { Text(updateDialogTitle) },
+                        text = updateDialogBody?.takeIf { it.isNotBlank() }?.let { bodyText ->
+                            { Text(bodyText) }
+                        },
+                        confirmButton = {
+                            when (dialogUpdateState.stage) {
+                                AppUpdateStage.Available -> Button(onClick = ::onAppUpdatePrimaryClick) {
+                                    Text(appUpdateStrings.download)
+                                }
+                                AppUpdateStage.Downloading -> TextButton(onClick = {
+                                    cancelAppUpdateDownload()
+                                    appUpdateDialogVisible = false
+                                }) {
+                                    Text(appUpdateStrings.cancel)
+                                }
+                                AppUpdateStage.Verifying -> Unit
+                                AppUpdateStage.ReadyToInstall -> Button(onClick = ::onAppUpdatePrimaryClick) {
+                                    Text(if (dialogUpdateState.installPermissionRequired) appUpdateStrings.openSettings else appUpdateStrings.install)
+                                }
+                                AppUpdateStage.Failed -> Button(onClick = ::onAppUpdatePrimaryClick) {
+                                    Text(appUpdateStrings.retry)
+                                }
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { appUpdateDialogVisible = false }) {
+                                Text(stringResource(R.string.update_not_now))
                             }
                         },
                     )
@@ -1658,9 +1717,7 @@ class MainActivity : ComponentActivity() {
                 }
                 update != null -> {
                     presentAvailableAppUpdate(update)
-                    if (notifyUser) {
-                        Toast.makeText(this@MainActivity, getString(R.string.update_available_title, update.version), Toast.LENGTH_LONG).show()
-                    }
+                    if (notifyUser) appUpdateDialogVisible = true
                 }
                 else -> {
                     diagnosticLog.basic(
