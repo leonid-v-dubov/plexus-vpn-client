@@ -43,6 +43,7 @@ private val TileSize = 136.dp
 private val TileCornerRadius = 24.dp
 private val RingCornerRadius = 30.dp
 private val RingStrokeWidth = 4.dp
+private val SunnyCore = Color(0xFFFFE082)
 
 @Composable
 fun ConnectButton(
@@ -110,7 +111,7 @@ fun ConnectButton(
                     val radiusPx = RingCornerRadius.toPx()
                     val headRadius = strokeWidthPx * 1.1f
                     val haloRadius = strokeWidthPx * 5f
-                    val tailSamples = 48
+                    val tailSamples = 36
                     val tailFraction = 0.22f
                     val origin = Offset(inset, inset)
                     val glow = neonColor(ringColor)
@@ -146,7 +147,7 @@ fun ConnectButton(
                             center = head,
                         )
                         drawCircle(color = glow, radius = headRadius * 0.7f, center = head)
-                        drawCircle(color = Color.White.copy(alpha = 0.95f), radius = headRadius * 0.38f, center = head)
+                        drawCircle(color = SunnyCore, radius = headRadius * 0.38f, center = head)
                     }
                 }
             }
