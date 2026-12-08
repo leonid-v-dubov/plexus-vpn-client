@@ -241,4 +241,23 @@
     <string name="diagnostics_export_action">Protokoll exportieren</string>
     <string name="diagnostics_export_failed">Export des Diagnoseprotokolls fehlgeschlagen</string>
     <string name="diagnostics_share_title">Diagnoseprotokoll teilen</string>
+    <string name="settings_support">Support</string>
+    <string name="feedback_caption">Kontakt</string>
+    <string name="feedback_title">Feedback oder Vorschlag</string>
+    <string name="feedback_home_summary">Problem melden oder Verbesserung vorschlagen</string>
+    <string name="feedback_input_label">Was möchtest du uns mitteilen?</string>
+    <string name="feedback_input_placeholder">Beschreibe das Problem oder die Idee…</string>
+    <string name="feedback_attach_diagnostics">App-Protokolle anhängen</string>
+    <string name="feedback_attach_diagnostics_description">Enthält nur das bereinigte lokale Diagnoseprotokoll: Ereignistypen, Zeiten, Größen, Versionen und Fehlerklassen. Keine Abo-Links, Konto-IDs, Netzwerknamen oder Verkehrsinhalte.</string>
+    <string name="feedback_send">Senden</string>
+    <string name="feedback_sending">Wird gesendet…</string>
+    <string name="feedback_sent_title">Feedback gesendet</string>
+    <string name="feedback_sent_body">Danke. Deine Nachricht wurde an das Plexus-Team gesendet.</string>
+    <string name="feedback_error_network">Feedback konnte nicht gesendet werden. Prüfe die Verbindung und versuche es erneut.</string>
+    <string name="feedback_error_rate_limited">In letzter Zeit wurden zu viele Feedback-Nachrichten gesendet. Bitte versuche es später erneut.</string>
+    <string name="feedback_sign_in_required">Melde dich bei deinem Plexus-Konto an, um Feedback zu senden.</string>
+    <string name="feedback_screenshots_title">Screenshots</string>
+    <string name="feedback_screenshots_description">Füge bis zu 5 Screenshots hinzu. Sie werden nur mit dieser Feedback-Nachricht gesendet.</string>
+    <string name="feedback_add_screenshots">Screenshots hinzufügen</string>
+    <string name="feedback_remove_screenshot">Screenshot entfernen</string>
 </resources>

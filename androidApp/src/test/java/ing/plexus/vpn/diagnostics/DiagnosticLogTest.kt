@@ -33,6 +33,20 @@ class DiagnosticLogTest {
     }
 
     @Test
+    fun `in memory export carries the same sanitized log`() {
+        val context = FakeAndroidContext(temporaryFolder.newFolder())
+        val log = DiagnosticLog(context)
+
+        log.basic("memory.export")
+
+        val exported = log.exportBytes()
+        assertTrue(exported != null)
+        val text = exported!!.decodeToString()
+        assertTrue(text.contains("# Plexus VPN diagnostic log"))
+        assertTrue(text.contains("memory.export"))
+    }
+
+    @Test
     fun `ring buffer rotation bounds local storage`() {
         val context = FakeAndroidContext(temporaryFolder.newFolder())
         val log = DiagnosticLog(context)
