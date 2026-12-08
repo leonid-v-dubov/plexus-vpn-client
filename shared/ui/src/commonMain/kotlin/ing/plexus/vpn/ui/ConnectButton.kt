@@ -28,13 +28,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ing.plexus.design.PlexusTypography
 import ing.plexus.vpn.core.control.ConnectionPhase
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 private val ButtonSize = 152.dp
 private val TileSize = 136.dp
@@ -86,7 +88,7 @@ fun ConnectButton(
             Canvas(modifier = Modifier.size(ButtonSize)) {
                 val inset = strokeWidthPx / 2f
                 drawRoundRect(
-                    color = ringColor,
+                    color = if (connecting) ringColor.copy(alpha = 0.3f) else ringColor,
                     topLeft = Offset(inset, inset),
                     size = Size(size.width - strokeWidthPx, size.height - strokeWidthPx),
                     cornerRadius = CornerRadius(RingCornerRadius.toPx()),
@@ -94,27 +96,45 @@ fun ConnectButton(
                 )
             }
             if (connecting) {
-                val transition = rememberInfiniteTransition(label = "connectRing")
-                val angle by transition.animateFloat(
+                val transition = rememberInfiniteTransition(label = "connectGlow")
+                val progress by transition.animateFloat(
                     initialValue = 0f,
-                    targetValue = 360f,
-                    animationSpec = infiniteRepeatable(tween(durationMillis = 1400, easing = LinearEasing)),
-                    label = "angle",
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(tween(durationMillis = 1800, easing = LinearEasing)),
+                    label = "orbit",
                 )
                 Canvas(modifier = Modifier.size(ButtonSize)) {
                     val inset = strokeWidthPx / 2f
-                    rotate(angle) {
-                        drawRoundRect(
-                            brush = Brush.sweepGradient(
-                                colors = listOf(Color.Transparent, ringColor),
-                                center = center,
-                            ),
-                            topLeft = Offset(inset, inset),
-                            size = Size(size.width - strokeWidthPx, size.height - strokeWidthPx),
-                            cornerRadius = CornerRadius(RingCornerRadius.toPx()),
-                            style = Stroke(width = strokeWidthPx),
+                    val rectWidth = size.width - strokeWidthPx
+                    val rectHeight = size.height - strokeWidthPx
+                    val radiusPx = RingCornerRadius.toPx()
+                    val headRadius = strokeWidthPx * 1.6f
+                    val haloRadius = strokeWidthPx * 4f
+                    val tailSamples = 48
+                    val tailFraction = 0.22f
+                    val origin = Offset(inset, inset)
+                    for (i in tailSamples downTo 1) {
+                        val back = i.toFloat() / tailSamples * tailFraction
+                        val pos = roundedRectPoint(progress - back, rectWidth, rectHeight, radiusPx) + origin
+                        val fade = 1f - i.toFloat() / tailSamples
+                        drawCircle(
+                            color = ringColor.copy(alpha = fade * fade * 0.55f),
+                            radius = headRadius * (0.5f + 0.5f * fade),
+                            center = pos,
                         )
                     }
+                    val head = roundedRectPoint(progress, rectWidth, rectHeight, radiusPx) + origin
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(ringColor.copy(alpha = 0.85f), Color.Transparent),
+                            center = head,
+                            radius = haloRadius,
+                        ),
+                        radius = haloRadius,
+                        center = head,
+                    )
+                    drawCircle(color = ringColor, radius = headRadius * 0.75f, center = head)
+                    drawCircle(color = Color.White.copy(alpha = 0.9f), radius = headRadius * 0.35f, center = head)
                 }
             }
             Box(
@@ -144,4 +164,52 @@ fun ConnectButton(
             fontWeight = PlexusTypography.Button.fontWeight,
         )
     }
+}
+
+/** Point on the perimeter of a rounded rectangle at fraction [t] of the full
+ * loop, walking clockwise along the top edge first. Used by the connect glow
+ * animation to orbit the state ring. */
+private fun roundedRectPoint(t: Float, width: Float, height: Float, radius: Float): Offset {
+    val straightH = width - 2f * radius
+    val straightV = height - 2f * radius
+    val arcLen = (PI / 2.0).toFloat() * radius
+    val perimeter = 2f * straightH + 2f * straightV + 4f * arcLen
+    var d = ((t % 1f) + 1f) % 1f * perimeter
+    if (d < straightH) return Offset(radius + d, 0f)
+    d -= straightH
+    if (d < arcLen) {
+        val angle = -PI / 2.0 + d / radius
+        return Offset(
+            width - radius + (radius * cos(angle)).toFloat(),
+            radius + (radius * sin(angle)).toFloat(),
+        )
+    }
+    d -= arcLen
+    if (d < straightV) return Offset(width, radius + d)
+    d -= straightV
+    if (d < arcLen) {
+        val angle = d / radius
+        return Offset(
+            width - radius + (radius * cos(angle)).toFloat(),
+            height - radius + (radius * sin(angle)).toFloat(),
+        )
+    }
+    d -= arcLen
+    if (d < straightH) return Offset(width - radius - d, height)
+    d -= straightH
+    if (d < arcLen) {
+        val angle = PI / 2.0 + d / radius
+        return Offset(
+            radius + (radius * cos(angle)).toFloat(),
+            height - radius + (radius * sin(angle)).toFloat(),
+        )
+    }
+    d -= arcLen
+    if (d < straightV) return Offset(0f, height - radius - d)
+    d -= straightV
+    val angle = PI + d / radius
+    return Offset(
+        radius + (radius * cos(angle)).toFloat(),
+        radius + (radius * sin(angle)).toFloat(),
+    )
 }
