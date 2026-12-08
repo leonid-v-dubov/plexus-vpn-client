@@ -34,6 +34,16 @@ class VpnSettingsStore(context: Context) {
         preferences.edit().putBoolean(KeySplitTunnelEnabled, enabled).apply()
     }
 
+    fun applySplitTunnelPreset(packageNames: Set<String>) {
+        val updated = preferences.getStringSet(KeySplitTunnelExclusions, emptySet()).orEmpty().toMutableSet()
+        updated.addAll(packageNames)
+        updated.remove(ownPackageName)
+        preferences.edit()
+            .putBoolean(KeySplitTunnelEnabled, true)
+            .putStringSet(KeySplitTunnelExclusions, updated)
+            .apply()
+    }
+
     fun setSplitTunnelExcluded(packageName: String, excluded: Boolean) {
         val updated = preferences.getStringSet(KeySplitTunnelExclusions, emptySet()).orEmpty().toMutableSet()
         if (excluded) updated.add(packageName) else updated.remove(packageName)

@@ -84,7 +84,10 @@
     <string name="split_tunnel_title">Раздельное туннелирование</string>
     <string name="enable_split_tunneling">Включить раздельное туннелирование</string>
     <string name="split_tunnel_apps_title">Приложения</string>
-    <string name="split_tunnel_description">Выбранные приложения обходят VPN и используют обычную сеть.</string>
+    <string name="split_tunnel_description">Выбранные приложения обходят VPN и используют обычную сеть. Доменные правила обхода из подписки применяются автоматически; обход приложений и доменов продолжает работать даже при включённом kill switch.</string>
+    <string name="country_preset_title">Пресеты стран</string>
+    <string name="country_preset_russia">Россия</string>
+    <string name="country_preset_description">Одно нажатие исключает популярные российские банки, госуслуги, транспорт, приложения Яндекса и маркетплейсы. Текущий выбор приложений сохраняется.</string>
     <string name="split_tunnel_unsupported">Раздельное туннелирование по приложениям недоступно на этой платформе.</string>
     <string name="split_tunnel_search">Поиск приложений</string>
     <string name="split_tunnel_no_apps">Нет подходящих приложений.</string>

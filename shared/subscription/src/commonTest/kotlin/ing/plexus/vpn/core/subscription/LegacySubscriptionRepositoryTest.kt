@@ -27,7 +27,7 @@ class LegacySubscriptionRepositoryTest {
 
     @Test
     fun importFetchesParsesSelectsAndStoresSnapshot() {
-        val transport = FakeTransport(successBody("$first\n$second"))
+        val transport = FakeTransport(successBody("#plexus-bypass: ru,userapi.com\n$first\n$second"))
         val store = FakeStore()
         val repository = repository(transport, store)
 
@@ -41,6 +41,7 @@ class LegacySubscriptionRepositoryTest {
         assertEquals(1000L, snapshot.quota.totalBytes)
         assertEquals("Plexus · Pixel", snapshot.profileTitle)
         assertEquals(12, snapshot.updateIntervalHours)
+        assertEquals(listOf("ru", "userapi.com"), snapshot.bypassDomains)
         assertEquals(snapshot, store.saved)
     }
 

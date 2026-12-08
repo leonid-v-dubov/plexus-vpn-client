@@ -67,6 +67,7 @@ fun SettingsScreen(
     onLanguageChange: (PlexusLanguage) -> Unit,
     onSplitTunnelEnabledChange: (Boolean) -> Unit,
     onSplitTunnelAppToggle: (String, Boolean) -> Unit,
+    onRussiaPresetApply: () -> Unit,
     onKillSwitchEnabledChange: (Boolean) -> Unit,
     onOpenSystemVpnSettings: () -> Unit,
     onDiagnosticsVerboseEnabledChange: (Boolean) -> Unit,
@@ -111,6 +112,7 @@ fun SettingsScreen(
             onBack = { onPageChange(SettingsPage.Home) },
             onSplitTunnelEnabledChange = onSplitTunnelEnabledChange,
             onSplitTunnelAppToggle = onSplitTunnelAppToggle,
+            onRussiaPresetApply = onRussiaPresetApply,
             modifier = modifier,
         )
         SettingsPage.KillSwitch -> KillSwitchSettingsScreen(
@@ -584,6 +586,7 @@ private fun SplitTunnelingSettingsScreen(
     onBack: () -> Unit,
     onSplitTunnelEnabledChange: (Boolean) -> Unit,
     onSplitTunnelAppToggle: (String, Boolean) -> Unit,
+    onRussiaPresetApply: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     SettingsScaffold(
@@ -608,6 +611,14 @@ private fun SplitTunnelingSettingsScreen(
             )
             if (capabilities.perAppSplitTunneling && state.splitTunnelEnabled && state.tunnelActive) {
                 SettingsCaption(text = strings.splitTunnelActiveTunnelNotice, emphasis = true)
+            }
+        }
+        if (capabilities.perAppSplitTunneling) {
+            SettingsSection(title = strings.countryPresetTitle) {
+                SettingsCaption(text = strings.countryPresetDescription)
+                Button(onClick = onRussiaPresetApply, modifier = Modifier.fillMaxWidth()) {
+                    Text(strings.countryPresetRussia)
+                }
             }
         }
         if (capabilities.perAppSplitTunneling && state.splitTunnelEnabled) {

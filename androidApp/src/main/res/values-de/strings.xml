@@ -82,7 +82,10 @@
     <string name="split_tunnel_title">Split-Tunneling</string>
     <string name="enable_split_tunneling">Split-Tunneling aktivieren</string>
     <string name="split_tunnel_apps_title">Apps</string>
-    <string name="split_tunnel_description">Ausgewählte Apps umgehen das VPN und nutzen das normale Netzwerk.</string>
+    <string name="split_tunnel_description">Ausgewählte Apps umgehen das VPN und nutzen das normale Netzwerk. Domain-Umgehungen aus dem Abonnement gelten automatisch; App- und Domain-Umgehungen bleiben auch bei aktivem Kill-Switch wirksam.</string>
+    <string name="country_preset_title">Länder-Voreinstellungen</string>
+    <string name="country_preset_russia">Russland</string>
+    <string name="country_preset_description">Ein Tippen schließt verbreitete russische Banken-, Behörden-, Verkehrs-, Yandex- und Marktplatz-Apps aus. Ihre bisherige App-Auswahl bleibt erhalten.</string>
     <string name="split_tunnel_unsupported">Split-Tunneling pro App ist auf dieser Plattform nicht verfügbar.</string>
     <string name="split_tunnel_search">Apps suchen</string>
     <string name="split_tunnel_no_apps">Keine passenden Apps.</string>
