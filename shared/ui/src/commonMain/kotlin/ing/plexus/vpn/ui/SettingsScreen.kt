@@ -75,6 +75,8 @@ fun SettingsScreen(
     feedbackState: FeedbackUiState,
     onFeedbackTextChange: (String) -> Unit,
     onFeedbackAttachDiagnosticsChange: (Boolean) -> Unit,
+    onAddFeedbackScreenshots: () -> Unit,
+    onRemoveFeedbackScreenshot: (String) -> Unit,
     onSendFeedback: () -> Unit,
     subscriptionState: SubscriptionSettingsUiState,
     onSubscriptionEditorVisibilityChange: (Boolean) -> Unit,
@@ -153,6 +155,8 @@ fun SettingsScreen(
             onBack = { onPageChange(SettingsPage.Home) },
             onTextChange = onFeedbackTextChange,
             onAttachDiagnosticsChange = onFeedbackAttachDiagnosticsChange,
+            onAddScreenshots = onAddFeedbackScreenshots,
+            onRemoveScreenshot = onRemoveFeedbackScreenshot,
             onSend = onSendFeedback,
             modifier = modifier,
         )

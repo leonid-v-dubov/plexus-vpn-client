@@ -17,9 +17,16 @@ enum class FeedbackSendError {
     SignInRequired,
 }
 
+data class FeedbackScreenshotUiState(
+    val id: String,
+    val name: String,
+    val sizeBytes: Long,
+)
+
 data class FeedbackUiState(
     val text: String = "",
     val attachDiagnostics: Boolean = false,
+    val screenshots: List<FeedbackScreenshotUiState> = emptyList(),
     val authenticated: Boolean = true,
     val sending: Boolean = false,
     val sent: Boolean = false,

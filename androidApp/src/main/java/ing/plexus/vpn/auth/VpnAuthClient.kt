@@ -9,11 +9,14 @@ import java.util.UUID
 
 internal data class MultipartRequestBody(val bytes: ByteArray, val contentType: String)
 
+data class FeedbackImagePart(val name: String, val mime: String, val bytes: ByteArray)
+
 /** Multipart body for the core's VPN feedback row. The diagnostics attachment is
  * present only after an explicit user opt-in in the feedback form. */
 internal fun feedbackMultipartBody(
     text: String,
     diagnostics: ByteArray?,
+    images: List<FeedbackImagePart> = emptyList(),
     boundary: String = "----PlexusVpnFeedback" + UUID.randomUUID().toString(),
 ): MultipartRequestBody {
     val output = ByteArrayOutputStream()
@@ -29,6 +32,14 @@ internal fun feedbackMultipartBody(
         ascii("Content-Disposition: form-data; name=\"diagnostics\"; filename=\"plexus-vpn-diagnostics.txt\"\r\n")
         ascii("Content-Type: text/plain\r\n\r\n")
         output.write(diagnostics)
+        ascii("\r\n")
+    }
+    images.forEachIndexed { index, image ->
+        val filename = image.name.replace('\\', '_').replace('"', '_').ifBlank { "screenshot-" + (index + 1) }
+        ascii("--" + boundary + "\r\n")
+        ascii("Content-Disposition: form-data; name=\"files\"; filename=\"" + filename + "\"\r\n")
+        ascii("Content-Type: " + image.mime + "\r\n\r\n")
+        output.write(image.bytes)
         ascii("\r\n")
     }
     ascii("--" + boundary + "--\r\n")
@@ -141,10 +152,10 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
     /** Sends user-initiated feedback through the VPN-namespaced core row. The
      * diagnostics bytes are already sanitized by DiagnosticLog; this method only
      * transports them and never logs their content. */
-    fun submitFeedback(text: String, diagnostics: ByteArray?): FeedbackResult {
+    fun submitFeedback(text: String, diagnostics: ByteArray?, images: List<FeedbackImagePart> = emptyList()): FeedbackResult {
         ensureBearer()
         csrf()
-        val payload = feedbackMultipartBody(text, diagnostics)
+        val payload = feedbackMultipartBody(text, diagnostics, images)
         val response = requestDetailed("POST", "/vpn/feedback", payload.bytes, payload.contentType, csrf = true)
             ?: return FeedbackResult.Failed
         if (response.code in 200..299) return FeedbackResult.Success

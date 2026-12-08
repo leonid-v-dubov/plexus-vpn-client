@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -39,6 +40,7 @@ import ing.plexus.vpn.auth.AltchaSolver
 import ing.plexus.vpn.auth.EncryptedAuthStore
 import ing.plexus.vpn.auth.RegistrationScreen
 import ing.plexus.vpn.auth.SignInScreen
+import ing.plexus.vpn.auth.FeedbackImagePart
 import ing.plexus.vpn.auth.VpnAuthClient
 import ing.plexus.vpn.core.api.AppUpdateArtifact
 import ing.plexus.vpn.core.api.SubscriptionApi
@@ -74,6 +76,7 @@ import ing.plexus.vpn.ui.AppUpdateStage
 import ing.plexus.vpn.ui.AppUpdateStrings
 import ing.plexus.vpn.ui.AppUpdateUiState
 import ing.plexus.vpn.ui.ConnectScreenStrings
+import ing.plexus.vpn.ui.FeedbackScreenshotUiState
 import ing.plexus.vpn.ui.FeedbackSendError
 import ing.plexus.vpn.ui.FeedbackUiState
 import ing.plexus.vpn.ui.MainConnectScreen
@@ -175,6 +178,10 @@ class MainActivity : ComponentActivity() {
     private val notificationPermissionRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         // The result is not acted on: notifications degrade silently without
         // the permission, and the connect flow continues either way.
+    }
+
+    private val feedbackScreenshotPicker = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        addFeedbackScreenshots(uris.orEmpty())
     }
 
     private val vpnConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -525,6 +532,10 @@ class MainActivity : ComponentActivity() {
                 feedbackInputPlaceholder = stringResource(R.string.feedback_input_placeholder),
                 feedbackAttachDiagnostics = stringResource(R.string.feedback_attach_diagnostics),
                 feedbackAttachDiagnosticsDescription = stringResource(R.string.feedback_attach_diagnostics_description),
+                feedbackScreenshotsTitle = stringResource(R.string.feedback_screenshots_title),
+                feedbackScreenshotsDescription = stringResource(R.string.feedback_screenshots_description),
+                feedbackAddScreenshots = stringResource(R.string.feedback_add_screenshots),
+                feedbackRemoveScreenshot = stringResource(R.string.feedback_remove_screenshot),
                 feedbackSend = stringResource(R.string.feedback_send),
                 feedbackSending = stringResource(R.string.feedback_sending),
                 feedbackSentTitle = stringResource(R.string.feedback_sent_title),
@@ -681,6 +692,8 @@ class MainActivity : ComponentActivity() {
                         feedbackState = feedbackState.copy(authenticated = authSignedIn),
                         onFeedbackTextChange = ::setFeedbackText,
                         onFeedbackAttachDiagnosticsChange = ::setFeedbackAttachDiagnostics,
+                        onAddFeedbackScreenshots = ::pickFeedbackScreenshots,
+                        onRemoveFeedbackScreenshot = ::removeFeedbackScreenshot,
                         onSendFeedback = ::sendFeedback,
                         subscriptionState = subscriptionSettingsState,
                         onSubscriptionEditorVisibilityChange = { visible ->
@@ -1359,6 +1372,52 @@ class MainActivity : ComponentActivity() {
         feedbackState = feedbackState.copy(attachDiagnostics = enabled, error = null)
     }
 
+    private fun pickFeedbackScreenshots() {
+        if (!feedbackState.sending && feedbackState.screenshots.size < FeedbackMaxScreenshots) {
+            feedbackScreenshotPicker.launch("image/*")
+        }
+    }
+
+    private fun addFeedbackScreenshots(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        scope.launch {
+            val existing = feedbackState.screenshots.map { it.id }.toSet()
+            val available = FeedbackMaxScreenshots - feedbackState.screenshots.size
+            val additions = withContext(Dispatchers.IO) {
+                uris.filter { it.toString() !in existing }.take(available).mapNotNull { uri ->
+                    runCatching {
+                        var name = "screenshot"
+                        var size = 0L
+                        contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                            if (cursor.moveToFirst()) {
+                                cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let {
+                                    name = cursor.getString(it) ?: name
+                                }
+                                cursor.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 }?.let {
+                                    size = cursor.getLong(it)
+                                }
+                            }
+                        }
+                        val mime = contentResolver.getType(uri).orEmpty()
+                        if (!mime.startsWith("image/") || size > FeedbackMaxScreenshotBytes) null else {
+                            FeedbackScreenshotUiState(uri.toString(), name.substringAfterLast('/'), size)
+                        }
+                    }.getOrNull()
+                }
+            }
+            if (additions.isNotEmpty()) {
+                feedbackState = feedbackState.copy(screenshots = feedbackState.screenshots + additions, error = null)
+            }
+        }
+    }
+
+    private fun removeFeedbackScreenshot(id: String) {
+        feedbackState = feedbackState.copy(
+            screenshots = feedbackState.screenshots.filterNot { it.id == id },
+            error = null,
+        )
+    }
+
     private fun sendFeedback() {
         val text = feedbackState.text.trim()
         if (text.isBlank() || feedbackState.sending) return
@@ -1380,6 +1439,24 @@ class MainActivity : ComponentActivity() {
                 feedbackState = feedbackState.copy(sending = false, error = FeedbackSendError.Network)
                 return@launch
             }
+            val images = withContext(Dispatchers.IO) {
+                feedbackState.screenshots.mapNotNull { screenshot ->
+                    runCatching {
+                        val uri = Uri.parse(screenshot.id)
+                        val mime = contentResolver.getType(uri).orEmpty()
+                        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        if (!mime.startsWith("image/") || bytes == null || bytes.isEmpty() || bytes.size > FeedbackMaxScreenshotBytes) {
+                            null
+                        } else {
+                            FeedbackImagePart(screenshot.name, mime, bytes)
+                        }
+                    }.getOrNull()
+                }
+            }
+            if (images.size != feedbackState.screenshots.size) {
+                feedbackState = feedbackState.copy(sending = false, error = FeedbackSendError.Network)
+                return@launch
+            }
             val body = buildString {
                 append(text)
                 append("\n\n---\nPlexus VPN Android ")
@@ -1390,17 +1467,19 @@ class MainActivity : ComponentActivity() {
                 append(Build.VERSION.SDK_INT)
             }
             val result = withContext(Dispatchers.IO) {
-                authClient.submitFeedback(body, diagnostics)
+                authClient.submitFeedback(body, diagnostics, images)
             }
             authSignedIn = authClient.signedIn
             diagnosticLog.basic(
                 "feedback.submit.finished",
                 "result" to result.javaClass.simpleName,
                 "diagnosticsBytes" to (diagnostics?.size ?: 0),
+                "screenshots" to images.size,
             )
             feedbackState = when (result) {
                 VpnAuthClient.FeedbackResult.Success -> feedbackState.copy(
                     text = "",
+                    screenshots = emptyList(),
                     sending = false,
                     sent = true,
                     error = null,
@@ -2079,5 +2158,7 @@ class MainActivity : ComponentActivity() {
         private const val RunningUpdateStallThresholdMs = 2L * 60 * 1000
         private const val QueuedUpdateStallThresholdMs = 5L * 60 * 1000
         private const val FeedbackMaxUserChars = 3500
+        private const val FeedbackMaxScreenshots = 5
+        private const val FeedbackMaxScreenshotBytes = 8L * 1024 * 1024
     }
 }

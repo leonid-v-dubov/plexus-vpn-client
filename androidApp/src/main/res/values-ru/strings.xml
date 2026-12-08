@@ -256,4 +256,8 @@
     <string name="feedback_error_network">Не удалось отправить отзыв. Проверьте соединение и попробуйте ещё раз.</string>
     <string name="feedback_error_rate_limited">Слишком много сообщений отправлено подряд. Попробуйте позже.</string>
     <string name="feedback_sign_in_required">Войдите в аккаунт Plexus, чтобы отправить отзыв.</string>
+    <string name="feedback_screenshots_title">Скриншоты</string>
+    <string name="feedback_screenshots_description">Можно приложить до 5 скриншотов. Они отправляются только вместе с этим отзывом.</string>
+    <string name="feedback_add_screenshots">Добавить скриншоты</string>
+    <string name="feedback_remove_screenshot">Убрать скриншот</string>
 </resources>

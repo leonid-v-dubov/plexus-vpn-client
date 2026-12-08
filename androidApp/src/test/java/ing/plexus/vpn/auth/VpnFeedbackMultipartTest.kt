@@ -29,4 +29,18 @@ class VpnFeedbackMultipartTest {
         assertTrue(payload.contains("name=\"text\""))
         assertTrue(!payload.contains("name=\"diagnostics\""))
     }
+
+    @Test
+    fun `feedback multipart carries screenshots as files`() {
+        val body = feedbackMultipartBody(
+            text = "plain",
+            diagnostics = null,
+            images = listOf(FeedbackImagePart("screen.png", "image/png", byteArrayOf(1, 2))),
+            boundary = "test-boundary",
+        )
+        val payload = body.bytes.decodeToString()
+
+        assertTrue(payload.contains("Content-Disposition: form-data; name=\"files\"; filename=\"screen.png\""))
+        assertTrue(payload.contains("Content-Type: image/png"))
+    }
 }

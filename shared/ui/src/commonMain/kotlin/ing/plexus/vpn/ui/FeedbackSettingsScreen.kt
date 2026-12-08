@@ -9,8 +9,10 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,6 +28,8 @@ fun FeedbackSettingsScreen(
     onBack: () -> Unit,
     onTextChange: (String) -> Unit,
     onAttachDiagnosticsChange: (Boolean) -> Unit,
+    onAddScreenshots: () -> Unit,
+    onRemoveScreenshot: (String) -> Unit,
     onSend: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -66,6 +70,48 @@ fun FeedbackSettingsScreen(
                     minLines = 6,
                     maxLines = 10,
                 )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = strings.feedbackScreenshotsTitle,
+                        color = plexusSemanticColors().textPrimary,
+                        fontSize = PlexusTypography.BodySmall.fontSize,
+                        lineHeight = PlexusTypography.BodySmall.lineHeight,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = strings.feedbackScreenshotsDescription,
+                        color = plexusSemanticColors().textMuted,
+                        fontSize = PlexusTypography.Caption.fontSize,
+                        lineHeight = PlexusTypography.Caption.lineHeight,
+                    )
+                    state.screenshots.forEach { screenshot ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = screenshot.name,
+                                modifier = Modifier.weight(1f),
+                                color = plexusSemanticColors().textPrimary,
+                                fontSize = PlexusTypography.Caption.fontSize,
+                                lineHeight = PlexusTypography.Caption.lineHeight,
+                                maxLines = 1,
+                            )
+                            TextButton(
+                                onClick = { onRemoveScreenshot(screenshot.id) },
+                                enabled = !state.sending,
+                            ) {
+                                Text(strings.feedbackRemoveScreenshot)
+                            }
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onAddScreenshots,
+                        enabled = !state.sending && state.screenshots.size < 5,
+                    ) {
+                        Text(strings.feedbackAddScreenshots)
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

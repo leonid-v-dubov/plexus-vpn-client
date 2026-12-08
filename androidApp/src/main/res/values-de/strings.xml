@@ -252,4 +252,8 @@
     <string name="feedback_error_network">Feedback konnte nicht gesendet werden. Prüfe die Verbindung und versuche es erneut.</string>
     <string name="feedback_error_rate_limited">In letzter Zeit wurden zu viele Feedback-Nachrichten gesendet. Bitte versuche es später erneut.</string>
     <string name="feedback_sign_in_required">Melde dich bei deinem Plexus-Konto an, um Feedback zu senden.</string>
+    <string name="feedback_screenshots_title">Screenshots</string>
+    <string name="feedback_screenshots_description">Füge bis zu 5 Screenshots hinzu. Sie werden nur mit dieser Feedback-Nachricht gesendet.</string>
+    <string name="feedback_add_screenshots">Screenshots hinzufügen</string>
+    <string name="feedback_remove_screenshot">Screenshot entfernen</string>
 </resources>
