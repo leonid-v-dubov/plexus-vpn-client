@@ -225,7 +225,14 @@ class MainActivity : ComponentActivity() {
         maybeScheduleProviderBaseline()
         TunnelStateBus.listener = { serviceSnapshot ->
             mainHandler.post {
+                val phaseBeforeUpdate = snapshot.phase
                 snapshot = serviceSnapshot
+                if (phaseBeforeUpdate != ConnectionPhase.Connected && serviceSnapshot.phase == ConnectionPhase.Connected) {
+                    // The machine hosts are often unreachable without the tunnel
+                    // on restricted networks; a fresh connect is exactly when the
+                    // update path starts working, so it is the right moment to retry.
+                    checkForAppUpdate()
+                }
                 if (serviceSnapshot.phase.isTunnelActive()) cancelProviderBaselineMeasurement()
                 healthRecords = healthStore.load()
                 val pendingId = pendingSpeedTestEndpointId
@@ -717,6 +724,11 @@ class MainActivity : ComponentActivity() {
         if (installed != null && (installed.endpoints.isEmpty() || repository.refreshDue(installed))) {
             refreshSubscription()
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        checkForAppUpdate()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -1255,12 +1267,15 @@ class MainActivity : ComponentActivity() {
 
     private fun checkForAppUpdate() {
         if (!appUpdatesEnabled || appUpdateJob?.isActive == true) return
+        if (!updateController.updateCheckDue(System.currentTimeMillis())) return
         appUpdateJob = scope.launch {
-            val update = runCatching {
+            val outcome = runCatching {
                 withContext(Dispatchers.IO) {
                     updateController.checkForUpdate(BuildConfig.VERSION_CODE, Build.SUPPORTED_ABIS.toList())
                 }
-            }.getOrNull()
+            }
+            updateController.noteUpdateCheckAttempt(System.currentTimeMillis(), outcome.isSuccess)
+            val update = outcome.getOrNull()
             if (update != null) {
                 currentAppUpdate = update
                 appUpdateState = AppUpdateUiState(
