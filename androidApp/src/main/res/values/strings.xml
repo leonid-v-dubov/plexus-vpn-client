@@ -82,10 +82,14 @@
     <string name="split_tunnel_title">Split tunneling</string>
     <string name="enable_split_tunneling">Enable split tunneling</string>
     <string name="split_tunnel_apps_title">Applications</string>
-    <string name="split_tunnel_description">Selected apps bypass the VPN and use the normal network.</string>
+    <string name="split_tunnel_description">Selected apps bypass the VPN and use the normal network. Domain bypass rules from the subscription are applied automatically; app and domain bypasses stay active even when the kill switch is enabled.</string>
+    <string name="country_preset_title">Country presets</string>
+    <string name="country_preset_current">Current country — Russia</string>
+    <string name="country_preset_description">Exclude key apps of the country you are in from VPN traffic</string>
     <string name="split_tunnel_unsupported">Per-app split tunneling is not available on this platform.</string>
     <string name="split_tunnel_search">Search apps</string>
     <string name="split_tunnel_no_apps">No apps match.</string>
+    <string name="split_tunnel_only_selected">Only selected</string>
     <string name="split_tunnel_active_notice">The tunnel is active. Changes briefly restart it to apply app routes.</string>
     <plurals name="split_tunnel_selected_summary">
         <item quantity="one">%1$d app bypasses the VPN</item>

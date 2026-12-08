@@ -85,6 +85,7 @@ data class VpnSettingsUiState(
     val language: PlexusLanguage = PlexusLanguage.System,
     val splitTunnelEnabled: Boolean = false,
     val splitTunnelExclusions: Set<String> = emptySet(),
+    val countryPresetEnabled: Boolean = false,
     val splitTunnelApps: List<SplitTunnelAppChoice> = emptyList(),
     val killSwitchEnabled: Boolean = false,
     val diagnosticsVerboseEnabled: Boolean = false,

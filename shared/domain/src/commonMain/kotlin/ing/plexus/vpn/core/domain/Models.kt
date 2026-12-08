@@ -70,6 +70,9 @@ data class SubscriptionSnapshot(
     val quota: QuotaSnapshot = QuotaSnapshot(),
     val fetchedAtEpochSeconds: Long? = null,
     val updateIntervalHours: Int? = null,
+    /** Server-published domain atoms routed outside the tunnel. Empty means
+     * either an older server or a peer with no domain bypass configured. */
+    val bypassDomains: List<String> = emptyList(),
 )
 
 data class RoutePolicy(
