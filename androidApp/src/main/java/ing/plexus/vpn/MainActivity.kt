@@ -21,7 +21,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
@@ -29,6 +31,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.painterResource
@@ -77,6 +80,7 @@ import ing.plexus.vpn.ui.AppUpdateStage
 import ing.plexus.vpn.ui.AppUpdateStrings
 import ing.plexus.vpn.ui.AppUpdateUiState
 import ing.plexus.vpn.ui.ConnectScreenStrings
+import ing.plexus.vpn.ui.EntrySplashOverlay
 import ing.plexus.vpn.ui.CountryBypassPresets
 import ing.plexus.vpn.ui.FeedbackScreenshotUiState
 import ing.plexus.vpn.ui.FeedbackSendError
@@ -157,6 +161,7 @@ class MainActivity : ComponentActivity() {
     private var registrationSuccess by mutableStateOf(false)
     private var refreshError by mutableStateOf<SubscriptionError?>(null)
     private var settingsVisible by mutableStateOf(false)
+    private var entrySplashVisible by mutableStateOf(false)
     private var settingsPage by mutableStateOf(SettingsPage.Home)
     private var settingsState by mutableStateOf(VpnSettingsUiState())
     private var feedbackState by mutableStateOf(FeedbackUiState())
@@ -219,6 +224,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        entrySplashVisible = savedInstanceState == null
         settingsVisible = savedInstanceState?.getBoolean(StateSettingsVisible, false) ?: false
         settingsPage = savedInstanceState?.getString(StateSettingsPage)
             ?.let { runCatching { SettingsPage.valueOf(it) }.getOrNull() }
@@ -322,6 +328,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContent {
+            Box(modifier = Modifier.fillMaxSize()) {
             BackHandler(enabled = settingsVisible) {
                 if (settingsPage == SettingsPage.Home) {
                     settingsVisible = false
@@ -802,6 +809,10 @@ class MainActivity : ComponentActivity() {
                         },
                     )
                 }
+            }
+            if (entrySplashVisible) {
+                EntrySplashOverlay(tile = connectGlyph) { entrySplashVisible = false }
+            }
             }
         }
         refreshSubscriptionIfDue()
