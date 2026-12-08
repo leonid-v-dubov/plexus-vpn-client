@@ -31,7 +31,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.view.WindowInsetsControllerCompat
 import ing.plexus.vpn.api.AndroidSubscriptionTransport
+import ing.plexus.vpn.auth.AltchaSolver
 import ing.plexus.vpn.auth.EncryptedAuthStore
+import ing.plexus.vpn.auth.RegistrationScreen
 import ing.plexus.vpn.auth.SignInScreen
 import ing.plexus.vpn.auth.VpnAuthClient
 import ing.plexus.vpn.core.api.AppUpdateArtifact
@@ -128,6 +130,11 @@ class MainActivity : ComponentActivity() {
     private var authSessionExpired by mutableStateOf(false)
     private var provisionFailed by mutableStateOf(false)
     private var authGoogleClientId by mutableStateOf<String?>(null)
+    private var registrationRequested by mutableStateOf(false)
+    private var registrationBusy by mutableStateOf(false)
+    private var registrationFailed by mutableStateOf(false)
+    private var registrationPolicyError by mutableStateOf(false)
+    private var registrationSuccess by mutableStateOf(false)
     private var refreshError by mutableStateOf<SubscriptionError?>(null)
     private var settingsVisible by mutableStateOf(false)
     private var settingsPage by mutableStateOf(SettingsPage.Home)
@@ -549,7 +556,16 @@ class MainActivity : ComponentActivity() {
             PlexusVpnTheme(themeMode = settingsState.themeMode) {
                 val forcedSignIn = subscription == null && (!authSignedIn || authFailed || provisionFailed)
                 val requestedSignIn = signInRequested && !authSignedIn
-                if (forcedSignIn || requestedSignIn) {
+                if ((forcedSignIn || requestedSignIn) && registrationRequested) {
+                    RegistrationScreen(
+                        busy = registrationBusy,
+                        failed = registrationFailed,
+                        passwordPolicyError = registrationPolicyError,
+                        success = registrationSuccess,
+                        onRegister = ::performRegistration,
+                        onBackToSignIn = ::closeRegistration,
+                    )
+                } else if (forcedSignIn || requestedSignIn) {
                     SignInScreen(
                         googleClientId = authGoogleClientId,
                         busy = authBusy,
@@ -561,6 +577,10 @@ class MainActivity : ComponentActivity() {
                         onGoogleToken = ::googleSignIn,
                         onGoogleFailure = { authFailed = true },
                         onRetryProvisioning = ::retryProvisioning,
+                        onCreateAccount = {
+                            authFailed = false
+                            registrationRequested = true
+                        },
                         onClose = if (requestedSignIn && !forcedSignIn) {
                             {
                                 signInRequested = false
@@ -754,6 +774,41 @@ class MainActivity : ComponentActivity() {
 
     private fun passwordSignIn(email: String, password: String) {
         authenticate { authClient.login(email, password) }
+    }
+
+    /** Registration submit: mint a fresh single-use ALTCHA proof for every attempt —
+     * a rejected payload can never be replayed — then create the account. The solve
+     * is a few hundred milliseconds of SHA-256 brute force on IO, invisible inside
+     * the network round trip. */
+    private fun performRegistration(name: String, handle: String, email: String, password: String) {
+        if (registrationBusy) return
+        registrationBusy = true
+        registrationFailed = false
+        registrationPolicyError = false
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                val challenge = authClient.altchaChallenge()
+                val proof = challenge?.let { AltchaSolver.solve(it) }
+                if (proof == null) {
+                    VpnAuthClient.RegisterResult.Failed
+                } else {
+                    authClient.register(email, password, name, handle, proof)
+                }
+            }
+            registrationBusy = false
+            when (result) {
+                is VpnAuthClient.RegisterResult.Success -> registrationSuccess = true
+                is VpnAuthClient.RegisterResult.PasswordPolicy -> registrationPolicyError = true
+                else -> registrationFailed = true
+            }
+        }
+    }
+
+    private fun closeRegistration() {
+        registrationRequested = false
+        registrationFailed = false
+        registrationPolicyError = false
+        registrationSuccess = false
     }
 
     private fun googleSignIn(idToken: String) {

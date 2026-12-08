@@ -18,6 +18,12 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
         data object Failed : ProvisionResult
     }
 
+    sealed interface RegisterResult {
+        data object Success : RegisterResult
+        data object PasswordPolicy : RegisterResult
+        data object Failed : RegisterResult
+    }
+
     private data class HttpResponse(val code: Int, val body: String?)
 
     private val hosts = listOf("https://api.plexus.ing", "https://ru.api.plexus.ing")
@@ -58,6 +64,33 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
             return ProvisionResult.Unauthorized
         }
         return ProvisionResult.Failed
+    }
+
+    fun altchaChallenge(): String? {
+        return request("GET", "/altcha/challenge", null, csrf = false)
+    }
+
+    /** Registers a new central account. The server answers 202 uniformly to avoid
+     * account enumeration, so success only means the verification email is on its
+     * way — the user still confirms the address before the first sign-in. A 400 is
+     * the correctable password-policy rejection the server deliberately runs before
+     * burning the single-use proof. */
+    fun register(email: String, password: String, name: String, handle: String, altchaPayload: String): RegisterResult {
+        csrf()
+        val body = JSONObject()
+            .put("email", email)
+            .put("password", password)
+            .put("name", name)
+            .put("handle", handle)
+            .put("altcha", altchaPayload)
+            .toString()
+        val response = requestDetailed("POST", "/auth/registration", body, csrf = true)
+            ?: return RegisterResult.Failed
+        return when {
+            response.code in 200..299 -> RegisterResult.Success
+            response.code == 400 -> RegisterResult.PasswordPolicy
+            else -> RegisterResult.Failed
+        }
     }
 
     fun logout() {

@@ -204,4 +204,17 @@
     <string name="update_permission_body">Android требует разрешение на установку обновлений. Разрешите его один раз для Plexus VPN и вернитесь сюда.</string>
     <string name="update_permission_action">Открыть настройки</string>
     <string name="reserve_transport_active">Активен резервный транспорт</string>
+    <string name="registration_title">Создание аккаунта</string>
+    <string name="registration_name">Отображаемое имя (необязательно)</string>
+    <string name="registration_handle">Идентификатор (необязательно)</string>
+    <string name="registration_password_hint">Минимум 10 символов, включая букву и цифру или символ</string>
+    <string name="registration_password_repeat">Повторите пароль</string>
+    <string name="registration_password_mismatch">Пароли не совпадают</string>
+    <string name="registration_password_policy_error">Пароль не соответствует политике: минимум 10 символов, включая букву и цифру или символ.</string>
+    <string name="registration_failed">Регистрация не удалась. Проверьте соединение и попробуйте ещё раз.</string>
+    <string name="registration_progress">Создаём аккаунт…</string>
+    <string name="registration_action">Создать аккаунт</string>
+    <string name="registration_success_title">Проверьте почту</string>
+    <string name="registration_success_body">Мы отправили вам ссылку для подтверждения. Перейдите по ней, затем войдите — VPN-профиль подготовится автоматически при первом входе.</string>
+    <string name="registration_back_to_sign_in">Назад ко входу</string>
 </resources>
