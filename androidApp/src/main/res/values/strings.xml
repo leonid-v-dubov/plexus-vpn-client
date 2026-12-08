@@ -200,4 +200,20 @@
     <string name="update_permission_body">Android requires permission to install app updates. Allow it once for Plexus VPN, then return here.</string>
     <string name="update_permission_action">Open settings</string>
     <string name="reserve_transport_active">Reserve transport active</string>
+    <string name="registration_title">Create your account</string>
+    <string name="registration_name">Display name (optional)</string>
+    <string name="registration_handle">Handle (optional)</string>
+    <string name="registration_password_hint_template">%1$s, with %2$s and %3$s</string>
+    <string name="registration_password_hint_length">At least 10 characters</string>
+    <string name="registration_password_hint_letter">a letter</string>
+    <string name="registration_password_hint_nonletter">a digit or symbol</string>
+    <string name="registration_password_repeat">Repeat password</string>
+    <string name="registration_password_mismatch">Passwords do not match</string>
+    <string name="registration_password_policy_error">The password does not meet the policy: at least 10 characters, with a letter and a digit or symbol.</string>
+    <string name="registration_failed">Registration failed. Check the connection and try again.</string>
+    <string name="registration_progress">Creating your account…</string>
+    <string name="registration_action">Create account</string>
+    <string name="registration_success_title">Check your email</string>
+    <string name="registration_success_body">We sent a verification link to your address. Confirm it, then sign in — the VPN profile is prepared automatically on your first sign-in.</string>
+    <string name="registration_back_to_sign_in">Back to sign in</string>
 </resources>

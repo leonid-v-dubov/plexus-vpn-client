@@ -69,48 +69,6 @@ import ing.plexus.vpn.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-// Auth screen palette — the dark first-run scene, independent of the app theme.
-private val BgScreen = Color(0xFF0B0D14)
-private val BgSurface = Color(0xFF141722)
-private val BorderSubtle = Color(0x1AFFFFFF)
-private val TextPrimary = Color(0xFFF3F4F6)
-private val TextSecondary = Color(0xFF9CA3AF)
-private val TextMuted = Color(0xFF6B7280)
-private val Accent = Color(0xFFF59E0B)
-private val AccentText = Color(0xFF090A0F)
-private val DisabledBg = Color(0xFF232736)
-private val ErrorRed = Color(0xFFEF4444)
-private val PillGreen = Color(0xFF34D399)
-private val PillDot = Color(0xFF10B981)
-
-@Composable
-private fun AuthBackdrop(content: @Composable () -> Unit) {
-    Box(modifier = Modifier.fillMaxSize().background(BgScreen)) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawRect(
-                Brush.radialGradient(
-                    colors = listOf(Color(0x24F59E0B), Color.Transparent),
-                    center = Offset(size.width / 2f, 0f),
-                    radius = size.height * 0.48f,
-                ),
-            )
-            val step = 36.dp.toPx()
-            val line = Color(0x06FFFFFF)
-            var x = 0f
-            while (x < size.width) {
-                drawLine(line, Offset(x, 0f), Offset(x, size.height), 1f)
-                x += step
-            }
-            var y = 0f
-            while (y < size.height) {
-                drawLine(line, Offset(0f, y), Offset(size.width, y), 1f)
-                y += step
-            }
-        }
-        content()
-    }
-}
-
 @Composable
 fun SignInScreen(
     googleClientId: String?,
@@ -123,6 +81,7 @@ fun SignInScreen(
     onGoogleToken: (String) -> Unit,
     onGoogleFailure: () -> Unit,
     onRetryProvisioning: () -> Unit,
+    onCreateAccount: () -> Unit,
     onClose: (() -> Unit)? = null,
 ) {
     var email by remember { mutableStateOf("") }
@@ -142,7 +101,7 @@ fun SignInScreen(
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = stringResource(R.string.back),
-                    tint = TextSecondary,
+                    tint = AuthTextSecondary,
                 )
             }
         }
@@ -166,7 +125,7 @@ fun SignInScreen(
                 stringResource(R.string.sign_in_title),
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
-                color = TextPrimary,
+                color = AuthTextPrimary,
                 letterSpacing = (-0.5).sp,
                 textAlign = TextAlign.Center,
             )
@@ -179,13 +138,13 @@ fun SignInScreen(
                     .border(1.dp, Color(0x4010B981), RoundedCornerShape(999.dp))
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
-                Box(modifier = Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(PillDot))
+                Box(modifier = Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(AuthPillDot))
                 Spacer(Modifier.width(6.dp))
                 Text(
                     "VPN Europe · Auto-setup",
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
-                    color = PillGreen,
+                    color = AuthPillGreen,
                 )
             }
             Spacer(Modifier.height(28.dp))
@@ -193,8 +152,8 @@ fun SignInScreen(
                 Surface(
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                     shape = fieldShape,
-                    color = BgSurface,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, BorderSubtle),
+                    color = AuthBgSurface,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, AuthBorderSubtle),
                     onClick = {
                         val request = GetCredentialRequest.Builder()
                             .addCredentialOption(
@@ -229,34 +188,23 @@ fun SignInScreen(
                             tint = Color.Unspecified,
                         )
                         Spacer(Modifier.width(10.dp))
-                        Text(stringResource(R.string.sign_in_google), fontSize = 14.5.sp, color = TextPrimary)
+                        Text(stringResource(R.string.sign_in_google), fontSize = 14.5.sp, color = AuthTextPrimary)
                     }
                 }
                 Spacer(Modifier.height(20.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Box(modifier = Modifier.weight(1f).height(1.dp).background(BorderSubtle))
+                    Box(modifier = Modifier.weight(1f).height(1.dp).background(AuthBorderSubtle))
                     Text(
                         stringResource(R.string.sign_in_or_email),
                         fontSize = 12.sp,
-                        color = TextMuted,
+                        color = AuthTextMuted,
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )
-                    Box(modifier = Modifier.weight(1f).height(1.dp).background(BorderSubtle))
+                    Box(modifier = Modifier.weight(1f).height(1.dp).background(AuthBorderSubtle))
                 }
                 Spacer(Modifier.height(20.dp))
             }
-            val fieldColors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = BgSurface,
-                unfocusedContainerColor = BgSurface,
-                disabledContainerColor = BgSurface,
-                focusedBorderColor = Accent,
-                unfocusedBorderColor = BorderSubtle,
-                focusedTextColor = TextPrimary,
-                unfocusedTextColor = TextPrimary,
-                focusedLabelColor = Accent,
-                unfocusedLabelColor = TextMuted,
-                cursorColor = Accent,
-            )
+            val fieldColors = authFieldColors()
             OutlinedTextField(
                 value = email,
                 onValueChange = { email = it },
@@ -286,17 +234,17 @@ fun SignInScreen(
                             painter = painterResource(R.drawable.ic_eye),
                             contentDescription = stringResource(R.string.show_password),
                             modifier = Modifier.size(20.dp),
-                            tint = if (passwordVisible) TextPrimary else TextMuted,
+                            tint = if (passwordVisible) AuthTextPrimary else AuthTextMuted,
                         )
                     }
                 },
             )
             Spacer(Modifier.height(10.dp))
             val termsNotice = buildAnnotatedString {
-                withStyle(SpanStyle(color = TextSecondary)) {
+                withStyle(SpanStyle(color = AuthTextSecondary)) {
                     append(stringResource(R.string.sign_in_terms_notice) + " ")
                 }
-                withStyle(SpanStyle(color = Accent, fontWeight = FontWeight.Medium)) {
+                withStyle(SpanStyle(color = AuthAccent, fontWeight = FontWeight.Medium)) {
                     append(stringResource(R.string.sign_in_terms_link))
                 }
             }
@@ -313,18 +261,18 @@ fun SignInScreen(
                 Spacer(Modifier.height(12.dp))
                 Text(
                     stringResource(R.string.sign_in_session_expired),
-                    color = ErrorRed,
+                    color = AuthErrorRed,
                     fontSize = 13.5.sp,
                     textAlign = TextAlign.Center,
                 )
             }
             if (error) {
                 Spacer(Modifier.height(12.dp))
-                Text(stringResource(R.string.sign_in_failed), color = ErrorRed, fontSize = 13.5.sp)
+                Text(stringResource(R.string.sign_in_failed), color = AuthErrorRed, fontSize = 13.5.sp)
             }
             if (provisioningError) {
                 Spacer(Modifier.height(12.dp))
-                Text(stringResource(R.string.provisioning_failed), color = ErrorRed, fontSize = 13.5.sp)
+                Text(stringResource(R.string.provisioning_failed), color = AuthErrorRed, fontSize = 13.5.sp)
                 Surface(
                     onClick = onRetryProvisioning,
                     enabled = !busy,
@@ -332,7 +280,7 @@ fun SignInScreen(
                 ) {
                     Text(
                         stringResource(R.string.retry_provisioning),
-                        color = Accent,
+                        color = AuthAccent,
                         fontWeight = FontWeight.Medium,
                         fontSize = 13.5.sp,
                         modifier = Modifier.padding(8.dp),
@@ -342,11 +290,11 @@ fun SignInScreen(
             if (busy) {
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Accent, strokeWidth = 2.dp)
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = AuthAccent, strokeWidth = 2.dp)
                     Text(
                         stringResource(if (provisioning) R.string.provisioning_progress else R.string.sign_in_progress),
                         fontSize = 14.sp,
-                        color = TextSecondary,
+                        color = AuthTextSecondary,
                         modifier = Modifier.padding(start = 12.dp),
                     )
                 }
@@ -358,28 +306,26 @@ fun SignInScreen(
                 onClick = { onPasswordSignIn(email.trim(), password) },
                 shape = fieldShape,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Accent,
-                    contentColor = AccentText,
-                    disabledContainerColor = DisabledBg,
-                    disabledContentColor = TextMuted,
+                    containerColor = AuthAccent,
+                    contentColor = AuthAccentText,
+                    disabledContainerColor = AuthDisabledBg,
+                    disabledContentColor = AuthTextMuted,
                 ),
             ) {
                 Text(stringResource(R.string.sign_in_action), fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.height(22.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.sign_in_no_account), fontSize = 14.sp, color = TextSecondary)
+                Text(stringResource(R.string.sign_in_no_account), fontSize = 14.sp, color = AuthTextSecondary)
                 Spacer(Modifier.width(4.dp))
                 Surface(
-                    onClick = {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://auth.plexus.ing/")))
-                    },
+                    onClick = onCreateAccount,
                     color = Color.Transparent,
                 ) {
                     Text(
                         stringResource(R.string.create_account),
                         fontSize = 14.sp,
-                        color = Accent,
+                        color = AuthAccent,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(6.dp),
                     )
