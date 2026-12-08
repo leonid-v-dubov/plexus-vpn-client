@@ -70,7 +70,11 @@ internal fun SubscriptionSettingsRedesignScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 SubscriptionActionButton(
-                    text = if (state.provisioning) strings.provisioningInProgress else strings.getConfiguration,
+                    text = when {
+                        state.provisioning -> strings.provisioningInProgress
+                        state.installed -> strings.getNewConfiguration
+                        else -> strings.getConfiguration
+                    },
                     onClick = {
                         if (state.installed) confirmProvision = true else onProvisionSubscription()
                     },
@@ -82,21 +86,21 @@ internal fun SubscriptionSettingsRedesignScreen(
                     onClick = { onEditorVisibilityChange(true) },
                     enabled = !busy,
                 )
-            }
-            if (state.installed) {
-                // The URL is the portable credential for other clients
-                // (Windows, iOS); copying is a deliberate user export.
-                SubscriptionActionButton(
-                    text = strings.copySubscriptionUrl,
-                    onClick = onCopySubscriptionUrl,
-                    enabled = !busy,
-                )
-                SubscriptionActionButton(
-                    text = strings.deleteSubscription,
-                    onClick = { confirmDelete = true },
-                    enabled = !busy,
-                    danger = true,
-                )
+                if (state.installed) {
+                    // The URL is the portable credential for other clients
+                    // (Windows, iOS); copying is a deliberate user export.
+                    SubscriptionActionButton(
+                        text = strings.copySubscriptionUrl,
+                        onClick = onCopySubscriptionUrl,
+                        enabled = !busy,
+                    )
+                    SubscriptionActionButton(
+                        text = strings.deleteSubscription,
+                        onClick = { confirmDelete = true },
+                        enabled = !busy,
+                        danger = true,
+                    )
+                }
             }
         }
 

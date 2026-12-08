@@ -475,6 +475,7 @@ class MainActivity : ComponentActivity() {
                 copySubscriptionUrl = stringResource(R.string.subscription_copy_url),
                 importing = stringResource(R.string.importing),
                 getConfiguration = stringResource(R.string.get_configuration),
+                getNewConfiguration = stringResource(R.string.get_new_configuration),
                 provisioningInProgress = stringResource(R.string.provisioning_progress),
                 provisionReplaceTitle = stringResource(R.string.provision_replace_title),
                 provisionReplaceBody = stringResource(R.string.provision_replace_body),

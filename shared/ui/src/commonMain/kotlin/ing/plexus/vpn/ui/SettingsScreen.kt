@@ -73,6 +73,7 @@ fun SettingsScreen(
     onSubscriptionEditorVisibilityChange: (Boolean) -> Unit,
     onImportSubscription: (String) -> Unit,
     onDeleteSubscription: () -> Unit,
+    onCopySubscriptionUrl: () -> Unit,
     onProvisionSubscription: () -> Unit,
     onDeleteAccount: () -> Unit,
     onSignOut: () -> Unit,
@@ -123,6 +124,7 @@ fun SettingsScreen(
             onEditorVisibilityChange = onSubscriptionEditorVisibilityChange,
             onImportSubscription = onImportSubscription,
             onDeleteSubscription = onDeleteSubscription,
+            onCopySubscriptionUrl = onCopySubscriptionUrl,
             onProvisionSubscription = onProvisionSubscription,
             modifier = modifier,
         )
