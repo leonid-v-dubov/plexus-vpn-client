@@ -116,6 +116,7 @@ class MainActivity : ComponentActivity() {
     private var currentAppUpdate: AppUpdateController.Update? = null
     private var appUpdateJob: kotlinx.coroutines.Job? = null
     private var appUpdatePollJob: kotlinx.coroutines.Job? = null
+    private var subscriptionRefreshLoopJob: kotlinx.coroutines.Job? = null
     private var snapshot by mutableStateOf(ConnectionSnapshot())
     private var subscription by mutableStateOf<SubscriptionSnapshot?>(null)
     private var healthRecords by mutableStateOf<List<EndpointHealthRecord>>(emptyList())
@@ -547,7 +548,7 @@ class MainActivity : ComponentActivity() {
                                 label = stringResource(R.string.subscription_auto_refresh_label),
                                 value = stringResource(
                                     R.string.subscription_auto_refresh_every_hours,
-                                    currentSubscription.updateIntervalHours ?: DefaultSubscriptionUpdateHours,
+                                    LegacySubscriptionRepository.automaticRefreshIntervalHours(currentSubscription),
                                 ),
                             ),
                         )
@@ -731,15 +732,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        val installed = subscription
-        if (installed != null && (installed.endpoints.isEmpty() || repository.refreshDue(installed))) {
-            refreshSubscription()
-        }
+        refreshSubscriptionIfDue()
+        startSubscriptionRefreshLoop()
     }
 
     override fun onResume() {
         super.onResume()
         checkForAppUpdate()
+        refreshSubscriptionIfDue()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -1537,6 +1537,28 @@ class MainActivity : ComponentActivity() {
         errorMessage = null
     }
 
+    private fun startSubscriptionRefreshLoop() {
+        if (subscriptionRefreshLoopJob != null) return
+        subscriptionRefreshLoopJob = scope.launch {
+            while (isActive) {
+                delay(SubscriptionRefreshCheckIntervalMs)
+                refreshSubscriptionIfDue()
+            }
+        }
+    }
+
+    private fun refreshSubscriptionIfDue() {
+        val installed = subscription ?: return
+        if (installed.endpoints.isNotEmpty() && !repository.refreshDue(installed)) return
+        if (refreshingSubscription) return
+        val now = System.currentTimeMillis()
+        val lastAttempt = settingsStore.automaticSubscriptionRefreshAttemptAt()
+        val sinceLastAttempt = now - lastAttempt
+        if (lastAttempt > 0L && sinceLastAttempt >= 0L && sinceLastAttempt < AutomaticSubscriptionRefreshRetryMs) return
+        settingsStore.setAutomaticSubscriptionRefreshAttemptAt(now)
+        refreshSubscription()
+    }
+
     /** Throttle lane changes invalidate cached endpoint ports. A total tunnel
      * failure therefore refreshes the subscription immediately and then retries
      * with exponential backoff; a successful refresh reconnects the tunnel. */
@@ -1760,7 +1782,8 @@ class MainActivity : ComponentActivity() {
         private const val EndpointPingRefreshMs = 30_000L
         private const val StateSettingsPage = "settings_page"
         private const val StateSubscriptionEditorVisible = "subscription_editor_visible"
-        private const val DefaultSubscriptionUpdateHours = 12
+        private const val SubscriptionRefreshCheckIntervalMs = 60L * 60 * 1000
+        private const val AutomaticSubscriptionRefreshRetryMs = 6L * 60 * 60 * 1000
         private const val DebugEndpointInjectionFile = "control-plane-test-endpoint.txt"
         private const val PolicyPrefsName = "policy-prefs"
         private const val VpnDisclosureAcceptedKey = "vpn-disclosure-accepted"

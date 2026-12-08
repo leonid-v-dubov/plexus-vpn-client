@@ -112,6 +112,7 @@ object LegacySubscriptionParser {
             packetEncoding = packetEncoding,
             routeClass = routeClass(fragment, protocol, query["plexus-route"]),
             routeId = query["plexus-route"]?.lowercase(),
+            routePriority = query["plexus-prio"]?.trim()?.toIntOrNull(),
         )
     }
 

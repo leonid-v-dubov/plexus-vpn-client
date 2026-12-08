@@ -236,6 +236,40 @@ class EndpointSelectionPolicyTest {
     }
 
     @Test
+    fun explicitServerPriorityWinsBeforeTheHashTiebreak() {
+        val low = endpoint("low", EndpointRouteClass.MskRelay, title = "relay-a", routePriority = 50)
+        val high = endpoint("high", EndpointRouteClass.MskRelay, title = "relay-z", routePriority = 100)
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(low, high),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = network,
+            tiebreakSalt = "installation-2",
+        )
+
+        assertEquals(listOf(high.id, low.id), ranked.map { it.endpoint.id })
+    }
+
+    @Test
+    fun mixedServerPriorityPresenceUsesZeroAsTheAbsentBaseline() {
+        val high = endpoint("high", EndpointRouteClass.MskRelay, title = "relay-z", routePriority = 100)
+        val medium = endpoint("medium", EndpointRouteClass.MskRelay, title = "relay-y", routePriority = 50)
+        val absent = endpoint("absent", EndpointRouteClass.MskRelay, title = "relay-a")
+        val negative = endpoint("negative", EndpointRouteClass.MskRelay, title = "relay-b", routePriority = -10)
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(absent, negative, medium, high),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = network,
+            config = EndpointSelectionPolicy.Config(baseCandidates = 4),
+        )
+
+        assertEquals(listOf(high.id, medium.id, absent.id, negative.id), ranked.map { it.endpoint.id })
+    }
+
+    @Test
     fun manualReservePreferenceDoesNotOverrideAPrimaryOfTheSameExit() {
         val primary = endpoint("primary", EndpointRouteClass.Direct, title = "Finland")
         val reserve = endpoint(
@@ -275,8 +309,8 @@ class EndpointSelectionPolicyTest {
             networkKey = network,
         )
 
-        assertEquals(3, ranked.size)
-        assertEquals(reserve.id, ranked[2].endpoint.id)
+        assertEquals(4, ranked.size)
+        assertEquals(reserve.id, ranked.last().endpoint.id)
     }
 
     @Test
@@ -302,8 +336,8 @@ class EndpointSelectionPolicyTest {
             networkKey = network,
         )
 
-        assertEquals(3, ranked.size)
-        assertEquals(null, ranked.firstOrNull { it.endpoint.id == reserve.id })
+        assertEquals(4, ranked.size)
+        assertEquals(reserve.id, ranked.last().endpoint.id)
     }
 
     @Test
@@ -328,6 +362,47 @@ class EndpointSelectionPolicyTest {
 
         assertEquals(3, ranked.size, "the second decoy must not consume a candidate slot")
         assertEquals(listOf(directRu.id, relay.id, reserve.id), ranked.map { it.endpoint.id })
+    }
+
+    @Test
+    fun twoPhysicalEdgesKeepOneDirectSlotEach() {
+        val edgeA = endpoint("edge-a", EndpointRouteClass.Direct, title = "Finland", server = "edge-a.example", routeId = "reality", routePriority = 90)
+        val edgeARu = endpoint("edge-a-ru", EndpointRouteClass.Direct, title = "Finland", server = "edge-a.example", routeId = "reality-ru", routePriority = 90)
+        val edgeB = endpoint("edge-b", EndpointRouteClass.Direct, title = "Finland", server = "edge-b.example", routeId = "reality", routePriority = 100)
+        val edgeBRu = endpoint("edge-b-ru", EndpointRouteClass.Direct, title = "Finland", server = "edge-b.example", routeId = "reality-ru", routePriority = 100)
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(edgeA, edgeB, edgeARu, edgeBRu),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "wifi:test;cc=ru",
+        )
+
+        assertEquals(listOf(edgeBRu.id, edgeARu.id), ranked.map { it.endpoint.id })
+    }
+
+    @Test
+    fun twoPhysicalEdgesKeepTheRussianRelayAndReserveInsideAWidenedWindow() {
+        val edgeA = endpoint("edge-a-ru", EndpointRouteClass.Direct, title = "Finland", server = "edge-a.example", routeId = "reality-ru", routePriority = 90)
+        val edgeB = endpoint("edge-b-ru", EndpointRouteClass.Direct, title = "Finland", server = "edge-b.example", routeId = "reality-ru", routePriority = 100)
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, title = "Finland", server = "relay.example", routePriority = 50)
+        val reserve = endpoint(
+            "reserve",
+            EndpointRouteClass.XhttpFallback,
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+            server = "cdn.example",
+        )
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(edgeA, edgeB, relay, reserve),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "wifi:test;cc=ru",
+        )
+
+        assertEquals(4, ranked.size)
+        assertEquals(listOf(edgeB.id, edgeA.id, relay.id, reserve.id), ranked.map { it.endpoint.id })
     }
 
     @Test
@@ -360,6 +435,7 @@ class EndpointSelectionPolicyTest {
         server: String = "vpn.example",
         port: Int = 443,
         routeId: String? = null,
+        routePriority: Int? = null,
     ) = Endpoint(
         id = id,
         title = title,
@@ -369,5 +445,6 @@ class EndpointSelectionPolicyTest {
         uuid = "11111111-2222-3333-4444-555555555555",
         routeClass = routeClass,
         routeId = routeId,
+        routePriority = routePriority,
     )
 }

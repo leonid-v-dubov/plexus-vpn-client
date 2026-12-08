@@ -13,7 +13,7 @@ import ing.plexus.vpn.core.domain.TransportProtocol
 object EndpointSelectionPolicy {
     data class Config(
         val windowSize: Int = 10,
-        val maxCandidates: Int = 3,
+        val baseCandidates: Int = 3,
         val severeConnectFailureRate: Double = 0.30,
         val hardDownConnectFailureRate: Double = 0.50,
         val minimumAttemptsForRate: Int = 4,
@@ -122,27 +122,32 @@ object EndpointSelectionPolicy {
             }
             .sortedWith(
                 compareByDescending<ScoredEndpoint> { it.score }
+                    .thenByDescending { it.endpoint.routePriority ?: 0 }
                     .thenBy { tiebreakKey(it.endpoint.id, tiebreakSalt) }
                     .thenBy { it.endpoint.title },
             )
             .toMutableList()
         applyHysteresis(scored, currentEndpointId, preferredEndpointId, config)
         collapseDirectDecoyVariants(scored)
-        guaranteeReserveSeat(scored)
-        return scored.take(config.maxCandidates)
+        val directSlots = scored.count { it.endpoint.routeClass == EndpointRouteClass.Direct }
+        val additionalDirectSlots = (directSlots - 1).coerceAtLeast(0)
+        guaranteeReserveSeat(scored, additionalDirectSlots)
+        return scored.take(config.baseCandidates + additionalDirectSlots)
     }
 
     /** A reserve transport must be reachable within the candidate window even
      * when several same-transport primaries exist. Otherwise a long relay
      * inventory could consume the whole attempt budget before the alternate
      * transport is ever tried. The reserve may score higher naturally; this
-     * only guarantees that it is never buried below the third slot. */
-    private fun guaranteeReserveSeat(scored: MutableList<ScoredEndpoint>) {
-        if (scored.size <= 3) return
+     * only guarantees that it is never buried below the tail slot that belongs
+     * to it after independent direct slots take their own seats. */
+    private fun guaranteeReserveSeat(scored: MutableList<ScoredEndpoint>, additionalDirectSlots: Int) {
+        val reserveSeatIndex = 2 + additionalDirectSlots
+        if (scored.size <= reserveSeatIndex) return
         val reserveIndex = scored.indexOfFirst { TransportFailoverPolicy.isReserveTransport(it.endpoint) }
-        if (reserveIndex < 0 || reserveIndex <= 2 || scored[reserveIndex].assessment.hardDown) return
+        if (reserveIndex < 0 || reserveIndex <= reserveSeatIndex || scored[reserveIndex].assessment.hardDown) return
         val reserve = scored.removeAt(reserveIndex)
-        scored.add(2, reserve)
+        scored.add(reserveSeatIndex, reserve)
     }
 
     /** Reconnect hysteresis: the current endpoint keeps its place unless the

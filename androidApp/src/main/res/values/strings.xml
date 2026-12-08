@@ -46,7 +46,7 @@
     <string name="delete_subscription_confirm_body">This removes the subscription and cached endpoints from this device. An active VPN connection will be disconnected.</string>
     <string name="subscription_last_updated">Last updated: %1$s</string>
     <string name="subscription_auto_refresh_hours">Auto-refresh: every %1$d h</string>
-    <string name="subscription_auto_refresh_note">Checked when the app starts; the subscription server can override the interval.</string>
+    <string name="subscription_auto_refresh_note">Checked while the app is open and when it returns to the foreground; the subscription server can extend the interval.</string>
     <plurals name="endpoint_count">
         <item quantity="one">%1$d endpoint</item>
         <item quantity="other">%1$d endpoints</item>

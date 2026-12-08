@@ -26,7 +26,10 @@ do not erode those boundaries inside this repository.
   signs the user out locally and returns them to sign-in, while network ambiguity
   stays retryable. A total tunnel failure triggers the
   rate-limited subscription refresh loop in `MainActivity` because throttle-lane
-  changes invalidate cached endpoint ports.
+  changes invalidate cached endpoint ports. Ordinary automatic refreshes are
+  checked while the app is open and on foreground resume: successful snapshots
+  pace the next check to at least 24h (a longer server-supplied interval wins),
+  while failed automatic attempts wait 6h before retrying.
 - Subscription URLs, endpoint UUIDs and cached transport parameters are credential
   material. Only `EncryptedSubscriptionStore` may persist subscription snapshots;
   it uses a non-exportable Android Keystore AES-GCM key with randomized encryption.
@@ -56,12 +59,20 @@ do not erode those boundaries inside this repository.
   the exit only, while transport choice inside it is automatic.
 - The subscription carries two direct REALITY decoys of the same edge path
   (`reality` and `reality-ru`, differing only in SNI). They are one logical
-  direct slot: the selection policy keeps only the country-preferred decoy in
-  the candidate window (ru decoy for Russian/unknown-country networks, primary
-  decoy on known foreign networks), and the orchestrator gives the alternate
-  decoy exactly one try when the first decoy's path came up but verification
-  failed. A connect-level failure of the shared host:port skips the sibling —
-  never burn failover time on the same dead address.
+  direct slot per physical edge host:port: the selection policy keeps only the
+  country-preferred decoy in the candidate window (ru decoy for
+  Russian/unknown-country networks, primary decoy on known foreign networks),
+  and the orchestrator gives the alternate decoy exactly one try when the first
+  decoy's path came up but verification failed. A connect-level failure of the
+  shared host:port skips the sibling — never burn failover time on the same
+  dead address. Multiple physical exits may share one logical-exit title; each
+  edge keeps its own direct slot, and the candidate window widens per additional
+  edge so the relay and reserve seats are not squeezed out.
+- Subscription links may carry optional `plexus-prio=<int>` ordering metadata.
+  Higher values win only after the local health/static score and before the
+  per-installation hash tiebreak; absent or malformed values are ignored, so a
+  marker-free subscription keeps the legacy ordering exactly. Route ids and
+  priorities are cached only inside the encrypted subscription snapshot.
 - A fresh network tries the direct exit path first. Relay and reserve transports
   take over from connect-level health evidence; Wi-Fi health is scoped by hashed
   SSID plus the registered network country when Android exposes one; cellular
