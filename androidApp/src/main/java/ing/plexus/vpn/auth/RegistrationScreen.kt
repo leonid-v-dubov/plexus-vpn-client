@@ -79,7 +79,13 @@ fun RegistrationScreen(
     val context = LocalContext.current
     val fieldShape = RoundedCornerShape(14.dp)
     val passwordsMatch = passwordRepeat.isEmpty() || password == passwordRepeat
-    val formValid = email.isNotBlank() && password.length >= 10 && passwordsMatch && termsAccepted
+    // Mirrors the server-side policy exactly (min 10 chars, a letter and a
+    // non-letter) so the applicant sees the violation while typing instead of
+    // after a burned submit.
+    val passwordPolicyOk = password.length >= 10 &&
+        password.any { it.isLetter() } && password.any { !it.isLetter() }
+    val passwordPolicyViolated = password.isNotEmpty() && !passwordPolicyOk
+    val formValid = email.isNotBlank() && passwordPolicyOk && passwordsMatch && termsAccepted
 
     AuthBackdrop {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -200,6 +206,7 @@ fun RegistrationScreen(
                     enabled = !busy,
                     shape = fieldShape,
                     colors = fieldColors,
+                    isError = passwordPolicyViolated,
                     trailingIcon = {
                         IconButton(onClick = { passwordVisible = !passwordVisible }) {
                             Icon(
@@ -215,7 +222,7 @@ fun RegistrationScreen(
                 Text(
                     stringResource(R.string.registration_password_hint),
                     fontSize = 12.sp,
-                    color = AuthTextMuted,
+                    color = if (passwordPolicyViolated) AuthErrorRed else AuthTextMuted,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
