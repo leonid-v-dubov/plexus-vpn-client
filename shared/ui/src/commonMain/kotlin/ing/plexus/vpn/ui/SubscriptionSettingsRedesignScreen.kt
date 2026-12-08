@@ -46,6 +46,7 @@ internal fun SubscriptionSettingsRedesignScreen(
     onEditorVisibilityChange: (Boolean) -> Unit,
     onImportSubscription: (String) -> Unit,
     onDeleteSubscription: () -> Unit,
+    onCopySubscriptionUrl: () -> Unit,
     onProvisionSubscription: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -83,6 +84,13 @@ internal fun SubscriptionSettingsRedesignScreen(
                 )
             }
             if (state.installed) {
+                // The URL is the portable credential for other clients
+                // (Windows, iOS); copying is a deliberate user export.
+                SubscriptionActionButton(
+                    text = strings.copySubscriptionUrl,
+                    onClick = onCopySubscriptionUrl,
+                    enabled = !busy,
+                )
                 SubscriptionActionButton(
                     text = strings.deleteSubscription,
                     onClick = { confirmDelete = true },

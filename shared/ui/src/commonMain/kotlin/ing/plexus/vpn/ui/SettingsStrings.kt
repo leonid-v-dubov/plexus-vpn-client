@@ -48,6 +48,7 @@ data class SettingsScreenStrings(
     val subscriptionInputTitle: String,
     val subscriptionUrlLabel: String,
     val paste: String,
+    val copySubscriptionUrl: String,
     val importing: String,
     val getConfiguration: String,
     val provisioningInProgress: String,

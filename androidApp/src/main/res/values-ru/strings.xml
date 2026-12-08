@@ -29,6 +29,8 @@
     <string name="subscription_input_title">Введите ссылку на подписку Plexus</string>
     <string name="subscription_url_label">URL подписки</string>
     <string name="paste">Вставить</string>
+    <string name="subscription_copy_url">Скопировать URL подписки</string>
+    <string name="subscription_url_copied">URL подписки скопирован</string>
     <string name="import_subscription">Добавить подписку</string>
     <string name="importing">Добавление…</string>
     <string name="cancel">Отмена</string>

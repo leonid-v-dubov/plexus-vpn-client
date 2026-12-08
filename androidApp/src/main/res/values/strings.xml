@@ -29,6 +29,8 @@
     <string name="subscription_input_title">Enter your Plexus subscription link</string>
     <string name="subscription_url_label">Subscription URL</string>
     <string name="paste">Paste</string>
+    <string name="subscription_copy_url">Copy subscription URL</string>
+    <string name="subscription_url_copied">Subscription URL copied</string>
     <string name="import_subscription">Add subscription</string>
     <string name="importing">Adding…</string>
     <string name="cancel">Cancel</string>
