@@ -621,7 +621,15 @@ class MainActivity : ComponentActivity() {
                         appUpdateStrings = appUpdateStrings,
                         onAppUpdatePrimaryClick = ::onAppUpdatePrimaryClick,
                         onAppUpdateCancelClick = ::cancelAppUpdateDownload,
-                        speedTestStates = speedTestStates,
+                        speedTestStates = displayEndpoints.associate { row ->
+                            // Rows are logical exits whose representative flips to the active technical
+                            // endpoint while the measurement tunnel is up; the state key stays the
+                            // click-time endpoint id. Resolve through same-exit matching so the spinner
+                            // and live gauge survive the representative switch.
+                            row.id to (speedTestStates[row.id]
+                                ?: speedTestStates.entries.firstOrNull { (key, _) -> sameLogicalExit(key, row.id) }?.value
+                                ?: SpeedTestRowState.Idle)
+                        },
                         speedTestSizeBytes = speedTestSizeBytes,
                         speedTestSizeChoices = speedTestSizeChoices(),
                         onSpeedTestSizeChange = { speedTestSizeBytes = it },
