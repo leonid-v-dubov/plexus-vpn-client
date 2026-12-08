@@ -10,6 +10,7 @@ import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -84,6 +85,43 @@ class LegacySubscriptionRepositoryTest {
         assertTrue(removed)
         assertNull(store.saved)
         assertNull(repository.current())
+    }
+
+    @Test
+    fun automaticRefreshWaitsAtLeastTwentyFourHours() {
+        val transport = FakeTransport(successBody(first))
+        var now = 100_000L
+        val repository = LegacySubscriptionRepository(SubscriptionApi(transport), FakeStore()) { now }
+        val snapshot = SubscriptionSnapshot(
+            subscriptionUrl = url,
+            fetchedAtEpochSeconds = 100_000L - 23L * 3600L,
+            updateIntervalHours = 12,
+        )
+
+        assertFalse(repository.refreshDue(snapshot))
+        assertEquals(
+            LegacySubscriptionRepository.MinimumAutomaticRefreshIntervalHours,
+            LegacySubscriptionRepository.automaticRefreshIntervalHours(snapshot),
+        )
+
+        now += 3600L
+        assertTrue(repository.refreshDue(snapshot))
+    }
+
+    @Test
+    fun automaticRefreshHonorsLongerServerIntervals() {
+        val transport = FakeTransport(successBody(first))
+        var now = 100_000L
+        val repository = LegacySubscriptionRepository(SubscriptionApi(transport), FakeStore()) { now }
+        val snapshot = SubscriptionSnapshot(
+            subscriptionUrl = url,
+            fetchedAtEpochSeconds = 100_000L - 24L * 3600L,
+            updateIntervalHours = 48,
+        )
+
+        assertFalse(repository.refreshDue(snapshot))
+        now += 24L * 3600L
+        assertTrue(repository.refreshDue(snapshot))
     }
 
     @Test

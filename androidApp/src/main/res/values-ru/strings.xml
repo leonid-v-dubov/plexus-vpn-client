@@ -46,7 +46,7 @@
     <string name="delete_subscription_confirm_body">Подписка и сохранённые точки подключения будут удалены с этого устройства. Активное VPN-подключение будет отключено.</string>
     <string name="subscription_last_updated">Обновлено: %1$s</string>
     <string name="subscription_auto_refresh_hours">Автообновление: каждые %1$d ч</string>
-    <string name="subscription_auto_refresh_note">Проверяется при запуске приложения; сервер подписки может менять интервал.</string>
+    <string name="subscription_auto_refresh_note">Проверяется, пока приложение открыто, и при возвращении на передний план; сервер подписки может увеличить интервал.</string>
     <plurals name="endpoint_count">
         <item quantity="one">%1$d точка подключения</item>
         <item quantity="few">%1$d точки подключения</item>

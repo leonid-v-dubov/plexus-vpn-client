@@ -125,6 +125,8 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore {
                     putNullable("hostHeader", endpoint.hostHeader)
                     putNullable("packetEncoding", endpoint.packetEncoding)
                     put("routeClass", endpoint.routeClass.name)
+                    putNullable("routeId", endpoint.routeId)
+                    put("routePriority", endpoint.routePriority ?: JSONObject.NULL)
                 })
             }
         })
@@ -158,6 +160,8 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore {
                 packetEncoding = item.optNullableString("packetEncoding"),
                 routeClass = runCatching { EndpointRouteClass.valueOf(item.optString("routeClass")) }
                     .getOrDefault(EndpointRouteClass.Unknown),
+                routeId = item.optNullableString("routeId"),
+                routePriority = item.optNullableInt("routePriority"),
             )
         }
         return SubscriptionSnapshot(
@@ -187,6 +191,9 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore {
 
     private fun JSONObject.optNullableLong(name: String): Long? =
         if (isNull(name) || !has(name)) null else optLong(name)
+
+    private fun JSONObject.optNullableInt(name: String): Int? =
+        if (isNull(name) || !has(name)) null else optInt(name)
 
     companion object {
         private const val PreferencesName = "secure_subscription_store"

@@ -46,7 +46,7 @@
     <string name="delete_subscription_confirm_body">Dadurch werden das Abonnement und die zwischengespeicherten Endpunkte von diesem Gerät entfernt. Eine aktive VPN-Verbindung wird getrennt.</string>
     <string name="subscription_last_updated">Zuletzt aktualisiert: %1$s</string>
     <string name="subscription_auto_refresh_hours">Automatische Aktualisierung: alle %1$d Std.</string>
-    <string name="subscription_auto_refresh_note">Wird beim Start der App geprüft; der Abonnementserver kann das Intervall ändern.</string>
+    <string name="subscription_auto_refresh_note">Wird geprüft, solange die App geöffnet ist, und wenn sie in den Vordergrund zurückkehrt; der Abonnementserver kann das Intervall verlängern.</string>
     <plurals name="endpoint_count">
         <item quantity="one">%1$d Endpunkt</item>
         <item quantity="other">%1$d Endpunkte</item>
