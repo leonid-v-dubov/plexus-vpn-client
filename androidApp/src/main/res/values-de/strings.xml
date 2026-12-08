@@ -192,6 +192,7 @@
     <string name="subscription_active_pill">Aktiv</string>
     <string name="update_check_started">Updates werden geprüft…</string>
     <string name="update_check_no_update">Kein Update verfügbar</string>
+    <string name="update_not_now">Nicht jetzt</string>
     <string name="update_check_failed">Update-Prüfung fehlgeschlagen</string>
     <string name="update_available_title">Update %1$s verfügbar</string>
     <string name="update_notification_channel_name">App-Updates</string>
