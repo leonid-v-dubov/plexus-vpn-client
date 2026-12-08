@@ -936,6 +936,7 @@ private fun SettingsCaption(text: String, emphasis: Boolean = false) {
         color = if (emphasis) colors.warning else colors.textMuted,
         fontSize = PlexusTypography.Caption.fontSize,
         lineHeight = PlexusTypography.Caption.lineHeight,
+        textAlign = TextAlign.Justify,
     )
 }
 
