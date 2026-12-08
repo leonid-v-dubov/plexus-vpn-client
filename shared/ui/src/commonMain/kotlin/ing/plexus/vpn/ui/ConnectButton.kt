@@ -108,33 +108,46 @@ fun ConnectButton(
                     val rectWidth = size.width - strokeWidthPx
                     val rectHeight = size.height - strokeWidthPx
                     val radiusPx = RingCornerRadius.toPx()
-                    val headRadius = strokeWidthPx * 1.6f
-                    val haloRadius = strokeWidthPx * 4f
+                    val headRadius = strokeWidthPx * 1.1f
+                    val haloRadius = strokeWidthPx * 5f
                     val tailSamples = 48
                     val tailFraction = 0.22f
                     val origin = Offset(inset, inset)
-                    for (i in tailSamples downTo 1) {
-                        val back = i.toFloat() / tailSamples * tailFraction
-                        val pos = roundedRectPoint(progress - back, rectWidth, rectHeight, radiusPx) + origin
-                        val fade = 1f - i.toFloat() / tailSamples
+                    val glow = neonColor(ringColor)
+                    for (comet in 0..1) {
+                        val headT = progress + comet * 0.5f
+                        for (i in tailSamples downTo 1) {
+                            val back = i.toFloat() / tailSamples * tailFraction
+                            val pos = roundedRectPoint(headT - back, rectWidth, rectHeight, radiusPx) + origin
+                            val fade = 1f - i.toFloat() / tailSamples
+                            drawCircle(
+                                color = glow.copy(alpha = fade * fade * 0.5f),
+                                radius = headRadius * (0.45f + 0.55f * fade),
+                                center = pos,
+                            )
+                        }
+                        val head = roundedRectPoint(headT, rectWidth, rectHeight, radiusPx) + origin
                         drawCircle(
-                            color = ringColor.copy(alpha = fade * fade * 0.55f),
-                            radius = headRadius * (0.5f + 0.5f * fade),
-                            center = pos,
-                        )
-                    }
-                    val head = roundedRectPoint(progress, rectWidth, rectHeight, radiusPx) + origin
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(ringColor.copy(alpha = 0.85f), Color.Transparent),
-                            center = head,
+                            brush = Brush.radialGradient(
+                                colors = listOf(glow.copy(alpha = 0.5f), Color.Transparent),
+                                center = head,
+                                radius = haloRadius,
+                            ),
                             radius = haloRadius,
-                        ),
-                        radius = haloRadius,
-                        center = head,
-                    )
-                    drawCircle(color = ringColor, radius = headRadius * 0.75f, center = head)
-                    drawCircle(color = Color.White.copy(alpha = 0.9f), radius = headRadius * 0.35f, center = head)
+                            center = head,
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(glow.copy(alpha = 0.95f), Color.Transparent),
+                                center = head,
+                                radius = haloRadius * 0.55f,
+                            ),
+                            radius = haloRadius * 0.55f,
+                            center = head,
+                        )
+                        drawCircle(color = glow, radius = headRadius * 0.7f, center = head)
+                        drawCircle(color = Color.White.copy(alpha = 0.95f), radius = headRadius * 0.38f, center = head)
+                    }
                 }
             }
             Box(
@@ -165,6 +178,15 @@ fun ConnectButton(
         )
     }
 }
+
+/** Brightened luminous variant of the ring color used by the connect glow:
+ * neon reads as a saturated hot light rather than a flat paint stroke. */
+private fun neonColor(color: Color): Color = Color(
+    red = color.red + (1f - color.red) * 0.2f,
+    green = color.green + (1f - color.green) * 0.2f,
+    blue = color.blue + (1f - color.blue) * 0.2f,
+    alpha = color.alpha,
+)
 
 /** Point on the perimeter of a rounded rectangle at fraction [t] of the full
  * loop, walking clockwise along the top edge first. Used by the connect glow
