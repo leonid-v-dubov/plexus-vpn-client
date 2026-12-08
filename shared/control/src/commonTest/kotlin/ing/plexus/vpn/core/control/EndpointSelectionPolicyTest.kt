@@ -270,6 +270,127 @@ class EndpointSelectionPolicyTest {
     }
 
     @Test
+    fun localThroughputDemotionWinsOverHigherServerPriority() {
+        val slow = endpoint("slow", EndpointRouteClass.MskRelay, title = "Finland", routePriority = 100)
+        val fast = endpoint("fast", EndpointRouteClass.MskRelay, title = "Finland", routePriority = 50)
+        val now = 10_000L
+        val records = listOf(throughputRecord(slow.id, network, demotedAt = now))
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(slow, fast),
+            records = records,
+            preferredEndpointId = null,
+            networkKey = network,
+            nowEpochSeconds = now,
+        )
+
+        assertEquals(listOf(fast.id, slow.id), ranked.map { it.endpoint.id })
+        assertEquals(true, ranked.first { it.endpoint.id == slow.id }.throughputDemoted)
+    }
+
+    @Test
+    fun throughputDemotionOvercomesTheStaticDirectPreference() {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland", routeId = "reality-ru")
+        val relay = endpoint("relay", EndpointRouteClass.MskRelay, title = "Finland", server = "relay.example")
+        val now = 10_000L
+        val records = listOf(throughputRecord(direct.id, "wifi:test;cc=ru", demotedAt = now))
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(direct, relay),
+            records = records,
+            preferredEndpointId = null,
+            networkKey = "wifi:test;cc=ru",
+            nowEpochSeconds = now,
+        )
+
+        assertEquals(relay.id, ranked.first().endpoint.id)
+    }
+
+    @Test
+    fun directDecoyThroughputDemotionAppliesToTheSharedEdgePath() {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland", routeId = "reality")
+        val directRu = endpoint("direct-ru", EndpointRouteClass.Direct, title = "Finland", routeId = "reality-ru")
+        val relay = endpoint("relay", EndpointRouteClass.MskRelay, title = "Finland", server = "relay.example")
+        val now = 10_000L
+        val records = listOf(throughputRecord(directRu.id, "wifi:test;cc=ru", demotedAt = now))
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(direct, directRu, relay),
+            records = records,
+            preferredEndpointId = null,
+            networkKey = "wifi:test;cc=ru",
+            nowEpochSeconds = now,
+        )
+
+        assertEquals(relay.id, ranked.first().endpoint.id)
+        assertEquals(true, ranked.first { it.endpoint.routeClass == EndpointRouteClass.Direct }.throughputDemoted)
+    }
+
+    @Test
+    fun hardConnectivityFailureOutranksThroughputDemotion() {
+        val slowButConnectable = endpoint("slow", EndpointRouteClass.MskRelay, title = "Finland", server = "slow.example")
+        val hardDown = endpoint("down", EndpointRouteClass.MskRelay, title = "Finland", server = "down.example")
+        val now = 10_000L
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { now })
+        repeat(4) {
+            health.recordConnectFailure(hardDown.id, network, ConnectFailureClass.ConnectTimeout)
+        }
+        val records = health.all() + throughputRecord(slowButConnectable.id, network, demotedAt = now)
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(hardDown, slowButConnectable),
+            records = records,
+            preferredEndpointId = null,
+            networkKey = network,
+            nowEpochSeconds = now,
+        )
+
+        assertEquals(slowButConnectable.id, ranked.first().endpoint.id)
+    }
+
+    @Test
+    fun expiredThroughputDemotionDoesNotPenalizeOrdering() {
+        val expired = endpoint("expired", EndpointRouteClass.MskRelay, title = "Finland", routePriority = 100)
+        val sibling = endpoint("sibling", EndpointRouteClass.MskRelay, title = "Finland", routePriority = 50)
+        val now = 10_000L
+        val evidence = ThroughputEvidenceConfig()
+        val records = listOf(
+            throughputRecord(
+                expired.id,
+                network,
+                demotedAt = now - evidence.evidenceTtlSeconds - 1,
+            ),
+        )
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(sibling, expired),
+            records = records,
+            preferredEndpointId = null,
+            networkKey = network,
+            nowEpochSeconds = now,
+        )
+
+        assertEquals(expired.id, ranked.first().endpoint.id)
+        assertEquals(false, ranked.first { it.endpoint.id == expired.id }.throughputDemoted)
+    }
+
+    @Test
+    fun throughputDemotionDoesNotLeakAcrossNetworks() {
+        val candidate = endpoint("candidate", EndpointRouteClass.MskRelay, title = "Finland")
+        val records = listOf(throughputRecord(candidate.id, "wifi:other;cc=ru", demotedAt = 10_000L))
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(candidate),
+            records = records,
+            preferredEndpointId = null,
+            networkKey = network,
+            nowEpochSeconds = 10_000L,
+        )
+
+        assertEquals(false, ranked.single().throughputDemoted)
+    }
+
+    @Test
     fun manualReservePreferenceDoesNotOverrideAPrimaryOfTheSameExit() {
         val primary = endpoint("primary", EndpointRouteClass.Direct, title = "Finland")
         val reserve = endpoint(
@@ -426,6 +547,16 @@ class EndpointSelectionPolicyTest {
         assertEquals(directRu.id, russian.first().endpoint.id)
         assertEquals(direct.id, foreign.first().endpoint.id)
     }
+
+    private fun throughputRecord(endpointId: String, networkKey: String, demotedAt: Long) = EndpointHealthRecord(
+        endpointId = endpointId,
+        networkKey = networkKey,
+        throughputState = EndpointThroughputState(
+            consecutivePoor = 3,
+            demoted = true,
+            demotedAtEpochSeconds = demotedAt,
+        ),
+    )
 
     private fun endpoint(
         id: String,

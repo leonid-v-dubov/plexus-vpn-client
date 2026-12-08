@@ -73,6 +73,22 @@ do not erode those boundaries inside this repository.
   per-installation hash tiebreak; absent or malformed values are ignored, so a
   marker-free subscription keeps the legacy ordering exactly. Route ids and
   priorities are cached only inside the encrypted subscription snapshot.
+- Client throughput feedback is passive evidence only: fixed 60-second
+  TrafficStats windows count only when at least 6 MiB moved through the active
+  tunnel, and explicit speedtest results are recorded once for the technical
+  endpoint that stayed active for the whole measurement. There is no active
+  probing just for throughput. Samples are scoped exactly like connectivity
+  health (hashed Wi-Fi/operator identity plus country), compare only same-exit
+  siblings on that network, and never contain server names, UUIDs or network
+  names. A sample is poor only when it is materially below a demonstrated
+  sibling reference; uniformly slow networks do not demote everything. Three
+  consecutive poor samples demote a path, three consecutive good samples
+  restore it, and demotions always expire after three days so an unused path
+  re-enters rotation for re-evaluation. Direct decoy variants sharing one
+  edge host:port share throughput demotion because they are the same outer
+  path even though they remain separate connect-level candidates. The local
+  demotion is a score penalty applied before `plexus-prio` and the stable
+  fleet hash, but it does not erase hard connectivity failure evidence.
 - A fresh network tries the direct exit path first. Relay and reserve transports
   take over from connect-level health evidence; Wi-Fi health is scoped by hashed
   SSID plus the registered network country when Android exposes one; cellular
