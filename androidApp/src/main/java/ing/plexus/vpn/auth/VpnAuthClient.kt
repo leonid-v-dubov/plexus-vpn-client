@@ -29,8 +29,13 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
     private val hosts = listOf("https://api.plexus.ing", "https://ru.api.plexus.ing")
     @Volatile private var hostIndex = 0
     @Volatile private var cookies = store.load()
+    @Volatile private var bearer: String? = store.loadBearer()
 
-    val signedIn: Boolean get() = cookies.containsKey("SESSION") || cookies.containsKey("JSESSIONID")
+    /** Signed-in means either a live session cookie or the long-lived bearer token.
+     * Sessions are capped server-side regardless of activity, so the bearer is the
+     * continuity anchor: once minted it slides with use and only dies with explicit
+     * sign-out or account disable/deletion. */
+    val signedIn: Boolean get() = bearer != null || cookies.containsKey("SESSION") || cookies.containsKey("JSESSIONID")
 
     fun googleClientId(): String? {
         val json = request("GET", "/auth/providers", null, csrf = false) ?: return null
@@ -40,16 +45,43 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
     fun login(email: String, password: String): Boolean {
         csrf()
         val body = JSONObject().put("email", email).put("password", password).toString()
-        return request("POST", "/auth/login", body, csrf = true) != null
+        if (request("POST", "/auth/login", body, csrf = true) == null) return false
+        mintBearer()
+        return true
     }
 
     fun google(idToken: String): Boolean {
         csrf()
         val body = JSONObject().put("idToken", idToken).toString()
-        return request("POST", "/auth/google", body, csrf = true) != null
+        if (request("POST", "/auth/google", body, csrf = true) == null) return false
+        mintBearer()
+        return true
+    }
+
+    /** Mints the long-lived bearer token from the live session and persists it in the
+     * encrypted store. Failure is non-fatal: the session cookie still authenticates
+     * until its server-side cap, and the next provisioning pass retries the mint. */
+    private fun mintBearer() {
+        csrf()
+        val body = request("POST", "/auth/token", "{\"label\":\"plexus-vpn-android\"}", csrf = true) ?: return
+        val token = runCatching {
+            JSONObject(body).optString("token").ifBlank { null }
+        }.getOrNull() ?: return
+        bearer = token
+        store.saveBearer(token)
+    }
+
+    /** Existing installs predate the bearer flow: a live session cookie without a
+     * stored token gets one lazily, so updating the app never strands the user at
+     * the sign-in screen when the session cap arrives. */
+    fun ensureBearer() {
+        if (bearer == null && (cookies.containsKey("SESSION") || cookies.containsKey("JSESSIONID"))) {
+            mintBearer()
+        }
     }
 
     fun provision(): ProvisionResult {
+        ensureBearer()
         csrf()
         val response = requestDetailed("POST", "/vpn/provision", "{\"aup\":true}", csrf = true)
             ?: return ProvisionResult.Failed
@@ -146,6 +178,7 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
         // api.plexus.ing and ru.api.plexus.ing are two names of the same first-party
         // machine surface; carrying the session across the mirror is deliberate.
         if (cookieHeader.isNotBlank()) connection.setRequestProperty("Cookie", cookieHeader)
+        bearer?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
         if (csrf) cookies["XSRF-TOKEN"]?.let { connection.setRequestProperty("X-XSRF-TOKEN", it) }
         if (body != null) {
             connection.doOutput = true

@@ -145,6 +145,7 @@ class MainActivity : ComponentActivity() {
     private var pendingSpeedTestEndpointId: String? = null
     private var pendingSpeedTestObservedReconnect = false
     private var pendingSpeedTestRestore: SpeedTestRestore? = null
+    private var activeSpeedTestRestore: SpeedTestRestore? = null
     private var speedTestJob: kotlinx.coroutines.Job? = null
     private var endpointPings by mutableStateOf<Map<String, Int>>(emptyMap())
     private var endpointPingJob: kotlinx.coroutines.Job? = null
@@ -239,18 +240,24 @@ class MainActivity : ComponentActivity() {
                         pendingSpeedTestRestore = null
                         runSpeedTest(pendingId, restore)
                     } else if (pendingSpeedTestObservedReconnect) {
+                        val restore = pendingSpeedTestRestore
                         pendingSpeedTestEndpointId = null
                         pendingSpeedTestObservedReconnect = false
                         pendingSpeedTestRestore = null
                         speedTestStates = speedTestStates + (pendingId to SpeedTestRowState.Failed)
+                        restoreTunnelAfterSpeedTest(restore)
                     }
                 }
                 if (serviceSnapshot.phase == ConnectionPhase.Error) {
                     pendingSpeedTestEndpointId?.let { failedId ->
+                        val restore = pendingSpeedTestRestore
                         pendingSpeedTestEndpointId = null
                         pendingSpeedTestObservedReconnect = false
                         pendingSpeedTestRestore = null
                         speedTestStates = speedTestStates + (failedId to SpeedTestRowState.Failed)
+                        // The measurement never started, but selecting its endpoint may
+                        // already have torn down the tunnel the user had — put it back.
+                        restoreTunnelAfterSpeedTest(restore)
                     }
                 }
                 settingsState = settingsState.copy(
@@ -621,6 +628,7 @@ class MainActivity : ComponentActivity() {
                             settingsPage = page
                             if (page != SettingsPage.Subscription) subscriptionEditorVisible = false
                         },
+                        versionText = "Plexus VPN " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")",
                     )
                 } else {
                     MainConnectScreen(
@@ -641,7 +649,15 @@ class MainActivity : ComponentActivity() {
                         appUpdateStrings = appUpdateStrings,
                         onAppUpdatePrimaryClick = ::onAppUpdatePrimaryClick,
                         onAppUpdateCancelClick = ::cancelAppUpdateDownload,
-                        speedTestStates = speedTestStates,
+                        speedTestStates = displayEndpoints.associate { row ->
+                            // Rows are logical exits whose representative flips to the active technical
+                            // endpoint while the measurement tunnel is up; the state key stays the
+                            // click-time endpoint id. Resolve through same-exit matching so the spinner
+                            // and live gauge survive the representative switch.
+                            row.id to (speedTestStates[row.id]
+                                ?: speedTestStates.entries.firstOrNull { (key, _) -> sameLogicalExit(key, row.id) }?.value
+                                ?: SpeedTestRowState.Idle)
+                        },
                         speedTestSizeBytes = speedTestSizeBytes,
                         speedTestSizeChoices = speedTestSizeChoices(),
                         onSpeedTestSizeChange = { speedTestSizeBytes = it },
@@ -962,12 +978,17 @@ class MainActivity : ComponentActivity() {
      *  to the target and the measurement fires once Connected — the pending arm is
      *  consumed in the snapshot listener. */
     private fun startSpeedTest(endpointId: String) {
+        // A measurement that is still pending or running owns the current tunnel
+        // state, so capturing it as the "pre-test" state would chain the wrong
+        // restore: rapid A-then-B switching must restore what the user had before
+        // measurement A, not the transient tunnel measurement A created.
+        val inheritedRestore = pendingSpeedTestRestore ?: activeSpeedTestRestore
         cancelSpeedTestMeasurement()
         val activeHere = snapshot.phase.isTunnelActive() && sameLogicalExit(snapshot.endpointId, endpointId)
         val restore = if (activeHere) {
             null
         } else {
-            SpeedTestRestore(
+            inheritedRestore ?: SpeedTestRestore(
                 tunnelWasActive = snapshot.phase.isTunnelActive(),
                 selectedEndpointId = subscription?.selectedEndpointId,
             )
@@ -994,13 +1015,15 @@ class MainActivity : ComponentActivity() {
 
     private fun runSpeedTest(endpointId: String, restore: SpeedTestRestore?) {
         speedTestJob?.cancel()
+        activeSpeedTestRestore = restore
         speedTestJob = scope.launch {
             val job = coroutineContext.job
             try {
                 val baselineMbps = currentProviderBaselineMbps()
                 speedTestStates = speedTestStates + (endpointId to SpeedTestRowState.Measuring(0f, baselineMbps = baselineMbps))
                 val result = runCatching {
-                    TunnelSpeedTester.measure(speedTestSizeBytes) { progress, liveMbps ->
+                    val warmupBytes = (speedTestSizeBytes / 4).coerceAtMost(SpeedTestWarmupCapBytes)
+                    TunnelSpeedTester.measure(speedTestSizeBytes - warmupBytes, warmupBytes = warmupBytes) { progress, liveMbps ->
                         speedTestStates = speedTestStates + (endpointId to SpeedTestRowState.Measuring(progress, liveMbps, baselineMbps))
                     }
                 }
@@ -1012,6 +1035,7 @@ class MainActivity : ComponentActivity() {
             } finally {
                 if (speedTestJob == job) {
                     speedTestJob = null
+                    activeSpeedTestRestore = null
                     restoreTunnelAfterSpeedTest(restore)
                 }
             }
@@ -1036,6 +1060,7 @@ class MainActivity : ComponentActivity() {
         pendingSpeedTestEndpointId = null
         pendingSpeedTestObservedReconnect = false
         pendingSpeedTestRestore = null
+        activeSpeedTestRestore = null
         speedTestStates = speedTestStates.mapValues { (_, state) ->
             if (state is SpeedTestRowState.Connecting || state is SpeedTestRowState.Measuring) {
                 SpeedTestRowState.Idle
@@ -1694,7 +1719,8 @@ class MainActivity : ComponentActivity() {
         private const val PolicyPrefsName = "policy-prefs"
         private const val VpnDisclosureAcceptedKey = "vpn-disclosure-accepted"
         private const val PrivacyPolicyUrl = "https://vpn.plexus.ing/datenschutz"
-        private const val DefaultSpeedTestBytes = 5L * 1024 * 1024
+        private const val DefaultSpeedTestBytes = 10L * 1024 * 1024
+        private const val SpeedTestWarmupCapBytes = 1L * 1024 * 1024
         private const val ProviderBaselineBytes = 10L * 1024 * 1024
         private const val ProviderBaselineWarmupBytes = 1L * 1024 * 1024
         private const val ProviderBaselineMaxAgeMs = 3L * 60 * 60 * 1000
