@@ -143,6 +143,7 @@ fun MainConnectScreen(
                     )
                 }
             }
+            Spacer(modifier = Modifier.height(64.dp))
             ConnectButton(
                 phase = snapshot.phase,
                 label = buttonLabel,
@@ -220,7 +221,6 @@ fun MainConnectScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(64.dp))
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
