@@ -53,7 +53,7 @@ Other deliberate Phase 1 deviations:
 cd engines/turnvk
 go test ./...
 go vet ./...
-go build ./cmd/turnvk-client ./cmd/turnvk-server ./cmd/turnvk-probe ./cmd/turnvk-downprobe
+go build ./cmd/turnvk-client ./cmd/turnvk-server ./cmd/turnvk-probe ./cmd/turnvk-downprobe ./cmd/turnvk-soak
 ```
 
 Race detector on this Windows host: a portable MinGW-w64 gcc lives at
@@ -143,6 +143,22 @@ The reported `downstream_mbps` is application payload goodput, excluding
 RTP/SRTP/TURN and IP overhead. Loss is downstream sequence loss after the
 control request was accepted; clock skew is deliberately not used for
 one-way latency.
+
+`turnvk-soak` keeps one media stream open and sends small probe frames at a
+slow cadence. Set `-rebind` high (for example `2h`) when measuring native
+TURN allocation survival; the default client rebind ladder would otherwise
+replace the allocation after 175 seconds and measure the rebind logic rather
+than VK behavior.
+
+```powershell
+go run ./cmd/turnvk-soak `
+  -turn <turn-host:port> `
+  -user <turn-username> `
+  -pass <turn-credential> `
+  -secret <terminator-secret> `
+  -peer <terminator-ip:46000> `
+  -duration 2h -interval 30s -rebind 3h
+```
 
 ## VK credential measurement notes
 

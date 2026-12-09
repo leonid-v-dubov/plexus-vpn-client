@@ -151,6 +151,24 @@ func TestLoopbackTURNMediaEcho(t *testing.T) {
 		t.Fatalf("downstream probe received no payloads: %+v", downstreamSummary)
 	}
 
+	soakSummary, err := client.RunAllocationSoak(ctx, client.Config{
+		TURNServer:     net.JoinHostPort("127.0.0.1", strconv.Itoa(turnPort)),
+		Username:       "turnvk",
+		Password:       turnSecret,
+		Secret:         secret,
+		Realm:          "turnvk.test",
+		ServerAddr:     &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: terminatorPort},
+		StreamCount:    1,
+		RebindInterval: time.Minute,
+		Logger:         log.New(io.Discard, "", 0),
+	}, client.SoakSettings{Duration: 1200 * time.Millisecond, Interval: 50 * time.Millisecond, ProbeTimeout: 300 * time.Millisecond, Size: 64})
+	if err != nil {
+		t.Fatalf("allocation soak failed: %v", err)
+	}
+	if soakSummary.Received == 0 {
+		t.Fatalf("allocation soak received no echoes: %+v", soakSummary)
+	}
+
 	cancel()
 	select {
 	case err := <-serverErr:
