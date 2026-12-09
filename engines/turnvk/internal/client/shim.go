@@ -44,6 +44,8 @@ type Config struct {
 	ListenAddr        *net.UDPAddr
 	StreamCount       int
 	UseTLS            bool
+	UseTCP            bool
+	TURNServerName    string
 	RebindInterval    time.Duration
 	HeartbeatInterval time.Duration
 	HeartbeatTimeout  time.Duration
@@ -346,7 +348,7 @@ func (s *Shim) allocateTURN() (net.PacketConn, *turn.Client, net.PacketConn, err
 	tctx, cancel := context.WithTimeout(s.ctx, s.cfg.TURNTimeout)
 	defer cancel()
 
-	base, err := openTURNBaseConn(s.ctx, s.cfg.TURNServer, s.cfg.UseTLS)
+	base, err := openTURNBaseConn(s.ctx, s.cfg.TURNServer, s.cfg.UseTLS, s.cfg.UseTCP, s.cfg.TURNServerName)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -380,23 +382,30 @@ func (s *Shim) allocateTURN() (net.PacketConn, *turn.Client, net.PacketConn, err
 	return base, client, relay, nil
 }
 
-func openTURNBaseConn(ctx context.Context, server string, useTLS bool) (net.PacketConn, error) {
-	if !useTLS {
-		conn, err := net.ListenUDP("udp", nil)
-		if err != nil {
-			return nil, err
+func openTURNBaseConn(ctx context.Context, server string, useTLS, useTCP bool, serverName string) (net.PacketConn, error) {
+	if useTLS {
+		dialer := &tls.Dialer{
+			NetDialer: &net.Dialer{Timeout: defaultDialTimeout},
+			Config:    &tls.Config{MinVersion: tls.VersionTLS12, ServerName: serverName},
 		}
-		return conn, nil
+		conn, err := dialer.DialContext(ctx, "tcp", server)
+		if err != nil {
+			return nil, fmt.Errorf("dial tls turn: %w", err)
+		}
+		return turn.NewSTUNConn(conn), nil
 	}
-	dialer := &tls.Dialer{
-		NetDialer: &net.Dialer{Timeout: defaultDialTimeout},
-		Config:    &tls.Config{MinVersion: tls.VersionTLS12},
+	if useTCP {
+		conn, err := (&net.Dialer{Timeout: defaultDialTimeout}).DialContext(ctx, "tcp", server)
+		if err != nil {
+			return nil, fmt.Errorf("dial tcp turn: %w", err)
+		}
+		return turn.NewSTUNConn(conn), nil
 	}
-	conn, err := dialer.DialContext(ctx, "tcp", server)
+	conn, err := net.ListenUDP("udp", nil)
 	if err != nil {
-		return nil, fmt.Errorf("dial tls turn: %w", err)
+		return nil, err
 	}
-	return turn.NewSTUNConn(conn), nil
+	return conn, nil
 }
 
 type probeEcho struct {

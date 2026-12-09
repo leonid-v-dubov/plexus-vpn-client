@@ -18,6 +18,8 @@ func main() {
 	var (
 		turnServer = flag.String("turn", "", "TURN server host:port")
 		turnTLS    = flag.Bool("turn-tls", false, "use TCP/TLS for the TURN control connection")
+		turnTCP    = flag.Bool("turn-tcp", false, "use plain TCP for the TURN control connection")
+		turnSNI    = flag.String("turn-sni", "", "TLS server name override for the TURN control connection")
 		username   = flag.String("user", "", "TURN username")
 		password   = flag.String("pass", "", "TURN password")
 		secret     = flag.String("secret", "", "terminator shared secret")
@@ -43,16 +45,18 @@ func main() {
 	defer stop()
 	logger := log.New(os.Stderr, "turnvk-probe ", log.LstdFlags|log.Lmicroseconds)
 	summary, err := client.RunProbe(ctx, client.Config{
-		TURNServer:  *turnServer,
-		Username:    *username,
-		Password:    *password,
-		Secret:      *secret,
-		Realm:       *realm,
-		ServerAddr:  serverAddr,
-		StreamCount: 1,
-		UseTLS:      *turnTLS,
-		TURNTimeout: 15 * time.Second,
-		Logger:      logger,
+		TURNServer:     *turnServer,
+		Username:       *username,
+		Password:       *password,
+		Secret:         *secret,
+		Realm:          *realm,
+		ServerAddr:     serverAddr,
+		StreamCount:    1,
+		UseTLS:         *turnTLS,
+		UseTCP:         *turnTCP,
+		TURNServerName: *turnSNI,
+		TURNTimeout:    15 * time.Second,
+		Logger:         logger,
 	}, client.ProbeSettings{
 		Count:    *count,
 		Size:     *size,
