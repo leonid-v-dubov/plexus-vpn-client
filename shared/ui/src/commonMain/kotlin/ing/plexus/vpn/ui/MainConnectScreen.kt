@@ -6,8 +6,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -17,7 +19,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -55,6 +59,7 @@ fun MainConnectScreen(
     refreshNotice: String?,
     connectGlyph: Painter,
     activeFeatureText: String?,
+    sessionStats: SessionStatsUiState?,
     appUpdateState: AppUpdateUiState?,
     appUpdateStrings: AppUpdateStrings,
     onAppUpdatePrimaryClick: () -> Unit,
@@ -95,6 +100,8 @@ fun MainConnectScreen(
         ConnectionPhase.Error -> strings.connectionFailed
         else -> strings.disconnected
     }
+    val showConnectionStatus = snapshot.phase != ConnectionPhase.Connected
+    val showButtonLabel = showConnectionStatus && buttonLabel != strings.connect
     val connectEnabled = selectedEndpoint != null && selectedEndpoint.protocol != TransportProtocol.Unsupported
     var speedTestTarget by remember { mutableStateOf<String?>(null) }
     Box(
@@ -137,6 +144,7 @@ fun MainConnectScreen(
                     )
                 }
             }
+            Spacer(modifier = Modifier.height(64.dp))
             ConnectButton(
                 phase = snapshot.phase,
                 label = buttonLabel,
@@ -144,23 +152,36 @@ fun MainConnectScreen(
                 glyph = connectGlyph,
                 onClick = onConnectClick,
                 enabled = connectEnabled,
+                showLabel = showButtonLabel,
                 modifier = Modifier.padding(top = 22.dp),
             )
-            Text(
-                text = status,
-                modifier = Modifier.padding(top = 8.dp),
-                color = colors.textPrimary,
-                fontSize = PlexusTypography.Headline.fontSize,
-                lineHeight = PlexusTypography.Headline.lineHeight,
-                fontWeight = PlexusTypography.Headline.fontWeight,
-            )
-            Text(
-                text = shownEndpoint?.title ?: strings.noSubscription,
-                modifier = Modifier.padding(top = 4.dp),
-                color = colors.textMuted,
-                fontSize = PlexusTypography.BodySmall.fontSize,
-                lineHeight = PlexusTypography.BodySmall.lineHeight,
-            )
+            if (showConnectionStatus) {
+                Text(
+                    text = status,
+                    modifier = Modifier.padding(top = 8.dp),
+                    color = colors.textPrimary,
+                    fontSize = PlexusTypography.Headline.fontSize,
+                    lineHeight = PlexusTypography.Headline.lineHeight,
+                    fontWeight = PlexusTypography.Headline.fontWeight,
+                )
+            }
+            Row(
+                modifier = Modifier.padding(top = if (showConnectionStatus) 4.dp else 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                shownEndpoint?.let { endpoint ->
+                    endpointCountryForTitle(endpoint.title)?.let { country ->
+                        EndpointFlag(country = country)
+                    }
+                }
+                Text(
+                    text = shownEndpoint?.title ?: strings.noSubscription,
+                    color = colors.textMuted,
+                    fontSize = PlexusTypography.BodySmall.fontSize,
+                    lineHeight = PlexusTypography.BodySmall.lineHeight,
+                )
+            }
             Text(
                 text = snapshot.detail.orEmpty(),
                 modifier = Modifier
@@ -223,8 +244,20 @@ fun MainConnectScreen(
                             fontWeight = FontWeight.SemiBold,
                         )
                         if (hasSubscription) {
-                            TextButton(onClick = onRefreshSubscription, enabled = !refreshingSubscription) {
-                                Text(if (refreshingSubscription) strings.refreshing else strings.refresh)
+                            IconButton(onClick = onRefreshSubscription, enabled = !refreshingSubscription) {
+                                if (refreshingSubscription) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        color = colors.accentPrimary,
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = strings.refresh,
+                                        tint = colors.accentPrimary,
+                                    )
+                                }
                             }
                         }
                     }
@@ -301,6 +334,27 @@ fun MainConnectScreen(
                         lineHeight = PlexusTypography.BodySmall.lineHeight,
                     )
                 }
+            }
+            if (sessionStats != null) {
+                Spacer(modifier = Modifier.height(96.dp))
+            }
+        }
+        if (sessionStats != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .safeDrawingPadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 12.dp)
+                    .widthIn(max = 480.dp)
+                    .fillMaxWidth(),
+            ) {
+                SessionStatsCard(
+                    state = sessionStats,
+                    uptimeLabel = strings.sessionUptimeLabel,
+                    downloadLabel = strings.sessionDownloadLabel,
+                    uploadLabel = strings.sessionUploadLabel,
+                )
             }
         }
     }

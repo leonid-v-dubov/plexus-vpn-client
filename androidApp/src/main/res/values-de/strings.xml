@@ -16,6 +16,9 @@
     <string name="endpoint_unsupported">Dieser Endpunkt verwendet einen Transport, den die App noch nicht unterstützt</string>
     <string name="health_unknown">Unbekannt</string>
     <string name="latency_unknown">—</string>
+    <string name="session_uptime_label">Laufzeit</string>
+    <string name="session_download_label">↓ Download</string>
+    <string name="session_upload_label">↑ Upload</string>
     <string name="quota_unavailable">Kontingentinformationen sind nicht verfügbar.</string>
     <string name="quota_used">%1$s von %2$s verbraucht</string>
     <string name="quota_used_no_total">%1$s verbraucht</string>
@@ -39,6 +42,8 @@
     <string name="refresh">Abo aktualisieren</string>
     <string name="refreshing">Wird aktualisiert…</string>
     <string name="refresh_failed">Aktualisierung fehlgeschlagen: %1$s</string>
+    <string name="subscription_configs_updated">Konfigurationen aktualisiert</string>
+    <string name="subscription_configs_current">Ihre Konfigurationen sind aktuell</string>
     <string name="no_subscription">Kein Abonnement installiert</string>
     <string name="save_subscription">Abonnement speichern</string>
     <string name="delete_subscription">Abonnement löschen</string>

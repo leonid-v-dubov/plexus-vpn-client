@@ -55,6 +55,7 @@ fun ConnectButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    showLabel: Boolean = true,
 ) {
     val colors = plexusSemanticColors()
     val ringColor = when (phase) {
@@ -173,13 +174,15 @@ fun ConnectButton(
                 )
             }
         }
-        Text(
-            text = label,
-            color = colors.textPrimary,
-            fontSize = PlexusTypography.Button.fontSize,
-            lineHeight = PlexusTypography.Button.lineHeight,
-            fontWeight = PlexusTypography.Button.fontWeight,
-        )
+        if (showLabel) {
+            Text(
+                text = label,
+                color = colors.textPrimary,
+                fontSize = PlexusTypography.Button.fontSize,
+                lineHeight = PlexusTypography.Button.lineHeight,
+                fontWeight = PlexusTypography.Button.fontWeight,
+            )
+        }
     }
 }
 

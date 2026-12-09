@@ -58,10 +58,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.ConnectException
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.NoRouteToHostException
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.util.Collections
 import java.util.Locale
 import javax.net.ssl.SSLHandshakeException
 
@@ -126,6 +128,7 @@ class PlexusVpnService : VpnService() {
         connectJob?.cancel()
         serviceScope.cancel()
         closeTunnel()
+        TunnelStateBus.publishSessionStatsBaseline(null)
         TunnelStateBus.hardLockdownEnabled = null
         socketProtector = null
         super.onDestroy()
@@ -173,6 +176,7 @@ class PlexusVpnService : VpnService() {
                         System.currentTimeMillis() / 1000L,
                         localizedEndpointTitle(result.endpoint),
                     )
+                    publishSessionStats()
                     publishState()
                     monitorLoop(request, startGeneration)
                 }
@@ -359,6 +363,7 @@ class PlexusVpnService : VpnService() {
                         System.currentTimeMillis() / 1000L,
                         localizedEndpointTitle(reconnectResult.endpoint),
                     )
+                    publishSessionStats()
                     publishState()
                     return true
                 }
@@ -572,6 +577,7 @@ class PlexusVpnService : VpnService() {
             text(R.string.status_endpoint_failed, title, failureDescription(result.failureClass))
         }
         stateMachine.failed(endpoint?.id, errorCode, title, result.failureClass, detail)
+        TunnelStateBus.publishSessionStatsBaseline(null)
         publishState()
         if (!preserveBlackhole) {
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -584,6 +590,7 @@ class PlexusVpnService : VpnService() {
         connectedEndpoint = null
         closeTunnel()
         stateMachine.failed(endpointId, TunnelErrorCodes.NoEndpoints)
+        TunnelStateBus.publishSessionStatsBaseline(null)
         publishState()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -641,6 +648,7 @@ class PlexusVpnService : VpnService() {
         connectedEndpoint = null
         closeTunnel()
         stateMachine.stopped(endpointId, stateMachine.snapshot.endpointTitle)
+        TunnelStateBus.publishSessionStatsBaseline(null)
         publishState()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -656,6 +664,28 @@ class PlexusVpnService : VpnService() {
         if (rx == android.net.TrafficStats.UNSUPPORTED.toLong() || tx == android.net.TrafficStats.UNSUPPORTED.toLong()) return -1L
         return rx + tx
     }
+
+    private fun publishSessionStats() {
+        val interfaceName = tunnelInterfaceName()
+        val interfaceStats = interfaceName?.let(TunnelInterfaceTraffic::current)
+        TunnelStateBus.publishSessionStatsBaseline(
+            TunnelSessionStatsBaseline(
+                startedAtElapsedRealtimeSeconds = SystemClock.elapsedRealtime() / 1000L,
+                interfaceName = interfaceName,
+                downloadBytesAtStart = interfaceStats?.downloadBytes,
+                uploadBytesAtStart = interfaceStats?.uploadBytes,
+            ),
+        )
+    }
+
+    private fun tunnelInterfaceName(): String? = runCatching {
+        val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching null
+        Collections.list(interfaces).firstOrNull { candidate ->
+            Collections.list(candidate.inetAddresses).any { address ->
+                address.hostAddress == TunnelIpv4Address
+            }
+        }?.name
+    }.getOrNull()
 
     private fun closeTunnel() {
         synchronized(tunnelLock) {
@@ -751,7 +781,7 @@ class PlexusVpnService : VpnService() {
             val builder = Builder()
                 .setSession(text(R.string.app_name))
                 .setMtu(1500)
-                .addAddress("10.0.0.2", 32)
+                .addAddress(TunnelIpv4Address, 32)
                 .addAddress("fd00::2", 128)
                 .addDnsServer("1.1.1.1")
                 .addRoute("0.0.0.0", 0)
@@ -837,6 +867,7 @@ class PlexusVpnService : VpnService() {
         private const val MonitorSteadyAfterSuccesses = 4
         private const val MonitorProbeTimeoutMs = 5_000L
         private const val PassiveTrafficThresholdBytes = 32_768L
+        private const val TunnelIpv4Address = "10.0.0.2"
         private const val ReserveMinimumDwellMs = 120_000L
         private const val RecoveryProbeIntervalMs = 60_000L
         private const val RecoveryProbeTimeoutMs = 6_000L
