@@ -4,6 +4,7 @@ import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.core.domain.TransportProtocol
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -79,7 +80,29 @@ object XrayConfigCompiler {
         log["dnsLog"] = JsonPrimitive(false)
         out["log"] = JsonObject(log)
         out["inbounds"] = JsonArray(listOf(tunInbound(input)))
+        hardenAgainstForcedTunBinding(input, out)
         return json.encodeToString(JsonObject.serializer(), JsonObject(out))
+    }
+
+    private fun hardenAgainstForcedTunBinding(input: JsonObject, out: MutableMap<String, JsonElement>) {
+        val outbounds = (input["outbounds"] as? JsonArray)?.toMutableList() ?: mutableListOf()
+        outbounds += buildJsonObject {
+            put("protocol", "blackhole")
+            put("tag", "block")
+        }
+        out["outbounds"] = JsonArray(outbounds)
+
+        val routing = (input["routing"] as? JsonObject)?.toMutableMap() ?: mutableMapOf()
+        val rules = (routing["rules"] as? JsonArray)?.toMutableList() ?: mutableListOf()
+        rules.add(0, buildJsonObject {
+            put("type", "field")
+            putJsonArray("process") {
+                add(JsonPrimitive("-1"))
+            }
+            put("outboundTag", "block")
+        })
+        routing["rules"] = JsonArray(rules)
+        out["routing"] = JsonObject(routing)
     }
 
     /** Uses the server renderer's atom normalization: bare atoms are promoted
@@ -192,6 +215,8 @@ object XrayConfigCompiler {
             put("enabled", true)
             put("destOverride", JsonArray(listOf(JsonPrimitive("http"), JsonPrimitive("tls"), JsonPrimitive("quic"))))
         }
+        val hardenedSniffing = sniffing.toMutableMap()
+        hardenedSniffing["routeOnly"] = JsonPrimitive(true)
         return buildJsonObject {
             put("tag", "tun-in")
             put("protocol", "tun")
@@ -199,7 +224,7 @@ object XrayConfigCompiler {
                 put("name", "xray_tun")
                 put("mtu", 1500)
             })
-            put("sniffing", sniffing)
+            put("sniffing", JsonObject(hardenedSniffing))
         }
     }
 }

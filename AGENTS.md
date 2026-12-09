@@ -114,6 +114,13 @@ do not erode those boundaries inside this repository.
 - The credential-free probe never receives endpoint UUIDs or subscription
   material. It is only a transport-reachability hint; the actual recovery decision
   is still validated by the normal tunnel-start and traffic-verification path.
+- Android per-app exclusion is not a complete TUN boundary by itself: excluded
+  apps and other Android users can explicitly bind sockets to the visible TUN
+  interface. The xray Android config therefore registers connection-owner
+  resolution, keeps sniffing `routeOnly` so the original packet tuple remains
+  available, and fail-closed blackholes ownerless `INVALID_UID` flows before all
+  bypass/proxy rules. Do not reorder or weaken that rule without a replacement
+  forced-bind mitigation.
 
 ## Session statistics
 

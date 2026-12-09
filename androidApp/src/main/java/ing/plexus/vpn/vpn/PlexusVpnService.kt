@@ -68,7 +68,7 @@ import java.util.Locale
 import javax.net.ssl.SSLHandshakeException
 
 class PlexusVpnService : VpnService() {
-    private val engine = AndroidXrayTransportEngine()
+    private val engine by lazy { AndroidXrayTransportEngine(applicationContext) }
     private val stateMachine = ConnectionStateMachine()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
