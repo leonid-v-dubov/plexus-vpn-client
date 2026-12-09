@@ -1,5 +1,6 @@
 package ing.plexus.vpn.core.subscription
 
+import ing.plexus.vpn.core.domain.BypassCatalogV2
 import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.core.domain.EndpointRouteClass
 import ing.plexus.vpn.core.domain.TransportProtocol
@@ -16,6 +17,7 @@ object LegacySubscriptionParser {
     )
     private val bypassAtomPattern = Regex("(domain:|geosite:|geoip:|full:|keyword:)?[a-z0-9*_.-]+")
     private const val BypassMetadataPrefix = "#plexus-bypass:"
+    private const val BypassV2MetadataPrefix = "#plexus-bypass-v2:"
 
     fun isJsonProfileBody(body: String): Boolean = body.trimStart().startsWith("[")
 
@@ -37,13 +39,16 @@ object LegacySubscriptionParser {
             ?.substringAfter(BypassMetadataPrefix)
             ?.let(::sanitizeBypassDomains)
             .orEmpty()
+        val bypassV2 = lines.firstOrNull { it.startsWith(BypassV2MetadataPrefix) }
+            ?.substringAfter(BypassV2MetadataPrefix)
+            ?.let(::parseBypassV2)
         val endpoints = mutableListOf<Endpoint>()
         for (link in links) {
             val endpoint = parseVlessLink(link)
                 ?: return SubscriptionParseResult.Failure(SubscriptionParseError.InvalidEndpoint)
             endpoints += endpoint
         }
-        return SubscriptionParseResult.Success(endpoints.distinctBy { it.id }, bypassDomains)
+        return SubscriptionParseResult.Success(endpoints.distinctBy { it.id }, bypassDomains, bypassV2)
     }
 
     /** The server owns validation; the client still drops malformed atoms
@@ -58,6 +63,28 @@ object LegacySubscriptionParser {
             out += atom
         }
         return out.toList()
+    }
+
+    /** The v2 line is pipe-separated `k=v` pairs: two-letter country keys carry
+     * that country's catalog atoms, `custom` carries the per-peer manual state —
+     * `none` for a deliberately cleared list, verbatim atoms for a hand-edited
+     * one. A default peer has no `custom` key at all, which is what lets clients
+     * drop every shipped-default comparison constant: the server is the sole
+     * owner of the default-versus-custom distinction. */
+    internal fun parseBypassV2(raw: String): BypassCatalogV2 {
+        val catalog = linkedMapOf<String, List<String>>()
+        var custom: List<String>? = null
+        for (pair in raw.trim().split('|')) {
+            val key = pair.substringBefore('=').trim()
+            val value = pair.substringAfter('=', "").trim()
+            if (key == "custom") {
+                custom = if (value == "none") emptyList() else sanitizeBypassDomains(value)
+            } else if (key.length == 2 && key.all { it in 'a'..'z' } && value.isNotEmpty()) {
+                val atoms = sanitizeBypassDomains(value)
+                if (atoms.isNotEmpty()) catalog[key] = atoms
+            }
+        }
+        return BypassCatalogV2(catalog, custom)
     }
 
     private fun parseVlessLink(link: String): Endpoint? {
@@ -257,6 +284,10 @@ enum class SubscriptionParseError {
 }
 
 sealed interface SubscriptionParseResult {
-    data class Success(val endpoints: List<Endpoint>, val bypassDomains: List<String> = emptyList()) : SubscriptionParseResult
+    data class Success(
+        val endpoints: List<Endpoint>,
+        val bypassDomains: List<String> = emptyList(),
+        val bypassV2: BypassCatalogV2? = null,
+    ) : SubscriptionParseResult
     data class Failure(val error: SubscriptionParseError) : SubscriptionParseResult
 }

@@ -2092,8 +2092,8 @@ class MainActivity : ComponentActivity() {
             refreshingSubscription = false
             val refreshed = result.snapshot
             val bypassChanged = refreshed != null &&
-                CountryBypassPresets.effectiveDomainBypass(refreshed.bypassDomains, networkCountryIso, settingsState.domainBypassEnabled) !=
-                CountryBypassPresets.effectiveDomainBypass(previousBypassDomains, networkCountryIso, settingsState.domainBypassEnabled)
+                CountryBypassPresets.effectiveDomainBypass(refreshed.bypassDomains, networkCountryIso, settingsState.domainBypassEnabled, refreshed.bypassV2) !=
+                CountryBypassPresets.effectiveDomainBypass(previousBypassDomains, networkCountryIso, settingsState.domainBypassEnabled, subscription?.bypassV2)
             if (refreshed != null) subscription = refreshed
             refreshError = result.error
             if (result.error == SubscriptionError.NoSubscription) {
@@ -2190,7 +2190,7 @@ class MainActivity : ComponentActivity() {
         TunnelRuntime.pendingStart = PendingTunnelStart(
             preferredEndpointId = preferredEndpointId,
             endpoints = orderedEndpoints,
-            bypassDomains = CountryBypassPresets.effectiveDomainBypass(current?.bypassDomains.orEmpty(), networkCountryIso, settingsState.domainBypassEnabled),
+            bypassDomains = CountryBypassPresets.effectiveDomainBypass(current?.bypassDomains.orEmpty(), networkCountryIso, settingsState.domainBypassEnabled, current?.bypassV2),
         )
         val intent = Intent(this@MainActivity, PlexusVpnService::class.java).setAction(PlexusVpnService.ActionStart)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
