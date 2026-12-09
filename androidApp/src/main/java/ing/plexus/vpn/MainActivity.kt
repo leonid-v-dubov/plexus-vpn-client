@@ -10,6 +10,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
+import android.telephony.TelephonyManager
 import android.os.Bundle
 import android.os.SystemClock
 import android.os.Handler
@@ -167,6 +168,7 @@ class MainActivity : ComponentActivity() {
     private var feedbackState by mutableStateOf(FeedbackUiState())
     private var showVpnDisclosure by mutableStateOf(false)
     private var appUpdateDialogVisible by mutableStateOf(false)
+    private var networkCountryIso by mutableStateOf<String?>(null)
     private var speedTestStates by mutableStateOf<Map<String, SpeedTestRowState>>(emptyMap())
     private var speedTestSizeBytes by mutableStateOf(DefaultSpeedTestBytes)
     private var pendingSpeedTestEndpointId: String? = null
@@ -461,6 +463,16 @@ class MainActivity : ComponentActivity() {
                 splitTunnelExclusionCount,
                 splitTunnelExclusionCount,
             )
+            val detectedNetworkCountry = networkCountryIso
+            val countryPresetAvailableNow = CountryBypassPresets.catalogFor(detectedNetworkCountry) != null
+            val detectedCountryName = detectedNetworkCountry?.let {
+                java.util.Locale.Builder().setRegion(it.uppercase()).build().getDisplayCountry(java.util.Locale.getDefault())
+            } ?: stringResource(R.string.country_preset_country_unknown)
+            val countryPresetStatusLine = if (countryPresetAvailableNow) {
+                stringResource(R.string.country_preset_current, detectedCountryName)
+            } else {
+                stringResource(R.string.country_preset_unsupported, detectedCountryName)
+            }
             val settingsStrings = SettingsScreenStrings(
                 title = stringResource(R.string.settings),
                 back = stringResource(R.string.back),
@@ -491,7 +503,7 @@ class MainActivity : ComponentActivity() {
                 splitTunnelActiveTunnelNotice = stringResource(R.string.split_tunnel_active_notice),
                 splitTunnelSelectedSummary = splitTunnelSelectedSummary,
                 countryPresetTitle = stringResource(R.string.country_preset_title),
-                countryPresetCurrent = stringResource(R.string.country_preset_current),
+                countryPresetCurrent = countryPresetStatusLine,
                 countryPresetDescription = stringResource(R.string.country_preset_description),
                 killSwitchTitle = stringResource(R.string.kill_switch_title),
                 enableKillSwitch = stringResource(R.string.enable_kill_switch),
@@ -699,6 +711,7 @@ class MainActivity : ComponentActivity() {
                         onSplitTunnelEnabledChange = ::setSplitTunnelEnabled,
                         onSplitTunnelAppToggle = ::setSplitTunnelAppExcluded,
                         onCountryPresetChange = ::setCountryPresetEnabled,
+                        countryPresetAvailable = countryPresetAvailableNow,
                         onKillSwitchEnabledChange = ::setKillSwitchEnabled,
                         onOpenSystemVpnSettings = ::openSystemVpnSettings,
                         onDiagnosticsVerboseEnabledChange = ::setDiagnosticsVerboseEnabled,
@@ -878,6 +891,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        refreshNetworkCountryIso()
         checkForAppUpdate()
         refreshSubscriptionIfDue()
     }
@@ -1422,8 +1436,15 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private fun refreshNetworkCountryIso() {
+        networkCountryIso = runCatching {
+            getSystemService(TelephonyManager::class.java)?.networkCountryIso
+                ?.trim()?.lowercase()?.takeIf { it.length == 2 }
+        }.getOrNull()
+    }
+
     private fun setCountryPresetEnabled(enabled: Boolean) {
-        val packages = CountryBypassPresets.russiaPackages
+        val packages = CountryBypassPresets.catalogFor(networkCountryIso) ?: return
         settingsStore.setCountryPresetEnabled(enabled, packages)
         settingsState = settingsState.copy(
             countryPresetEnabled = enabled,
