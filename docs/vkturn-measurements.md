@@ -206,6 +206,94 @@ headroom somewhere between 3.5 and 4.0 depending on loss tolerance. VPN
 inner traffic (TCP-in-tunnel) tolerates small loss, so the honest gate
 figure is the zero-loss 3.5 with an optimistic bound near 4.
 
+## 2026-12-09 — three-stream scaling reaches the top of the gate
+
+Three concurrent streams, 12000 payloads each at 4 ms spacing, same
+credential on `193.203.43.x`:
+
+```text
+stream A: 11998/12000, 2 lost,  1.74 mbit/s
+stream B: 11991/12000, 9 lost,  1.74 mbit/s
+stream C: 11992/12000, 8 lost,  1.74 mbit/s
+aggregate: 5.22 mbit/s downstream payload at <=0.1% loss over ~55 s
+```
+
+Scaling is linear in allocation count within the tested range: each
+allocation sustains ~1.74-1.79 mbit/s clean regardless of whether 1, 2 or
+3 concurrent allocations are active. Combined with the observed quota of
+10 concurrent allocations per credential, the bandwidth ceiling of this
+transport class is allocation-pool size times ~1.75 mbit/s — the 3-5 mbit/s
+gate range is reachable with 2-3 streams, and 3 streams already exceed the
+top of the gate. Production pooling of 2-4 allocations is the right shape;
+more streams mostly add VK-side load and abuse surface.
+
+## pion/turn refresh behavior (source inspection, v5.1.4)
+
+- Allocation refresh (`internal/client/allocation.go`) re-authenticates with
+  the ORIGINAL username+integrity on every Refresh request — when the
+  credential expires server-side, refreshes will fail.
+- Permission refresh (every 120 s by default) authenticates the same way and
+  will fail first after expiry; permissions die within minutes and traffic
+  stops even before the allocation lifetime runs out.
+- pion only LOGS refresh failures (`Warn`); it never closes or signals the
+  allocation. The client-side symptom of server-side expiry is silent media
+  starvation — exactly what the soak's probe loss detects.
+- Consequence for production design: reconnect must be driven by media-path
+  health (heartbeat timeout), not by allocation-handle state.
+
+## 2026-12-09 — TURN control transport multiplexing: UDP, TCP and TLS on one port
+
+Port scans and live probe validation against two relay families
+(`91.231.135.x`, `193.203.43.x`):
+
+```text
+udp/19302  open  — primary transport (all measurements above)
+tcp/19302  open  — plain TURN-over-TCP allocation + echo verified: 32/32, 0% loss,
+                   RTT avg ~152 ms (vs ~101 ms over UDP; TCP control overhead)
+tcp/5349   closed
+tcp/443    open (unrelated service, not TURN)
+tls/19302  TLS 1.3 handshake succeeds — valid certificate:
+           CN=*.mycdn.me, SANs: *.mycdn.me, mycdn.me, *.okcdn.ru, okcdn.ru
+           issuer HARICA DV TLS RSA
+```
+
+**TURNS works end-to-end**: probe with `-turn-tls -turn-sni mycdn.me`
+achieved 32/32 echoes, 0% loss, RTT 94-166 ms. The same VK wildcard
+certificate is served on both tested relay IPs. The relays multiplex
+UDP, plaintext TCP and TLS on a single port — first-byte protocol
+detection, standard for multi-transport TURN servers.
+
+This materially improves the whitelist-survival assessment:
+
+1. UDP filtering alone no longer kills the transport — TCP/TLS fallback
+   exists on the same IP:port.
+2. TLS mode makes the control channel opaque to DPI; the outer traffic
+   shape is TLS 1.3 to a VK IP presenting a valid VK-owned certificate —
+   the strongest camouflage shape available in this transport class.
+3. RTT cost of TCP/TLS control is ~50 ms additional latency. Whether the
+   fallback transports cap throughput differently is being measured.
+
+Caveat: the cert is shared VK CDN infrastructure (`mycdn.me` itself
+resolves to different addresses — 217.20.x.x); connecting with SNI
+`mycdn.me` validates cryptographically, but the harvested response itself
+only ever carries IP literals. A real VK client likely uses the same
+multiplexed endpoint shape.
+
+Fallback-transport throughput at the two-stream operating point
+(`193.203.43.x`, 4000 payloads per stream, 4 ms spacing):
+
+```text
+plain TCP control: single 1.79 mbit/s, two-stream aggregate 3.49 mbit/s, 0% loss
+TLS control:       two-stream aggregate 3.50 mbit/s, 0% loss
+UDP control:       two-stream aggregate 3.50-3.54 mbit/s, 0% loss (earlier runs)
+```
+
+All three control transports deliver identical throughput at the gate
+operating point — the per-allocation ceiling (~1.75-1.8 mbit/s) sits below
+what even the TCP control channel carries comfortably. The fallback cost is
+therefore only latency (+~50 ms RTT) and TCP-in-TCP loss coupling under
+pathological network conditions, not capacity.
+
 ## Wire-overhead accounting (analytical, this prototype)
 
 Per 1000 bytes of measured downstream payload, bytes on the VK relay path:
@@ -239,8 +327,10 @@ own overhead (which is identical for any VPN).
    (90 min, rebind 3h). One early probe loss at minute 2, stable afterwards
    as of minute 8.
 3. Three-stream scaling: measurement in progress.
-4. End-state whitelist survival: no `turns:`/TLS endpoint has been observed;
-   if UDP to the VK relay fleet is filtered, this transport class dies.
+4. End-state whitelist survival: partially de-risked — TCP and TLS
+   fallback transports confirmed live on the same relay port. If the relay
+   IPs themselves are de-whitelisted entirely, the transport class still
+   dies regardless of protocol.
 5. Join-link credential minting remains unsolved (`join_link.decode_error`);
    creation-answer harvesting is enough for measurements but is not the
    stealthiest production shape.
