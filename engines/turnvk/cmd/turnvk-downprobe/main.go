@@ -8,10 +8,12 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/leonid-v-dubov/plexus-vpn-client/engines/turnvk/internal/client"
+	"github.com/leonid-v-dubov/plexus-vpn-client/engines/turnvk/internal/cmdutil"
 )
 
 func main() {
@@ -23,6 +25,8 @@ func main() {
 		username   = flag.String("user", "", "TURN username")
 		password   = flag.String("pass", "", "TURN password")
 		secret     = flag.String("secret", "", "terminator shared secret")
+		secretFile = flag.String("secret-file", "", "path to file with the terminator shared secret")
+		credFile   = flag.String("cred", "", "harvested credential JSON file (supplies -turn/-user/-pass)")
 		realm      = flag.String("realm", "", "optional TURN realm override")
 		peer       = flag.String("peer", "", "terminator UDP ip:port")
 		count      = flag.Int("count", client.DefaultDownstreamCount, "downstream payload count")
@@ -31,6 +35,28 @@ func main() {
 		timeout    = flag.Duration("timeout", client.DefaultDownstreamTimeout, "no-progress timeout")
 	)
 	flag.Parse()
+	if *credFile != "" {
+		c, err := cmdutil.LoadCredential(*credFile)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "load -cred: %v\n", err)
+			os.Exit(2)
+		}
+		if *turnServer == "" {
+			*turnServer = strings.TrimPrefix(c.URLs[0], "turn:")
+		}
+		if *username == "" {
+			*username = c.Username
+		}
+		if *password == "" {
+			*password = c.Credential
+		}
+	}
+	if resolved, err := cmdutil.ResolveSecret(*secret, *secretFile); err != nil {
+		fmt.Fprintf(os.Stderr, "resolve -secret-file: %v\n", err)
+		os.Exit(2)
+	} else {
+		*secret = resolved
+	}
 	if *turnServer == "" || *username == "" || *password == "" || *secret == "" || *peer == "" {
 		fmt.Fprintf(os.Stderr, "required flags: -turn, -user, -pass, -secret, -peer\n")
 		os.Exit(2)
