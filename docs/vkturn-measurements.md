@@ -253,6 +253,16 @@ more streams mostly add VK-side load and abuse surface.
 - Consequence for production design: reconnect must be driven by media-path
   health (heartbeat timeout), not by allocation-handle state.
 
+## 2026-12-09 — terminator migrated to firstbyte MSK (parallel)
+
+Per user decision the terminator was deployed to the RF host
+`157.228.138.103:46000` (firstbyte MSK, systemd `turnvk.service`,
+`-secret-file` mode — no secrets in process args). Verified end-to-end:
+16/16 echo, rtt_min 73 ms. The Finnish VPS terminator stays up until the
+running measurements complete, then is retired per the conditional-close
+decision. The RF media path (VK relay → RF terminator) removes the
+cross-border leg from the production shape.
+
 ## 2026-12-09 — sustained series (cumulative ~4 minutes continuous)
 
 Three consecutive two-stream rounds without pause, 20000 payloads per
