@@ -100,10 +100,13 @@ release line — read-only behavioral use):
    `{"response": {"statusCode": 200, "data": {"ts": ..., "aimsid":
    "001.<digits>:<hex>@guest", "fetchBaseURL": "https://u.myteam.vmailru.net/
    bos/<node>/aim/fetchEvents?aimsid=…", "myInfo": {"aimId": "<hex>@guest"}}}}`.
-3. `rapi/okcalls/getAuthToken` `{aimsid}` → call token + apiServer.
-   Probing 2026-12-09: `{"reqId":…, "params": {"aimsid": …}}` is REJECTED
-   with `40200 "No token specified"` — the aimsid either travels under a
-   different parameter name or in the query string; unresolved.
+3. `rapi/okcalls/getAuthToken` — **LIVE-CONFIRMED 2026-12-09**: JSON body
+   `{"reqId": "<uuid4>", "aimsid": "<aimsid>"}` — NOTE the aimsid is a
+   TOP-LEVEL field, not inside `params` (a `params`-wrapped attempt is
+   rejected with `40200 "No token specified"`). Answer:
+   `{"status": {"code": 20000}, "results": {"token": "<call token>",
+   "apiServer": "https://calls.okcdn.ru"}}` — the call token and the okcdn
+   API host for the tail steps.
 4. okcdn `auth.anonymLogin` — `session_data` version 3 carrying the call
    token → session_key.
 5. okcdn `vchat.joinConversationByLink` → `turn_server` host, username,
@@ -131,10 +134,10 @@ possible captcha escalation.
 1. ~~Exact envelope of `rapi/auth/guest`~~ — SOLVED 2026-12-09
    (live-confirmed, section 3 step 1).
 2. ~~`wim/aim/startSession` host + schema~~ — SOLVED 2026-12-09
-   (live-confirmed, section 3 step 2). Remaining: correct parameter
-   carriage for `rapi/okcalls/getAuthToken` (40200 "No token specified"
-   when aimsid is passed as a JSON param), then `auth.anonymLogin`
-   session_data v3 layout, then the joinConversationByLink answer schema.
+   (live-confirmed, section 3 step 2). ~~`rapi/okcalls/getAuthToken`
+   carriage~~ — SOLVED 2026-12-09 (top-level aimsid, section 3 step 3).
+   Remaining: `auth.anonymLogin` session_data v3 layout, then the
+   joinConversationByLink answer schema (the actual TURN creds).
    Recon driver scripts used for live probing: `/tmp/wsrecon*.py` on the
    dev machine (ephemeral — regenerate from this document if gone).
 3. Exact `vchat.joinConversationByLink` answer schema: field names for
