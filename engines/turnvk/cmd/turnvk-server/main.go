@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/leonid-v-dubov/plexus-vpn-client/engines/turnvk/internal/cmdutil"
 	"github.com/leonid-v-dubov/plexus-vpn-client/engines/turnvk/internal/server"
 )
 
@@ -17,6 +18,7 @@ func main() {
 	var (
 		listen       = flag.String("listen", ":46000", "terminator UDP listen address")
 		secret       = flag.String("secret", "", "shared hello/terminator secret")
+		secretFile   = flag.String("secret-file", "", "path to file with the terminator shared secret")
 		forward      = flag.String("forward", "", "optional upstream UDP ip:port (for example an AWG endpoint); empty echoes data")
 		embeddedTURN = flag.String("embedded-turn", "", "optional loopback TURN listen address for the local harness")
 		turnRealm    = flag.String("turn-realm", "turnvk.test", "embedded TURN realm")
@@ -24,6 +26,12 @@ func main() {
 		turnPass     = flag.String("turn-pass", "turnvk", "embedded TURN password")
 	)
 	flag.Parse()
+	if resolved, err := cmdutil.ResolveSecret(*secret, *secretFile); err != nil {
+		fmt.Fprintf(os.Stderr, "resolve -secret-file: %v\n", err)
+		os.Exit(2)
+	} else {
+		*secret = resolved
+	}
 	if *secret == "" {
 		fmt.Fprintf(os.Stderr, "required flag: -secret\n")
 		os.Exit(2)
