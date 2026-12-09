@@ -505,6 +505,8 @@ class MainActivity : ComponentActivity() {
                 countryPresetTitle = stringResource(R.string.country_preset_title),
                 countryPresetCurrent = countryPresetStatusLine,
                 countryPresetDescription = stringResource(R.string.country_preset_description),
+                countryPresetDomainsDescription = stringResource(R.string.country_preset_domains_description),
+                countryPresetPrivacyNote = stringResource(R.string.country_preset_privacy_note),
                 killSwitchTitle = stringResource(R.string.kill_switch_title),
                 enableKillSwitch = stringResource(R.string.enable_kill_switch),
                 killSwitchDescription = stringResource(R.string.kill_switch_description),
@@ -711,6 +713,7 @@ class MainActivity : ComponentActivity() {
                         onSplitTunnelEnabledChange = ::setSplitTunnelEnabled,
                         onSplitTunnelAppToggle = ::setSplitTunnelAppExcluded,
                         onCountryPresetChange = ::setCountryPresetEnabled,
+                        onDomainBypassChange = ::setDomainBypassEnabled,
                         countryPresetAvailable = countryPresetAvailableNow,
                         onKillSwitchEnabledChange = ::setKillSwitchEnabled,
                         onOpenSystemVpnSettings = ::openSystemVpnSettings,
@@ -1457,6 +1460,17 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    /** Unlike the app preset this is a pure preference: it never edits the
+     *  exclusion set, it only gates the automatic per-country domain atoms.
+     *  An active tunnel restarts because the effective routing rules change. */
+    private fun setDomainBypassEnabled(enabled: Boolean) {
+        settingsStore.setDomainBypassEnabled(enabled)
+        settingsState = settingsState.copy(domainBypassEnabled = enabled)
+        if (snapshot.phase.isTunnelActive()) {
+            connectTunnel()
+        }
+    }
+
     private fun setKillSwitchEnabled(enabled: Boolean) {
         settingsStore.setKillSwitchEnabled(enabled)
         settingsState = settingsState.copy(killSwitchEnabled = enabled)
@@ -2078,8 +2092,8 @@ class MainActivity : ComponentActivity() {
             refreshingSubscription = false
             val refreshed = result.snapshot
             val bypassChanged = refreshed != null &&
-                CountryBypassPresets.effectiveDomainBypass(refreshed.bypassDomains, networkCountryIso) !=
-                CountryBypassPresets.effectiveDomainBypass(previousBypassDomains, networkCountryIso)
+                CountryBypassPresets.effectiveDomainBypass(refreshed.bypassDomains, networkCountryIso, settingsState.domainBypassEnabled) !=
+                CountryBypassPresets.effectiveDomainBypass(previousBypassDomains, networkCountryIso, settingsState.domainBypassEnabled)
             if (refreshed != null) subscription = refreshed
             refreshError = result.error
             if (result.error == SubscriptionError.NoSubscription) {
@@ -2176,7 +2190,7 @@ class MainActivity : ComponentActivity() {
         TunnelRuntime.pendingStart = PendingTunnelStart(
             preferredEndpointId = preferredEndpointId,
             endpoints = orderedEndpoints,
-            bypassDomains = CountryBypassPresets.effectiveDomainBypass(current?.bypassDomains.orEmpty(), networkCountryIso),
+            bypassDomains = CountryBypassPresets.effectiveDomainBypass(current?.bypassDomains.orEmpty(), networkCountryIso, settingsState.domainBypassEnabled),
         )
         val intent = Intent(this@MainActivity, PlexusVpnService::class.java).setAction(PlexusVpnService.ActionStart)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
