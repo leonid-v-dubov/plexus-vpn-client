@@ -253,6 +253,21 @@ more streams mostly add VK-side load and abuse surface.
 - Consequence for production design: reconnect must be driven by media-path
   health (heartbeat timeout), not by allocation-handle state.
 
+## 2026-12-09 — sustained series (cumulative ~4 minutes continuous)
+
+Three consecutive two-stream rounds without pause, 20000 payloads per
+stream per round (~80 s each), same credential on `193.203.43.x`:
+
+```text
+round 1: aggregate 3.52 mbit/s, per-stream 1.76/1.76, loss 0.0%/0.0%
+round 2: aggregate 3.52 mbit/s, per-stream 1.76/1.76, loss 0.0%/0.0%
+round 3: aggregate 3.52 mbit/s, per-stream 1.76/1.76, loss 0.0%/0.1%
+```
+
+~4 minutes of continuous two-stream traffic at the gate operating point
+with essentially zero loss. Throughput is stable across consecutive rounds
+— no throttle ramp-up or token-bucket decay observed within this horizon.
+
 ## 2026-12-09 — TURN control transport multiplexing: UDP, TCP and TLS on one port
 
 Port scans and live probe validation against two relay families
