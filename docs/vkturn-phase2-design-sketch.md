@@ -86,6 +86,28 @@ paths, or explicit user opt-in.
    credential). Zero-downtime rotation is possible because rebind is
    per-stream and the pool tolerates single-stream absence.
 
+## 6a. Rotation policy and channel diversity (user review 2026-12-09)
+
+**Rotation**: production default is randomized rotation every 30-90 min:
+harvest fresh credential, rebind pool streams one at a time (zero user-
+visible interruption — the pool tolerates single-stream absence by design).
+Rationale: continuous multi-hour allocations are the strongest relay-
+telemetry anomaly (real calls last minutes); rotation also spreads load
+across the relay fleet and constantly exercises the rebind path. Cost:
+mint count multiplies (~48/day at 30 min vs 3/day for full-lifetime use)
+— the API-side empty-call anomaly grows. Resolution of that tension is
+the join-link harvest shape (minting via joins into one persistent call
+looks *more* natural, not less) — priority of unblocking
+`getAnonymTokenByLink` (webapp apiKey) is raised accordingly.
+
+**Channel diversity**: the engine stack (wire protocol, shim, terminator,
+pooling) is transport-agnostic by design; only the credential harvest
+module and TURN endpoint selection are VK-specific. Additional whitelisted
+media/TURN carriers plug in as new harvest modules behind the same
+transport interface — vkturn is the first carrier of the class, and
+switching between carriers lives in the existing failover matrix, not in
+new machinery.
+
 ## 7. User decisions (2026-12-09 review)
 
 1. **WebView interactive harvester: build ahead as a pluggable library** —
