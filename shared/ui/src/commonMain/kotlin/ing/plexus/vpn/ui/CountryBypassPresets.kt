@@ -3,7 +3,7 @@ package ing.plexus.vpn.ui
 /** Client-bundled country app presets. Package names are additive candidates:
  * absent apps are ignored by the picker, while Android also ignores an unknown
  * package when the tunnel interface is built. Every entry was verified against
- * a public store listing or vendor package identity on 2026-12-08. */
+ * a public store listing or vendor package identity on 2026-12-08; the German entries on 2026-12-09. */
 object CountryBypassPresets {
     val russiaPackages: Set<String> = linkedSetOf(
         "ru.sberbankmobile", // SberBank Online
@@ -22,7 +22,21 @@ object CountryBypassPresets {
         "com.avito.android", // Avito
     )
 
-    private val catalogs: Map<String, Set<String>> = mapOf("ru" to russiaPackages)
+    val germanyPackages: Set<String> = linkedSetOf(
+        "com.starfinanz.smob.android.sfinanzstatus", // Sparkasse
+        "com.db.pwcc.dbmobile", // Deutsche Bank
+        "de.commerzbanking.mobil", // Commerzbank
+        "de.number26.android", // N26
+        "de.ingdiba.bankingapp", // ING Germany
+        "com.governikus.ausweisapp2", // AusweisApp (federal ID)
+        "de.hafas.android.db", // DB Navigator
+        "de.dhl.paket", // DHL Paket
+        "com.zdf.android.mediathek", // ZDFmediathek
+        "de.prosiebensat1digital.seventv", // Joyn
+        "com.zattoo.player", // Zattoo
+    )
+
+    private val catalogs: Map<String, Set<String>> = mapOf("ru" to russiaPackages, "de" to germanyPackages)
 
     /** Packages for the network country the device is registered in, or null when
      *  no preset catalog exists for it (including an unknown country). */
