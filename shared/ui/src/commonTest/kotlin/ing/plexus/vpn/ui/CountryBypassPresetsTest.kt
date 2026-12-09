@@ -69,4 +69,35 @@ class CountryBypassPresetsTest {
         assertTrue(CountryBypassPresets.effectiveDomainBypass(edited, "de", domainsEnabled = false) == edited,
             "a hand-edited list is manual control the toggle does not override")
     }
+    @Test
+    fun v2DefaultPeerResolvesTheSubscriptionCatalogForItsCountry() {
+        val v2 = ing.plexus.vpn.core.domain.BypassCatalogV2(
+            countryAtoms = mapOf("ru" to listOf("ru", "vk.com"), "de" to listOf("de", "n26.com")),
+        )
+
+        val inGermany = CountryBypassPresets.effectiveDomainBypass(emptyList(), "de", v2 = v2)
+
+        assertTrue(inGermany == listOf("de", "n26.com"))
+        assertTrue("ru" !in inGermany, "a german network must not bypass russian atoms")
+        assertTrue(CountryBypassPresets.effectiveDomainBypass(emptyList(), "fr", v2 = v2).isEmpty(),
+            "an uncatalogued country bypasses nothing even under v2")
+        assertTrue(CountryBypassPresets.effectiveDomainBypass(emptyList(), "de", domainsEnabled = false, v2 = v2).isEmpty(),
+            "the user toggle gates the automatic catalog under v2 exactly as before")
+    }
+
+    @Test
+    fun v2CustomAtomsApplyVerbatimAndTheClearedListStaysCleared() {
+        val edited = ing.plexus.vpn.core.domain.BypassCatalogV2(
+            countryAtoms = mapOf("de" to listOf("de")),
+            customAtoms = listOf("example.com"),
+        )
+        val cleared = ing.plexus.vpn.core.domain.BypassCatalogV2(
+            countryAtoms = mapOf("de" to listOf("de")),
+            customAtoms = emptyList(),
+        )
+
+        assertTrue(CountryBypassPresets.effectiveDomainBypass(emptyList(), "de", v2 = edited) == listOf("example.com"))
+        assertTrue(CountryBypassPresets.effectiveDomainBypass(emptyList(), "de", v2 = cleared).isEmpty())
+    }
+
 }
