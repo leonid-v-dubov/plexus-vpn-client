@@ -101,6 +101,7 @@ fun MainConnectScreen(
         else -> strings.disconnected
     }
     val showConnectionStatus = snapshot.phase != ConnectionPhase.Connected
+    val showButtonLabel = showConnectionStatus && buttonLabel != strings.connect
     val connectEnabled = selectedEndpoint != null && selectedEndpoint.protocol != TransportProtocol.Unsupported
     var speedTestTarget by remember { mutableStateOf<String?>(null) }
     Box(
@@ -151,7 +152,7 @@ fun MainConnectScreen(
                 glyph = connectGlyph,
                 onClick = onConnectClick,
                 enabled = connectEnabled,
-                showLabel = showConnectionStatus,
+                showLabel = showButtonLabel,
                 modifier = Modifier.padding(top = 22.dp),
             )
             if (showConnectionStatus) {
