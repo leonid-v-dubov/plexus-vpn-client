@@ -37,6 +37,13 @@ do not erode those boundaries inside this repository.
 - Subscription fetches must keep strict platform TLS validation and must not follow
   redirects. The legacy `Accept: text/plain, */*` header is deliberate: invalid
   tokens otherwise negotiate an empty 500 instead of the intended 404.
+- Domain bypass atoms are resolved per network country client-side
+  (`CountryBypassPresets.effectiveDomainBypass`): a server list verbatim-matching
+  any shipped historical default is superseded by the bundled catalog of the
+  detected country (unknown country falls back to the Russian catalog, a known
+  uncatalogued country bypasses nothing), while a hand-edited or deliberately
+  cleared server list is manual control and applies verbatim. Editing the list
+  server-side therefore opts out of the automatic per-country behavior.
 - Connect uses the persisted selected `Endpoint` through `XrayConfigCompiler`;
   never reintroduce positional subscription indexing as route selection.
 - Subscription add/replace/delete management lives on the Settings subscription
