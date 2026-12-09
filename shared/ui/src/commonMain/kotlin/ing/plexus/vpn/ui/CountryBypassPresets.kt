@@ -21,4 +21,10 @@ object CountryBypassPresets {
         "com.wildberries.ru", // Wildberries
         "com.avito.android", // Avito
     )
+
+    private val catalogs: Map<String, Set<String>> = mapOf("ru" to russiaPackages)
+
+    /** Packages for the network country the device is registered in, or null when
+     *  no preset catalog exists for it (including an unknown country). */
+    fun catalogFor(countryIso: String?): Set<String>? = countryIso?.let { catalogs[it] }
 }

@@ -86,7 +86,9 @@
     <string name="split_tunnel_apps_title">Приложения</string>
     <string name="split_tunnel_description">Выбранные приложения обходят VPN и используют обычную сеть. Доменные правила обхода из подписки применяются автоматически; обход приложений и доменов продолжает работать даже при включённом kill switch.</string>
     <string name="country_preset_title">Пресеты стран</string>
-    <string name="country_preset_current">Текущая страна — Россия</string>
+    <string name="country_preset_current">Текущая страна — %1$s</string>
+    <string name="country_preset_unsupported">Текущая страна — %1$s. Для этой страны пресеты приложений пока не поддерживаются.</string>
+    <string name="country_preset_country_unknown">неизвестна</string>
     <string name="country_preset_description">Исключить ключевые приложения страны вашего пребывания из трафика через ВПН</string>
     <string name="split_tunnel_unsupported">Раздельное туннелирование по приложениям недоступно на этой платформе.</string>
     <string name="split_tunnel_search">Поиск приложений</string>
