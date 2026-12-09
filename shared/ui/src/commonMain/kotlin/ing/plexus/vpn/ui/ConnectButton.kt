@@ -45,6 +45,7 @@ private val TileCornerRadius = 24.dp
 private val RingCornerRadius = 30.dp
 private val RingStrokeWidth = 4.dp
 private val SunnyCore = Color(0xFFFFE082)
+private val ConnectedGlow = Color(0xFFFFD500)
 
 @Composable
 fun ConnectButton(
@@ -55,6 +56,7 @@ fun ConnectButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    showLabel: Boolean = true,
 ) {
     val colors = plexusSemanticColors()
     val ringColor = when (phase) {
@@ -76,6 +78,7 @@ fun ConnectButton(
     } else {
         ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(tileSaturation) })
     }
+    val connected = phase == ConnectionPhase.Connected
     val connecting = phase == ConnectionPhase.Connecting ||
         phase == ConnectionPhase.Reconnecting ||
         phase == ConnectionPhase.Selecting
@@ -92,7 +95,11 @@ fun ConnectButton(
             Canvas(modifier = Modifier.size(ButtonSize)) {
                 val inset = strokeWidthPx / 2f
                 drawRoundRect(
-                    color = if (connecting) ringColor.copy(alpha = 0.3f) else ringColor,
+                    color = when {
+                        connecting -> ringColor.copy(alpha = 0.3f)
+                        connected -> ConnectedGlow.copy(alpha = 0.2f)
+                        else -> ringColor
+                    },
                     topLeft = Offset(inset, inset),
                     size = Size(size.width - strokeWidthPx, size.height - strokeWidthPx),
                     cornerRadius = CornerRadius(RingCornerRadius.toPx()),
@@ -100,59 +107,10 @@ fun ConnectButton(
                 )
             }
             if (connecting) {
-                val transition = rememberInfiniteTransition(label = "connectGlow")
-                val progress by transition.animateFloat(
-                    initialValue = 0f,
-                    targetValue = 1f,
-                    animationSpec = infiniteRepeatable(tween(durationMillis = 1800, easing = LinearEasing)),
-                    label = "orbit",
-                )
-                Canvas(modifier = Modifier.size(ButtonSize)) {
-                    val inset = strokeWidthPx / 2f
-                    val rectWidth = size.width - strokeWidthPx
-                    val rectHeight = size.height - strokeWidthPx
-                    val radiusPx = RingCornerRadius.toPx()
-                    val headRadius = strokeWidthPx * 1.1f
-                    val haloRadius = strokeWidthPx * 5f
-                    val tailSamples = 36
-                    val tailFraction = 0.22f
-                    val origin = Offset(inset, inset)
-                    val glow = neonColor(ringColor)
-                    for (comet in 0..1) {
-                        val headT = progress + comet * 0.5f
-                        for (i in tailSamples downTo 1) {
-                            val back = i.toFloat() / tailSamples * tailFraction
-                            val pos = roundedRectPoint(headT - back, rectWidth, rectHeight, radiusPx) + origin
-                            val fade = 1f - i.toFloat() / tailSamples
-                            drawCircle(
-                                color = glow.copy(alpha = fade * fade * 0.5f),
-                                radius = headRadius * (0.45f + 0.55f * fade),
-                                center = pos,
-                            )
-                        }
-                        val head = roundedRectPoint(headT, rectWidth, rectHeight, radiusPx) + origin
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(glow.copy(alpha = 0.5f), Color.Transparent),
-                                center = head,
-                                radius = haloRadius,
-                            ),
-                            radius = haloRadius,
-                            center = head,
-                        )
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(glow.copy(alpha = 0.95f), Color.Transparent),
-                                center = head,
-                                radius = haloRadius * 0.55f,
-                            ),
-                            radius = haloRadius * 0.55f,
-                            center = head,
-                        )
-                        drawCircle(color = glow, radius = headRadius * 0.7f, center = head)
-                        drawCircle(color = SunnyCore, radius = headRadius * 0.38f, center = head)
-                    }
-                }
+                OrbitingRingGlow(color = ringColor, durationMillis = 1800)
+            }
+            if (connected) {
+                OrbitingRingGlow(color = ConnectedGlow, durationMillis = 2600)
             }
             Box(
                 modifier = Modifier
@@ -173,13 +131,76 @@ fun ConnectButton(
                 )
             }
         }
-        Text(
-            text = label,
-            color = colors.textPrimary,
-            fontSize = PlexusTypography.Button.fontSize,
-            lineHeight = PlexusTypography.Button.lineHeight,
-            fontWeight = PlexusTypography.Button.fontWeight,
-        )
+        if (showLabel) {
+            Text(
+                text = label,
+                color = colors.textPrimary,
+                fontSize = PlexusTypography.Button.fontSize,
+                lineHeight = PlexusTypography.Button.lineHeight,
+                fontWeight = PlexusTypography.Button.fontWeight,
+            )
+        }
+    }
+}
+
+@Composable
+private fun OrbitingRingGlow(
+    color: Color,
+    durationMillis: Int,
+) {
+    val strokeWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { RingStrokeWidth.toPx() }
+    val transition = rememberInfiniteTransition(label = "connectGlow")
+    val progress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = durationMillis, easing = LinearEasing)),
+        label = "orbit",
+    )
+    Canvas(modifier = Modifier.size(ButtonSize)) {
+        val inset = strokeWidthPx / 2f
+        val rectWidth = size.width - strokeWidthPx
+        val rectHeight = size.height - strokeWidthPx
+        val radiusPx = RingCornerRadius.toPx()
+        val headRadius = strokeWidthPx * 1.1f
+        val haloRadius = strokeWidthPx * 5f
+        val tailSamples = 36
+        val tailFraction = 0.22f
+        val origin = Offset(inset, inset)
+        val glow = neonColor(color)
+        for (comet in 0..1) {
+            val headT = progress + comet * 0.5f
+            for (i in tailSamples downTo 1) {
+                val back = i.toFloat() / tailSamples * tailFraction
+                val pos = roundedRectPoint(headT - back, rectWidth, rectHeight, radiusPx) + origin
+                val fade = 1f - i.toFloat() / tailSamples
+                drawCircle(
+                    color = glow.copy(alpha = fade * fade * 0.5f),
+                    radius = headRadius * (0.45f + 0.55f * fade),
+                    center = pos,
+                )
+            }
+            val head = roundedRectPoint(headT, rectWidth, rectHeight, radiusPx) + origin
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(glow.copy(alpha = 0.5f), Color.Transparent),
+                    center = head,
+                    radius = haloRadius,
+                ),
+                radius = haloRadius,
+                center = head,
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(glow.copy(alpha = 0.95f), Color.Transparent),
+                    center = head,
+                    radius = haloRadius * 0.55f,
+                ),
+                radius = haloRadius * 0.55f,
+                center = head,
+            )
+            drawCircle(color = glow, radius = headRadius * 0.7f, center = head)
+            drawCircle(color = SunnyCore, radius = headRadius * 0.38f, center = head)
+        }
     }
 }
 

@@ -96,6 +96,7 @@ fun MainConnectScreen(
         ConnectionPhase.Error -> strings.connectionFailed
         else -> strings.disconnected
     }
+    val showConnectionStatus = snapshot.phase != ConnectionPhase.Connected
     val connectEnabled = selectedEndpoint != null && selectedEndpoint.protocol != TransportProtocol.Unsupported
     var speedTestTarget by remember { mutableStateOf<String?>(null) }
     Box(
@@ -145,23 +146,36 @@ fun MainConnectScreen(
                 glyph = connectGlyph,
                 onClick = onConnectClick,
                 enabled = connectEnabled,
+                showLabel = showConnectionStatus,
                 modifier = Modifier.padding(top = 22.dp),
             )
-            Text(
-                text = status,
-                modifier = Modifier.padding(top = 8.dp),
-                color = colors.textPrimary,
-                fontSize = PlexusTypography.Headline.fontSize,
-                lineHeight = PlexusTypography.Headline.lineHeight,
-                fontWeight = PlexusTypography.Headline.fontWeight,
-            )
-            Text(
-                text = shownEndpoint?.title ?: strings.noSubscription,
-                modifier = Modifier.padding(top = 4.dp),
-                color = colors.textMuted,
-                fontSize = PlexusTypography.BodySmall.fontSize,
-                lineHeight = PlexusTypography.BodySmall.lineHeight,
-            )
+            if (showConnectionStatus) {
+                Text(
+                    text = status,
+                    modifier = Modifier.padding(top = 8.dp),
+                    color = colors.textPrimary,
+                    fontSize = PlexusTypography.Headline.fontSize,
+                    lineHeight = PlexusTypography.Headline.lineHeight,
+                    fontWeight = PlexusTypography.Headline.fontWeight,
+                )
+            }
+            Row(
+                modifier = Modifier.padding(top = if (showConnectionStatus) 4.dp else 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                shownEndpoint?.let { endpoint ->
+                    endpointCountryForTitle(endpoint.title)?.let { country ->
+                        EndpointFlag(country = country)
+                    }
+                }
+                Text(
+                    text = shownEndpoint?.title ?: strings.noSubscription,
+                    color = colors.textMuted,
+                    fontSize = PlexusTypography.BodySmall.fontSize,
+                    lineHeight = PlexusTypography.BodySmall.lineHeight,
+                )
+            }
             Text(
                 text = snapshot.detail.orEmpty(),
                 modifier = Modifier
@@ -192,30 +206,20 @@ fun MainConnectScreen(
                 }
             }
 
-            if (sessionStats != null) {
-                SessionStatsCard(
-                    state = sessionStats,
-                    uptimeLabel = strings.sessionUptimeLabel,
-                    downloadLabel = strings.sessionDownloadLabel,
-                    uploadLabel = strings.sessionUploadLabel,
-                    modifier = Modifier.padding(top = 16.dp),
-                )
-            }
-
             if (appUpdateState != null) {
                 AppUpdateCard(
                     state = appUpdateState,
                     strings = appUpdateStrings,
                     onPrimaryClick = onAppUpdatePrimaryClick,
                     onCancelClick = onAppUpdateCancelClick,
-                    modifier = Modifier.padding(top = if (sessionStats == null) 20.dp else 12.dp),
+                    modifier = Modifier.padding(top = 20.dp),
                 )
             }
 
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = if (appUpdateState == null && sessionStats == null) 20.dp else 12.dp, bottom = 24.dp),
+                    .padding(top = if (appUpdateState == null) 20.dp else 12.dp, bottom = if (sessionStats == null) 24.dp else 0.dp),
                 shape = RoundedCornerShape(PlexusRadius.Card),
                 color = colors.surface,
                 border = BorderStroke(1.dp, colors.border),
@@ -295,6 +299,15 @@ fun MainConnectScreen(
                         )
                     }
                 }
+            }
+            if (sessionStats != null) {
+                SessionStatsCard(
+                    state = sessionStats,
+                    uptimeLabel = strings.sessionUptimeLabel,
+                    downloadLabel = strings.sessionDownloadLabel,
+                    uploadLabel = strings.sessionUploadLabel,
+                    modifier = Modifier.padding(top = 12.dp, bottom = 24.dp),
+                )
             }
             if (!errorMessage.isNullOrBlank()) {
                 Surface(
