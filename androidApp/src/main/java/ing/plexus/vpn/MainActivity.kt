@@ -907,6 +907,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshNetworkCountryIso()
+        maybeMaterializeCountryPreset()
         checkForAppUpdate()
         refreshSubscriptionIfDue()
     }
@@ -1468,6 +1469,27 @@ class MainActivity : ComponentActivity() {
             getSystemService(TelephonyManager::class.java)?.networkCountryIso
                 ?.trim()?.lowercase()?.takeIf { it.length == 2 }
         }.getOrNull()
+    }
+
+    /** Default-on contract of the app preset, symmetric to the domain bypass:
+     * a user who never touched the checkbox gets the catalog of their network
+     * country materialized once — bank and government apps working out of the
+     * box is the anti-blocking baseline. An explicit choice in either direction
+     * is final: the key exists, the materialization never fires. The write goes
+     * through the same store path as the toggle, so the settings row, the app
+     * picker and the privacy caption all show the change exactly as if the user
+     * had flipped it themselves. */
+    private fun maybeMaterializeCountryPreset() {
+        if (settingsStore.hasCountryPresetChoice()) {
+            return
+        }
+        val packages = CountryBypassPresets.catalogFor(networkCountryIso) ?: return
+        settingsStore.setCountryPresetEnabled(true, packages)
+        settingsState = settingsState.copy(
+            countryPresetEnabled = true,
+            splitTunnelEnabled = true,
+            splitTunnelExclusions = settingsState.splitTunnelExclusions + packages,
+        )
     }
 
     private fun setCountryPresetEnabled(enabled: Boolean) {
