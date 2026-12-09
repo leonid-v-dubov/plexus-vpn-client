@@ -90,12 +90,20 @@ release line — read-only behavioral use):
 
 1. `rapi/auth/guest` `{name, scopes: ["calls/<code>"]}` → guest token, sn, ts
    (live-confirmed, see above).
-2. `wim/aim/startSession` — form-encoded POST; the guest token travels as
-   the `a` parameter alongside `ts`, `k` (WIM dev key), `view=online`,
-   `clientName=webVKTeams`, `language=en-US`, `sessionTimeout`,
-   `assertCaps`, `events=myInfo,presence,buddylist,typing,hist,webrtcMsg`
-   → aimsid.
+2. `wim/aim/startSession` — **LIVE-CONFIRMED 2026-12-09**: form-encoded POST
+   to `https://u.myteam.vmailru.net/wim/aim/startSession` (note: NOT under
+   the `/api/v150/` prefix). The guest token travels as the `a` parameter
+   alongside `ts` (the ts value returned by step 1), `k` (WIM dev key),
+   `view=online`, `clientName=webVKTeams`, `language=en-US`,
+   `sessionTimeout=2592000`, `assertCaps` (four capability GUIDs),
+   `events=myInfo,presence,buddylist,typing,hist,webrtcMsg`. Answer:
+   `{"response": {"statusCode": 200, "data": {"ts": ..., "aimsid":
+   "001.<digits>:<hex>@guest", "fetchBaseURL": "https://u.myteam.vmailru.net/
+   bos/<node>/aim/fetchEvents?aimsid=…", "myInfo": {"aimId": "<hex>@guest"}}}}`.
 3. `rapi/okcalls/getAuthToken` `{aimsid}` → call token + apiServer.
+   Probing 2026-12-09: `{"reqId":…, "params": {"aimsid": …}}` is REJECTED
+   with `40200 "No token specified"` — the aimsid either travels under a
+   different parameter name or in the query string; unresolved.
 4. okcdn `auth.anonymLogin` — `session_data` version 3 carrying the call
    token → session_key.
 5. okcdn `vchat.joinConversationByLink` → `turn_server` host, username,
@@ -122,9 +130,13 @@ possible captcha escalation.
 
 1. ~~Exact envelope of `rapi/auth/guest`~~ — SOLVED 2026-12-09
    (live-confirmed, section 3 step 1).
-2. Live verification of steps 2–4 envelopes: `wim/aim/startSession` host +
-   exact response schema, `rapi/okcalls/getAuthToken` response,
-   `auth.anonymLogin` session_data v3 layout.
+2. ~~`wim/aim/startSession` host + schema~~ — SOLVED 2026-12-09
+   (live-confirmed, section 3 step 2). Remaining: correct parameter
+   carriage for `rapi/okcalls/getAuthToken` (40200 "No token specified"
+   when aimsid is passed as a JSON param), then `auth.anonymLogin`
+   session_data v3 layout, then the joinConversationByLink answer schema.
+   Recon driver scripts used for live probing: `/tmp/wsrecon*.py` on the
+   dev machine (ephemeral — regenerate from this document if gone).
 3. Exact `vchat.joinConversationByLink` answer schema: field names for
    TURN host list, ports, transports (udp/tcp/tls), TTL hints.
 4. Whether iceServers carry `turns:` (TLS) endpoints at all — affects the
