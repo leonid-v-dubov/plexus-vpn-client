@@ -32,6 +32,8 @@ data class SettingsScreenStrings(
     val countryPresetTitle: String,
     val countryPresetCurrent: String,
     val countryPresetDescription: String,
+    val countryPresetDomainsDescription: String,
+    val countryPresetPrivacyNote: String,
     val killSwitchTitle: String,
     val enableKillSwitch: String,
     val killSwitchDescription: String,

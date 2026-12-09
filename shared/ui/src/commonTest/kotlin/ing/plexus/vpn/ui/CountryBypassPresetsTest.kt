@@ -57,4 +57,16 @@ class CountryBypassPresetsTest {
         assertTrue(CountryBypassPresets.effectiveDomainBypass(emptyList(), "ru").isEmpty(),
             "a deliberately cleared list stays cleared")
     }
+
+    @Test
+    fun disabledToggleSuppressesOnlyTheAutomaticCatalog() {
+        val shipped = CountryBypassPresets.shippedServerDomainDefaults.last().split(",")
+        val edited = listOf("ru", "example.com")
+
+        assertTrue(CountryBypassPresets.effectiveDomainBypass(shipped, "ru", domainsEnabled = false).isEmpty(),
+            "the privacy-conscious user gets no automatic bypass at all")
+        assertTrue(CountryBypassPresets.effectiveDomainBypass(shipped, "de", domainsEnabled = false).isEmpty())
+        assertTrue(CountryBypassPresets.effectiveDomainBypass(edited, "de", domainsEnabled = false) == edited,
+            "a hand-edited list is manual control the toggle does not override")
+    }
 }

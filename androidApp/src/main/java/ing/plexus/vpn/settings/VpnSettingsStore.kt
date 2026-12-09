@@ -20,6 +20,7 @@ class VpnSettingsStore(context: Context) {
         splitTunnelEnabled = preferences.getBoolean(KeySplitTunnelEnabled, false),
         splitTunnelExclusions = effectiveSplitTunnelExclusions(),
         countryPresetEnabled = preferences.getBoolean(KeyCountryPresetEnabled, false),
+        domainBypassEnabled = preferences.getBoolean(KeyDomainBypassEnabled, true),
         killSwitchEnabled = preferences.getBoolean(KeyKillSwitchEnabled, false),
     )
 
@@ -51,6 +52,15 @@ class VpnSettingsStore(context: Context) {
     }
 
     fun countryPresetEnabled(): Boolean = preferences.getBoolean(KeyCountryPresetEnabled, false)
+
+    /** The automatic per-country domain bypass defaults ON: it is the shipping
+     *  behavior since the first preset release, and flipping the default off
+     *  would silently break anti-blocking for the existing user base. */
+    fun setDomainBypassEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KeyDomainBypassEnabled, enabled).apply()
+    }
+
+    fun domainBypassEnabled(): Boolean = preferences.getBoolean(KeyDomainBypassEnabled, true)
 
     fun setSplitTunnelExcluded(packageName: String, excluded: Boolean) {
         val updated = preferences.getStringSet(KeySplitTunnelExclusions, emptySet()).orEmpty().toMutableSet()
@@ -110,6 +120,7 @@ class VpnSettingsStore(context: Context) {
         private const val KeyLanguage = "language"
         private const val KeySplitTunnelEnabled = "split_tunnel_enabled"
         private const val KeySplitTunnelExclusions = "split_tunnel_exclusions"
+        private const val KeyDomainBypassEnabled = "domain_bypass_enabled"
         private const val KeyCountryPresetEnabled = "country_preset_enabled"
         private const val KeyKillSwitchEnabled = "kill_switch_enabled"
         private const val KeyAutomaticSubscriptionRefreshAttemptAt = "automatic_subscription_refresh_attempt_at"

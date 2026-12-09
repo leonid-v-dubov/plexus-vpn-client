@@ -86,6 +86,7 @@ data class VpnSettingsUiState(
     val splitTunnelEnabled: Boolean = false,
     val splitTunnelExclusions: Set<String> = emptySet(),
     val countryPresetEnabled: Boolean = false,
+    val domainBypassEnabled: Boolean = true,
     val splitTunnelApps: List<SplitTunnelAppChoice> = emptyList(),
     val killSwitchEnabled: Boolean = false,
     val diagnosticsVerboseEnabled: Boolean = false,
