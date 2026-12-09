@@ -72,6 +72,9 @@ fun EndpointRow(
                     .height(40.dp)
                     .background(if (selected) colors.accentBrand else Color.Transparent, RoundedCornerShape(PlexusRadius.Pill)),
             )
+            endpointCountryForTitle(endpoint.title)?.let { country ->
+                EndpointFlag(country = country)
+            }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = endpoint.title,

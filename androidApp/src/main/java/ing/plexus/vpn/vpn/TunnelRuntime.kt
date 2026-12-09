@@ -17,15 +17,29 @@ data class PendingTunnelStart(
     val bypassDomains: List<String> = emptyList(),
 )
 
+data class TunnelSessionStatsBaseline(
+    val startedAtElapsedRealtimeSeconds: Long,
+    val interfaceName: String? = null,
+    val downloadBytesAtStart: Long? = null,
+    val uploadBytesAtStart: Long? = null,
+)
+
 object TunnelStateBus {
     @Volatile var listener: ((ConnectionSnapshot) -> Unit)? = null
+    @Volatile var sessionStatsListener: ((TunnelSessionStatsBaseline?) -> Unit)? = null
     @Volatile var lastSnapshot: ConnectionSnapshot? = null
+    @Volatile var sessionStatsBaseline: TunnelSessionStatsBaseline? = null
     @Volatile var hardLockdownEnabled: Boolean? = null
     @Volatile var explicitThroughputMeasurementActive: Boolean = false
 
     fun publish(snapshot: ConnectionSnapshot) {
         lastSnapshot = snapshot
         listener?.invoke(snapshot)
+    }
+
+    fun publishSessionStatsBaseline(baseline: TunnelSessionStatsBaseline?) {
+        sessionStatsBaseline = baseline
+        sessionStatsListener?.invoke(baseline)
     }
 }
 

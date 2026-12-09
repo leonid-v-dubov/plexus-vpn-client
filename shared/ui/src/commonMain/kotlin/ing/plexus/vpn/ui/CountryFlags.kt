@@ -1,0 +1,80 @@
+package ing.plexus.vpn.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+
+internal enum class EndpointCountry {
+    Finland,
+    Russia,
+}
+
+internal fun endpointCountryForTitle(title: String): EndpointCountry? {
+    val normalized = title.lowercase()
+    return when {
+        "finland" in normalized || "helsinki" in normalized -> EndpointCountry.Finland
+        "moscow" in normalized || "russia" in normalized -> EndpointCountry.Russia
+        else -> null
+    }
+}
+
+@Composable
+internal fun EndpointFlag(
+    country: EndpointCountry,
+    modifier: Modifier = Modifier,
+) {
+    val colors = plexusSemanticColors()
+    val shape = RoundedCornerShape(3.dp)
+    Surface(
+        modifier = modifier.size(width = 22.dp, height = 15.dp),
+        shape = shape,
+        border = BorderStroke(1.dp, colors.border),
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize().clip(shape)) {
+            when (country) {
+                EndpointCountry.Finland -> drawFinlandFlag()
+                EndpointCountry.Russia -> drawRussiaFlag()
+            }
+        }
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFinlandFlag() {
+    val blue = Color(0xFF002F6C)
+    drawRect(Color.White)
+    drawRect(
+        color = blue,
+        topLeft = Offset(size.width * 5f / 18f, 0f),
+        size = Size(size.width * 3f / 18f, size.height),
+    )
+    drawRect(
+        color = blue,
+        topLeft = Offset(0f, size.height * 4f / 11f),
+        size = Size(size.width, size.height * 3f / 11f),
+    )
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawRussiaFlag() {
+    val stripeHeight = size.height / 3f
+    drawRect(color = Color.White, size = Size(size.width, stripeHeight))
+    drawRect(
+        color = Color(0xFF0039A6),
+        topLeft = Offset(0f, stripeHeight),
+        size = Size(size.width, stripeHeight),
+    )
+    drawRect(
+        color = Color(0xFFD52B1E),
+        topLeft = Offset(0f, stripeHeight * 2f),
+        size = Size(size.width, size.height - stripeHeight * 2f),
+    )
+}

@@ -16,6 +16,9 @@
     <string name="endpoint_unsupported">This endpoint uses a transport the app does not support yet</string>
     <string name="health_unknown">Unknown</string>
     <string name="latency_unknown">—</string>
+    <string name="session_uptime_label">Uptime</string>
+    <string name="session_download_label">↓ Download</string>
+    <string name="session_upload_label">↑ Upload</string>
     <string name="quota_unavailable">Quota information is unavailable.</string>
     <string name="quota_used">%1$s of %2$s used</string>
     <string name="quota_used_no_total">%1$s used</string>
@@ -39,6 +42,8 @@
     <string name="refresh">Refresh subscription</string>
     <string name="refreshing">Refreshing…</string>
     <string name="refresh_failed">Refresh failed: %1$s</string>
+    <string name="subscription_configs_updated">Configs updated</string>
+    <string name="subscription_configs_current">Your configs are up to date</string>
     <string name="no_subscription">No subscription installed</string>
     <string name="save_subscription">Save subscription</string>
     <string name="delete_subscription">Delete subscription</string>
