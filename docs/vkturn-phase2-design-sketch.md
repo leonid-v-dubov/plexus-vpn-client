@@ -86,6 +86,27 @@ paths, or explicit user opt-in.
    credential). Zero-downtime rotation is possible because rebind is
    per-stream and the pool tolerates single-stream absence.
 
+## 5a. The terminator-to-AWG forwarding leg (production shape)
+
+Already implemented in the terminator: `-forward <ip:port>` switches each
+media session from echo mode to a dedicated upstream UDP socket toward the
+AWG endpoint; upstream replies route back into the owning stream. Per-
+session sockets give correct NAT-like demuxing without inspecting payload.
+
+Leg properties:
+- terminator on the RF host, AWG on the foreign VPS: this is the single
+  controlled cross-border flow of the whole design. It carries only
+  AWG-encrypted UDP (opaque WireGuard-shaped datagrams) at tunnel rates.
+- Failure handling: if the leg breaks, media health evidence on all
+  streams degrades — the client sees a normal tunnel failure and the
+  failover matrix does its ordinary job; no special machinery.
+- Hardening options when needed: pin the flow through the existing xhttp
+  reserve or any surviving server-side transport; since it is ONE flow
+  from ONE controlled host, even exotic shaping is cheap. Initial shape:
+  plain UDP, same profile as today's relay-to-VPS operational traffic.
+- The RF terminator thus never needs foreign whitelist status for the
+  media plane itself; only this one thin upstream leg crosses the border.
+
 ## 6a. Rotation policy and channel diversity (user review 2026-12-09)
 
 **Rotation**: production default is randomized rotation every 30-90 min:
