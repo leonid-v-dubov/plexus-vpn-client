@@ -56,6 +56,15 @@ go vet ./...
 go build ./cmd/turnvk-client ./cmd/turnvk-server ./cmd/turnvk-probe
 ```
 
+Race detector on this Windows host: a portable MinGW-w64 gcc lives at
+`C:\tools\winlibs\mingw64\bin\gcc.exe` (winlibs 16.2.0 ucrt, installed
+2026-12-09, not on PATH):
+
+```powershell
+$env:CGO_ENABLED=1; $env:CC="C:\tools\winlibs\mingw64\bin\gcc.exe"
+go test -race ./...
+```
+
 The integration test starts a loopback pion TURN server, terminator, client
 shim and upstream UDP echo endpoint. It verifies small datagrams,
 fragmented 2500-byte datagrams and probe echoes over the full
