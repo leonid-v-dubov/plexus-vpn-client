@@ -144,6 +144,13 @@ RTP/SRTP/TURN and IP overhead. Loss is downstream sequence loss after the
 control request was accepted; clock skew is deliberately not used for
 one-way latency.
 
+All measurement binaries accept `-turn-tcp` / `-turn-tls` /
+`-turn-sni <name>` to select the TURN control transport (UDP default, plain
+TCP fallback, TLS fallback) and `-cred <file>` / `-secret-file <path>` so
+credential material never appears in process command lines. VK relays
+multiplex UDP+TCP+TLS on the same port 19302 — see
+`../../docs/vkturn-measurements.md`.
+
 `turnvk-soak` keeps one media stream open and sends small probe frames at a
 slow cadence. Set `-rebind` high (for example `2h`) when measuring native
 TURN allocation survival; the default client rebind ladder would otherwise
