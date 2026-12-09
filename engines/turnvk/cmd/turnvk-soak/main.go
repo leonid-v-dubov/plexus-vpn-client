@@ -18,6 +18,8 @@ func main() {
 	var (
 		turnServer = flag.String("turn", "", "TURN server host:port")
 		turnTLS    = flag.Bool("turn-tls", false, "use TCP/TLS for the TURN control connection")
+		turnTCP    = flag.Bool("turn-tcp", false, "use plain TCP for the TURN control connection")
+		turnSNI    = flag.String("turn-sni", "", "TLS server name override for the TURN control connection")
 		username   = flag.String("user", "", "TURN username")
 		password   = flag.String("pass", "", "TURN password")
 		secret     = flag.String("secret", "", "terminator shared secret")
@@ -51,6 +53,8 @@ func main() {
 		ServerAddr:     serverAddr,
 		StreamCount:    1,
 		UseTLS:         *turnTLS,
+		UseTCP:         *turnTCP,
+		TURNServerName: *turnSNI,
 		RebindInterval: *rebind,
 		TURNTimeout:    15 * time.Second,
 		Logger:         logger,
