@@ -160,6 +160,48 @@ reference implementation deliberately avoids (a fresh call per mint is the
 abuse pattern VK is most likely to notice; a long-lived call with rotating
 guest joins blends in).
 
+## 3.6 TURN allocation proof (2026-12-09) — HARVEST PATH VIABLE
+
+Freshly harvested creation-answer credentials were fed to a stock pion
+`turn/v5` client (`engines/turnvk/cmd/alloctest`):
+
+```
+ALLOCATE OK in 157ms — relayed address: 95.163.34.140:45050
+```
+
+The complete chain — guest creation of a WorkSpace call with no account,
+no captcha, stock TLS fingerprint — yields working TURN credentials that a
+standard TURN client allocates against within ~160ms. **The harvest path is
+viable as of 2026-12-09.**
+
+Observed endpoint facts:
+
+- TURN urls are IP literals on port **19302** (no DNS hostnames, no TLS
+  `turns:` endpoints observed): two per answer, e.g.
+  `turn:95.163.34.140:19302` + `turn:95.163.34.145:19302` in one mint,
+  `turn:193.203.43.0:19302` + `turn:91.231.135.188:19302` in another —
+  the relay fleet varies per call.
+- STUN urls accompany them (`stun:…:19302`).
+- Media/websocket infrastructure: `wss://videowebrtc.okcdn.ru/ws2`,
+  `ws_ip_addresses`/`wt_ip_addresses` in 155.212.204.0/155.212.205.x.
+- Credential shape: username 27 chars, credential 28 chars.
+- `pion` needs `RequestedAddressFamilyIPv4` pinned (known prototype fact).
+
+Measurement implications for the Phase 2 gate:
+
+- Port 19302 is the vk-quic-adjacent UDP port family — consistent with the
+  whitelist-survival hypothesis; direct confirmation of UDP reachability
+  through throttled RF lanes is itself a gate measurement.
+- No `turns:` TLS fallback observed so far — if RF whitelist end-state
+  kills UDP, this transport dies with it. That risk was already priced
+  into the plan; it is now concretely confirmed as the primary survivability
+  question.
+- Creation-answer harvesting (one call per mint) is sufficient for the
+  measurement campaign. The join-by-link mint path (one long-lived call,
+  rotating guests — the stealthier production shape) still has one
+  unresolved parameter shape: `join_link.decode_error` on the raw 96-char
+  creation-side join code. Not a gate blocker.
+
 ## 4. TLS fingerprinting pressure
 
 Multiple sibling implementations drive this flow through a TLS-fingerprint-
