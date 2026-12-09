@@ -27,6 +27,7 @@ func main() {
 		size       = flag.Int("size", client.DefaultProbeSize, "probe payload size in bytes")
 		interval   = flag.Duration("interval", client.DefaultProbeInterval, "interval between probe sends inside the window")
 		timeout    = flag.Duration("timeout", client.DefaultProbeTimeout, "per-probe loss timeout")
+		window     = flag.Int("window", client.DefaultProbeWindow, "maximum probe echoes in flight")
 	)
 	flag.Parse()
 	if *turnServer == "" || *username == "" || *password == "" || *secret == "" || *peer == "" {
@@ -57,6 +58,7 @@ func main() {
 		Size:     *size,
 		Interval: *interval,
 		Timeout:  *timeout,
+		Window:   *window,
 	})
 	if err != nil {
 		logger.Printf("fatal: %v", err)
