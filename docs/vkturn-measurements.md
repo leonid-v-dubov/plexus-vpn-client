@@ -319,6 +319,26 @@ VK-path capacity is lost to encapsulation, so 3.75 mbit/s of VK wire rate
 yields ~3.45 mbit/s of user-visible IP throughput before the inner TCP's
 own overhead (which is identical for any VPN).
 
+## Preliminary gate assessment (2026-12-09, evidence still accumulating)
+
+Phase 1 gate criteria vs measured evidence:
+
+| Criterion | Status | Evidence |
+|---|---|---|
+| Harvest path viability | **PASS** | guest chain 6/6 local + 4/4 MSK, no captcha, no rate limiting |
+| Re-harvest cost | **PASS** | 1.4-1.6 s non-RU vantage, 0.33-0.39 s RF vantage — negligible even at daily re-minting |
+| Credential lifetime | likely **PASS** | embedded expiry = harvest+8h exactly; recorder confirming (rounds 1-3 ok) |
+| Allocation survival | **open** | long soak running 08:51-17:21 UTC; first 12 minutes clean |
+| Sustained bandwidth | **PASS** | 3.50 mbit/s zero-loss over 55 s (2 streams); 5.22 mbit/s at 3 streams; linear scaling |
+| Bandwidth target 3-5 mbit/s | **PASS** | 2 streams hit the floor, 3 streams exceed the top; pool quota (10) is ample |
+| Relay-family variance | low | two families tested, identical behavior; RTT stable ~100 ms |
+| Whitelist survivability | partially de-risked | UDP+TCP+TLS multiplex on one port; TLS carries valid VK cert; total IP de-whitelisting still fatal |
+| Join-link stealth shape | open, non-blocking | creation-per-mint works; join chain mapped but blocked at app-key permission boundary |
+
+Interim bottom line: **bandwidth and harvest mechanics pass the gate
+comfortably**; the decision now hinges on allocation/credential survival
+behavior over hours, which the running long measurements answer today.
+
 ## Remaining gate unknowns
 
 1. Credential TTL: predicted 8h analytically; recorder confirms empirically
