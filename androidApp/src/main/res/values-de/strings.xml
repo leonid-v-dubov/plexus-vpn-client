@@ -16,6 +16,9 @@
     <string name="endpoint_unsupported">Dieser Endpunkt verwendet einen Transport, den die App noch nicht unterstützt</string>
     <string name="health_unknown">Unbekannt</string>
     <string name="latency_unknown">—</string>
+    <string name="session_uptime_label">Laufzeit</string>
+    <string name="session_download_label">↓ Download</string>
+    <string name="session_upload_label">↑ Upload</string>
     <string name="quota_unavailable">Kontingentinformationen sind nicht verfügbar.</string>
     <string name="quota_used">%1$s von %2$s verbraucht</string>
     <string name="quota_used_no_total">%1$s verbraucht</string>

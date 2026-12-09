@@ -55,6 +55,7 @@ fun MainConnectScreen(
     refreshNotice: String?,
     connectGlyph: Painter,
     activeFeatureText: String?,
+    sessionStats: SessionStatsUiState?,
     appUpdateState: AppUpdateUiState?,
     appUpdateStrings: AppUpdateStrings,
     onAppUpdatePrimaryClick: () -> Unit,
@@ -191,20 +192,30 @@ fun MainConnectScreen(
                 }
             }
 
+            if (sessionStats != null) {
+                SessionStatsCard(
+                    state = sessionStats,
+                    uptimeLabel = strings.sessionUptimeLabel,
+                    downloadLabel = strings.sessionDownloadLabel,
+                    uploadLabel = strings.sessionUploadLabel,
+                    modifier = Modifier.padding(top = 16.dp),
+                )
+            }
+
             if (appUpdateState != null) {
                 AppUpdateCard(
                     state = appUpdateState,
                     strings = appUpdateStrings,
                     onPrimaryClick = onAppUpdatePrimaryClick,
                     onCancelClick = onAppUpdateCancelClick,
-                    modifier = Modifier.padding(top = 20.dp),
+                    modifier = Modifier.padding(top = if (sessionStats == null) 20.dp else 12.dp),
                 )
             }
 
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = if (appUpdateState == null) 20.dp else 12.dp, bottom = 24.dp),
+                    .padding(top = if (appUpdateState == null && sessionStats == null) 20.dp else 12.dp, bottom = 24.dp),
                 shape = RoundedCornerShape(PlexusRadius.Card),
                 color = colors.surface,
                 border = BorderStroke(1.dp, colors.border),

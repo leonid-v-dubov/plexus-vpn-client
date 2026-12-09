@@ -16,6 +16,9 @@
     <string name="endpoint_unsupported">Эта точка подключения использует транспорт, который приложение пока не поддерживает</string>
     <string name="health_unknown">Неизвестно</string>
     <string name="latency_unknown">—</string>
+    <string name="session_uptime_label">Аптайм</string>
+    <string name="session_download_label">↓ Загружено</string>
+    <string name="session_upload_label">↑ Отправлено</string>
     <string name="quota_unavailable">Данные о квоте недоступны.</string>
     <string name="quota_used">Использовано %1$s из %2$s</string>
     <string name="quota_used_no_total">Использовано %1$s</string>

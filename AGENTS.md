@@ -115,6 +115,17 @@ do not erode those boundaries inside this repository.
   material. It is only a transport-reachability hint; the actual recovery decision
   is still validated by the normal tunnel-start and traffic-verification path.
 
+## Session statistics
+
+- Main-screen session uptime and byte totals are local-only, memory-only
+  session state. A successful tunnel start anchors a new baseline; automatic
+  reconnects start a new session just like manual connects. Android reads the
+  per-interface `TrafficStats` counters of the tun interface owning the VPN
+  address: on a tun device rx is userspace-written download traffic and tx is
+  app-originated upload traffic. Android versions or devices without
+  per-interface byte counters keep uptime but render the byte totals as
+  unavailable. These values are never persisted, logged or uploaded.
+
 ## Speed measurement
 
 - Speedtest payloads stay on the first-party machine API host family
