@@ -479,6 +479,7 @@ class MainActivity : ComponentActivity() {
                 settingsState.domainBypassEnabled,
                 subscription?.bypassV2,
             )
+            val domainBypassAtomsDisplay = domainBypassAtomsNow.map(::displayableBypassAtom)
             val settingsStrings = SettingsScreenStrings(
                 title = stringResource(R.string.settings),
                 back = stringResource(R.string.back),
@@ -725,7 +726,7 @@ class MainActivity : ComponentActivity() {
                         onCountryPresetChange = ::setCountryPresetEnabled,
                         onDomainBypassChange = ::setDomainBypassEnabled,
                         countryPresetAvailable = countryPresetAvailableNow,
-                        domainBypassAtoms = domainBypassAtomsNow,
+                        domainBypassAtoms = domainBypassAtomsDisplay,
                         onKillSwitchEnabledChange = ::setKillSwitchEnabled,
                         onOpenSystemVpnSettings = ::openSystemVpnSettings,
                         onDiagnosticsVerboseEnabledChange = ::setDiagnosticsVerboseEnabled,
@@ -1437,6 +1438,18 @@ class MainActivity : ComponentActivity() {
     private fun setSplitTunnelEnabled(enabled: Boolean) {
         settingsStore.setSplitTunnelEnabled(enabled)
         settingsState = settingsState.copy(splitTunnelEnabled = enabled)
+    }
+
+    /** Presentation-only rendering of a bypass atom: bare atoms gain the
+     * wildcard prefix users recognize from other software, punycode segments
+     * decode to their unicode zone. The tunnel compiler keeps consuming the
+     * untouched atoms — this transform exists exclusively for the rules dialog. */
+    private fun displayableBypassAtom(atom: String): String {
+        if (atom.contains(":")) {
+            return atom // domain:/geoip:-prefixed atoms are already explicit notation
+        }
+        val decoded = runCatching { java.net.IDN.toUnicode(atom) }.getOrDefault(atom)
+        return "*.$decoded"
     }
 
     private fun setSplitTunnelAppExcluded(packageName: String, excluded: Boolean) {

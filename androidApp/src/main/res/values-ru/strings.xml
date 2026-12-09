@@ -94,7 +94,7 @@
     <string name="country_preset_privacy_note">Исключённый трафик идёт напрямую, мимо ВПН, и остаётся виден вашему провайдеру.</string>
     <string name="country_preset_view_rules">Показать действующие правила обхода</string>
     <string name="country_preset_rules_title">Трафик в обход VPN</string>
-    <string name="country_preset_rules_syntax">Записи — доменные атомы xray: домен без префикса покрывает и свои поддомены, простая двухбуквенная запись — всю национальную зону.</string>
+    <string name="country_preset_rules_syntax">Запись со звёздочкой покрывает сам домен и все его поддомены.</string>
     <string name="country_preset_rules_empty">Сейчас в обход не идёт ничего — весь трафик проходит через VPN.</string>
     <string name="split_tunnel_unsupported">Раздельное туннелирование по приложениям недоступно на этой платформе.</string>
     <string name="split_tunnel_search">Поиск приложений</string>

@@ -92,7 +92,7 @@
     <string name="country_preset_privacy_note">Bypassed traffic goes directly, outside the VPN, and stays visible to your internet provider.</string>
     <string name="country_preset_view_rules">Show active bypass rules</string>
     <string name="country_preset_rules_title">Traffic bypassing the VPN</string>
-    <string name="country_preset_rules_syntax">Entries are xray domain atoms: a bare domain also covers its subdomains, a plain two-letter entry covers the whole national zone.</string>
+    <string name="country_preset_rules_syntax">A wildcard entry covers the domain itself and all its subdomains.</string>
     <string name="country_preset_rules_empty">Nothing is bypassed right now — all traffic goes through the VPN.</string>
     <string name="split_tunnel_unsupported">Per-app split tunneling is not available on this platform.</string>
     <string name="split_tunnel_search">Search apps</string>
