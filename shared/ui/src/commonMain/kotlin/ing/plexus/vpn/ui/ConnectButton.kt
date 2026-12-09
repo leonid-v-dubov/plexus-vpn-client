@@ -1,8 +1,6 @@
 package ing.plexus.vpn.ui
 
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -14,7 +12,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -31,8 +28,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.semantics.contentDescription
@@ -49,10 +44,7 @@ private val TileSize = 136.dp
 private val TileCornerRadius = 24.dp
 private val RingCornerRadius = 30.dp
 private val RingStrokeWidth = 4.dp
-private val ConnectedGlowSize = 242.dp
 private val SunnyCore = Color(0xFFFFE082)
-private val ConnectedGlow = Color(0xFFFFD500)
-private val SunbeamCore = Color(0xFFFFF0A8)
 
 @Composable
 fun ConnectButton(
@@ -85,7 +77,6 @@ fun ConnectButton(
     } else {
         ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(tileSaturation) })
     }
-    val connected = phase == ConnectionPhase.Connected
     val connecting = phase == ConnectionPhase.Connecting ||
         phase == ConnectionPhase.Reconnecting ||
         phase == ConnectionPhase.Selecting
@@ -98,24 +89,71 @@ fun ConnectButton(
             modifier = Modifier.size(ButtonSize),
             contentAlignment = Alignment.Center,
         ) {
-            if (!connected) {
-                val strokeWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { RingStrokeWidth.toPx() }
-                Canvas(modifier = Modifier.size(ButtonSize)) {
-                    val inset = strokeWidthPx / 2f
-                    drawRoundRect(
-                        color = if (connecting) ringColor.copy(alpha = 0.3f) else ringColor,
-                        topLeft = Offset(inset, inset),
-                        size = Size(size.width - strokeWidthPx, size.height - strokeWidthPx),
-                        cornerRadius = CornerRadius(RingCornerRadius.toPx()),
-                        style = Stroke(width = strokeWidthPx),
-                    )
-                }
+            val strokeWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { RingStrokeWidth.toPx() }
+            Canvas(modifier = Modifier.size(ButtonSize)) {
+                val inset = strokeWidthPx / 2f
+                drawRoundRect(
+                    color = if (connecting) ringColor.copy(alpha = 0.3f) else ringColor,
+                    topLeft = Offset(inset, inset),
+                    size = Size(size.width - strokeWidthPx, size.height - strokeWidthPx),
+                    cornerRadius = CornerRadius(RingCornerRadius.toPx()),
+                    style = Stroke(width = strokeWidthPx),
+                )
             }
             if (connecting) {
-                OrbitingRingGlow(color = ringColor, durationMillis = 1800)
-            }
-            if (connected) {
-                ConnectedSunGlow()
+                val transition = rememberInfiniteTransition(label = "connectGlow")
+                val progress by transition.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(tween(durationMillis = 1800, easing = LinearEasing)),
+                    label = "orbit",
+                )
+                Canvas(modifier = Modifier.size(ButtonSize)) {
+                    val inset = strokeWidthPx / 2f
+                    val rectWidth = size.width - strokeWidthPx
+                    val rectHeight = size.height - strokeWidthPx
+                    val radiusPx = RingCornerRadius.toPx()
+                    val headRadius = strokeWidthPx * 1.1f
+                    val haloRadius = strokeWidthPx * 5f
+                    val tailSamples = 36
+                    val tailFraction = 0.22f
+                    val origin = Offset(inset, inset)
+                    val glow = neonColor(ringColor)
+                    for (comet in 0..1) {
+                        val headT = progress + comet * 0.5f
+                        for (i in tailSamples downTo 1) {
+                            val back = i.toFloat() / tailSamples * tailFraction
+                            val pos = roundedRectPoint(headT - back, rectWidth, rectHeight, radiusPx) + origin
+                            val fade = 1f - i.toFloat() / tailSamples
+                            drawCircle(
+                                color = glow.copy(alpha = fade * fade * 0.5f),
+                                radius = headRadius * (0.45f + 0.55f * fade),
+                                center = pos,
+                            )
+                        }
+                        val head = roundedRectPoint(headT, rectWidth, rectHeight, radiusPx) + origin
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(glow.copy(alpha = 0.5f), Color.Transparent),
+                                center = head,
+                                radius = haloRadius,
+                            ),
+                            radius = haloRadius,
+                            center = head,
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(glow.copy(alpha = 0.95f), Color.Transparent),
+                                center = head,
+                                radius = haloRadius * 0.55f,
+                            ),
+                            radius = haloRadius * 0.55f,
+                            center = head,
+                        )
+                        drawCircle(color = glow, radius = headRadius * 0.7f, center = head)
+                        drawCircle(color = SunnyCore, radius = headRadius * 0.38f, center = head)
+                    }
+                }
             }
             Box(
                 modifier = Modifier
@@ -144,176 +182,6 @@ fun ConnectButton(
                 lineHeight = PlexusTypography.Button.lineHeight,
                 fontWeight = PlexusTypography.Button.fontWeight,
             )
-        }
-    }
-}
-
-@Composable
-private fun ConnectedSunGlow() {
-    val transition = rememberInfiniteTransition(label = "connectedSunGlow")
-    val pulse by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "pulse",
-    )
-    Canvas(modifier = Modifier.requiredSize(ConnectedGlowSize)) {
-        val maxRadius = size.minDimension / 2f
-        val haloRadius = maxRadius * (0.94f + 0.05f * pulse)
-        val lift = 0.06f * pulse
-        drawCircle(
-            brush = Brush.radialGradient(
-                colorStops = arrayOf(
-                    0.0f to SunbeamCore.copy(alpha = 0.60f + lift),
-                    0.38f to ConnectedGlow.copy(alpha = 0.43f + lift),
-                    0.62f to ConnectedGlow.copy(alpha = 0.24f + lift),
-                    0.84f to ConnectedGlow.copy(alpha = 0.08f),
-                    1.0f to Color.Transparent,
-                ),
-                center = center,
-                radius = haloRadius,
-            ),
-            radius = haloRadius,
-            center = center,
-        )
-
-        val rayCount = 20
-        val innerBase = 4.dp.toPx()
-        for (i in 0 until rayCount) {
-            val seed = ((i * 37) % 11) / 10f
-            val cardinal = i % (rayCount / 4) == 0
-            val angle = i * 2.0 * PI / rayCount + (seed - 0.5) * 0.035
-            val lengthFactor = when {
-                cardinal -> 0.98f
-                i % 3 == 0 -> 0.90f
-                i % 3 == 1 -> 0.82f
-                else -> 0.87f
-            } + seed * 0.04f
-            val length = maxRadius * lengthFactor * (0.96f + 0.04f * pulse)
-            val width = if (cardinal) {
-                (7.0f + seed * 2.5f).dp.toPx()
-            } else {
-                (4.5f + seed * 4.0f).dp.toPx()
-            }
-            val alpha = ((if (cardinal) 0.86f else 0.68f) + 0.14f * pulse).coerceAtMost(1f)
-            drawSunbeam(
-                center = center,
-                angle = angle,
-                length = length,
-                innerRadius = innerBase + seed * 8.dp.toPx(),
-                halfWidth = width * 2.2f,
-                color = ConnectedGlow,
-                alphaScale = alpha * 0.42f,
-            )
-            drawSunbeam(
-                center = center,
-                angle = angle,
-                length = length,
-                innerRadius = innerBase + seed * 8.dp.toPx(),
-                halfWidth = width * 0.62f,
-                color = SunbeamCore,
-                alphaScale = alpha,
-            )
-        }
-    }
-}
-
-private fun DrawScope.drawSunbeam(
-    center: Offset,
-    angle: Double,
-    length: Float,
-    innerRadius: Float,
-    halfWidth: Float,
-    color: Color,
-    alphaScale: Float,
-) {
-    val dx = cos(angle).toFloat()
-    val dy = sin(angle).toFloat()
-    val px = -dy
-    val py = dx
-    val baseX = center.x + dx * innerRadius
-    val baseY = center.y + dy * innerRadius
-    val path = Path().apply {
-        moveTo(baseX + px * halfWidth, baseY + py * halfWidth)
-        lineTo(center.x + dx * length, center.y + dy * length)
-        lineTo(baseX - px * halfWidth, baseY - py * halfWidth)
-        close()
-    }
-    drawPath(
-        path = path,
-        brush = Brush.radialGradient(
-            colorStops = arrayOf(
-                0.0f to color.copy(alpha = 0.58f * alphaScale),
-                0.45f to color.copy(alpha = 0.38f * alphaScale),
-                0.80f to color.copy(alpha = 0.13f * alphaScale),
-                1.0f to Color.Transparent,
-            ),
-            center = center,
-            radius = length,
-        ),
-    )
-}
-
-@Composable
-private fun OrbitingRingGlow(
-    color: Color,
-    durationMillis: Int,
-) {
-    val strokeWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { RingStrokeWidth.toPx() }
-    val transition = rememberInfiniteTransition(label = "connectGlow")
-    val progress by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(durationMillis = durationMillis, easing = LinearEasing)),
-        label = "orbit",
-    )
-    Canvas(modifier = Modifier.size(ButtonSize)) {
-        val inset = strokeWidthPx / 2f
-        val rectWidth = size.width - strokeWidthPx
-        val rectHeight = size.height - strokeWidthPx
-        val radiusPx = RingCornerRadius.toPx()
-        val headRadius = strokeWidthPx * 1.1f
-        val haloRadius = strokeWidthPx * 5f
-        val tailSamples = 36
-        val tailFraction = 0.22f
-        val origin = Offset(inset, inset)
-        val glow = neonColor(color)
-        for (comet in 0..1) {
-            val headT = progress + comet * 0.5f
-            for (i in tailSamples downTo 1) {
-                val back = i.toFloat() / tailSamples * tailFraction
-                val pos = roundedRectPoint(headT - back, rectWidth, rectHeight, radiusPx) + origin
-                val fade = 1f - i.toFloat() / tailSamples
-                drawCircle(
-                    color = glow.copy(alpha = fade * fade * 0.5f),
-                    radius = headRadius * (0.45f + 0.55f * fade),
-                    center = pos,
-                )
-            }
-            val head = roundedRectPoint(headT, rectWidth, rectHeight, radiusPx) + origin
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(glow.copy(alpha = 0.5f), Color.Transparent),
-                    center = head,
-                    radius = haloRadius,
-                ),
-                radius = haloRadius,
-                center = head,
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(glow.copy(alpha = 0.95f), Color.Transparent),
-                    center = head,
-                    radius = haloRadius * 0.55f,
-                ),
-                radius = haloRadius * 0.55f,
-                center = head,
-            )
-            drawCircle(color = glow, radius = headRadius * 0.7f, center = head)
-            drawCircle(color = SunnyCore, radius = headRadius * 0.38f, center = head)
         }
     }
 }

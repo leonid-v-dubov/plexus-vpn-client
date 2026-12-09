@@ -6,8 +6,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -17,7 +19,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -216,10 +220,11 @@ fun MainConnectScreen(
                 )
             }
 
+            Spacer(modifier = Modifier.height(64.dp))
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = if (appUpdateState == null) 20.dp else 12.dp, bottom = if (sessionStats == null) 24.dp else 0.dp),
+                    .padding(top = if (appUpdateState == null) 20.dp else 12.dp, bottom = 24.dp),
                 shape = RoundedCornerShape(PlexusRadius.Card),
                 color = colors.surface,
                 border = BorderStroke(1.dp, colors.border),
@@ -238,8 +243,20 @@ fun MainConnectScreen(
                             fontWeight = FontWeight.SemiBold,
                         )
                         if (hasSubscription) {
-                            TextButton(onClick = onRefreshSubscription, enabled = !refreshingSubscription) {
-                                Text(if (refreshingSubscription) strings.refreshing else strings.refresh)
+                            IconButton(onClick = onRefreshSubscription, enabled = !refreshingSubscription) {
+                                if (refreshingSubscription) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        color = colors.accentPrimary,
+                                        strokeWidth = 2.dp,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = strings.refresh,
+                                        tint = colors.accentPrimary,
+                                    )
+                                }
                             }
                         }
                     }
@@ -300,15 +317,6 @@ fun MainConnectScreen(
                     }
                 }
             }
-            if (sessionStats != null) {
-                SessionStatsCard(
-                    state = sessionStats,
-                    uptimeLabel = strings.sessionUptimeLabel,
-                    downloadLabel = strings.sessionDownloadLabel,
-                    uploadLabel = strings.sessionUploadLabel,
-                    modifier = Modifier.padding(top = 12.dp, bottom = 24.dp),
-                )
-            }
             if (!errorMessage.isNullOrBlank()) {
                 Surface(
                     modifier = Modifier
@@ -325,6 +333,27 @@ fun MainConnectScreen(
                         lineHeight = PlexusTypography.BodySmall.lineHeight,
                     )
                 }
+            }
+            if (sessionStats != null) {
+                Spacer(modifier = Modifier.height(96.dp))
+            }
+        }
+        if (sessionStats != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .safeDrawingPadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 12.dp)
+                    .widthIn(max = 480.dp)
+                    .fillMaxWidth(),
+            ) {
+                SessionStatsCard(
+                    state = sessionStats,
+                    uptimeLabel = strings.sessionUptimeLabel,
+                    downloadLabel = strings.sessionDownloadLabel,
+                    uploadLabel = strings.sessionUploadLabel,
+                )
             }
         }
     }

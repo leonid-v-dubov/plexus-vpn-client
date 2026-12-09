@@ -831,7 +831,7 @@ class MainActivity : ComponentActivity() {
                             subscriptionError = null
                             settingsVisible = true
                         },
-                        onRefreshSubscription = ::refreshSubscription,
+                        onRefreshSubscription = { refreshSubscription(notifyUser = true) },
                         onSettingsClick = {
                             settingsState = settingsState.copy(
                                 tunnelActive = snapshot.phase.isTunnelActive(),
@@ -2183,11 +2183,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun refreshSubscription() {
+    private fun refreshSubscription(notifyUser: Boolean = false) {
         if (refreshingSubscription) return
         refreshingSubscription = true
         scope.launch {
-            val previousBypassDomains = subscription?.bypassDomains.orEmpty()
+            val before = subscription
+            val previousBypassDomains = before?.bypassDomains.orEmpty()
             val result = withContext(Dispatchers.IO) { repository.refresh() }
             refreshingSubscription = false
             val refreshed = result.snapshot
@@ -2199,10 +2200,25 @@ class MainActivity : ComponentActivity() {
             if (result.error == SubscriptionError.NoSubscription) {
                 subscription = null
             }
+            if (notifyUser && result.success && refreshed != null) {
+                val messageRes = if (sameSubscriptionContent(before, refreshed)) {
+                    R.string.subscription_configs_current
+                } else {
+                    R.string.subscription_configs_updated
+                }
+                Toast.makeText(this@MainActivity, messageRes, Toast.LENGTH_SHORT).show()
+            }
             if (bypassChanged && snapshot.phase.isTunnelActive()) {
                 connectTunnel()
             }
         }
+    }
+
+    private fun sameSubscriptionContent(first: SubscriptionSnapshot?, second: SubscriptionSnapshot?): Boolean {
+        if (first == null || second == null) return false
+        return first.endpoints == second.endpoints &&
+            first.bypassDomains == second.bypassDomains &&
+            first.bypassV2 == second.bypassV2
     }
 
     private fun toggleTunnel() {

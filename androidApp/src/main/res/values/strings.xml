@@ -42,6 +42,8 @@
     <string name="refresh">Refresh subscription</string>
     <string name="refreshing">Refreshing…</string>
     <string name="refresh_failed">Refresh failed: %1$s</string>
+    <string name="subscription_configs_updated">Configs updated</string>
+    <string name="subscription_configs_current">Your configs are up to date</string>
     <string name="no_subscription">No subscription installed</string>
     <string name="save_subscription">Save subscription</string>
     <string name="delete_subscription">Delete subscription</string>

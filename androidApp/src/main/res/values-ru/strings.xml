@@ -42,6 +42,8 @@
     <string name="refresh">Обновить подписку</string>
     <string name="refreshing">Обновление…</string>
     <string name="refresh_failed">Не удалось обновить: %1$s</string>
+    <string name="subscription_configs_updated">Конфиги обновлены</string>
+    <string name="subscription_configs_current">У вас актуальные конфиги</string>
     <string name="no_subscription">Подписка не установлена</string>
     <string name="save_subscription">Сохранить подписку</string>
     <string name="delete_subscription">Удалить подписку</string>
