@@ -77,9 +77,10 @@ object CountryBypassPresets {
     /** Effective bypass atoms for the tunnel. A hand-edited or deliberately
      * cleared server list wins verbatim — editing means taking manual control.
      * A shipped default resolves to the detected network country's catalog;
-     * an unknown country falls back to the Russian catalog because detection
-     * gaps cluster on secondary devices of the primary audience, while a known
-     * country without a catalog bypasses nothing. */
+     * an unknown or uncatalogued country bypasses nothing — the same closed
+     * posture as the app preset, which hides its checkbox when unsupported.
+     * Guessing Russia here would silently strip exactly the protection a
+     * traveller abroad relies on. */
     fun effectiveDomainBypass(serverAtoms: List<String>, countryIso: String?): List<String> {
         if (serverAtoms.isEmpty()) {
             return emptyList()
@@ -88,7 +89,7 @@ object CountryBypassPresets {
         if (joined !in shippedServerDomainDefaults) {
             return serverAtoms
         }
-        val catalog = if (countryIso == null) russiaDomainAtoms else domainCatalogs[countryIso].orEmpty()
+        val catalog = countryIso?.let { domainCatalogs[it] }.orEmpty()
         return catalog.toList()
     }
 
