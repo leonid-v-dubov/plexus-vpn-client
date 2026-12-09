@@ -92,6 +92,10 @@
     <string name="country_preset_description">Исключить ключевые приложения страны вашего пребывания из трафика через ВПН</string>
     <string name="country_preset_domains_description">Исключить сайты и сервисы страны вашего пребывания из трафика через ВПН</string>
     <string name="country_preset_privacy_note">Исключённый трафик идёт напрямую, мимо ВПН, и остаётся виден вашему провайдеру.</string>
+    <string name="country_preset_view_rules">Показать действующие правила обхода</string>
+    <string name="country_preset_rules_title">Трафик в обход VPN</string>
+    <string name="country_preset_rules_syntax">Запись со звёздочкой покрывает сам домен и все его поддомены.</string>
+    <string name="country_preset_rules_empty">Сейчас в обход не идёт ничего — весь трафик проходит через VPN.</string>
     <string name="split_tunnel_unsupported">Раздельное туннелирование по приложениям недоступно на этой платформе.</string>
     <string name="split_tunnel_search">Поиск приложений</string>
     <string name="split_tunnel_no_apps">Нет подходящих приложений.</string>
