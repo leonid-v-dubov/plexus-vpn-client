@@ -16,7 +16,7 @@ const (
 	DefaultProbeSize     = 256
 	DefaultProbeInterval = 20 * time.Millisecond
 	DefaultProbeTimeout  = 2 * time.Second
-	defaultProbeWindow   = 16
+	DefaultProbeWindow   = 16
 )
 
 type ProbeSettings struct {
@@ -24,6 +24,7 @@ type ProbeSettings struct {
 	Size     int
 	Interval time.Duration
 	Timeout  time.Duration
+	Window   int
 }
 
 type ProbeSummary struct {
@@ -56,8 +57,11 @@ func RunProbe(ctx context.Context, cfg Config, settings ProbeSettings) (ProbeSum
 	if settings.Timeout == 0 {
 		settings.Timeout = DefaultProbeTimeout
 	}
-	if settings.Count < 0 || settings.Size < 18 || settings.Size > wire.MaxFragmentPayload {
-		return ProbeSummary{}, fmt.Errorf("invalid probe count/size: count=%d size=%d", settings.Count, settings.Size)
+	if settings.Window == 0 {
+		settings.Window = DefaultProbeWindow
+	}
+	if settings.Count < 0 || settings.Size < 18 || settings.Size > wire.MaxFragmentPayload || settings.Window < 0 {
+		return ProbeSummary{}, fmt.Errorf("invalid probe settings: count=%d size=%d window=%d", settings.Count, settings.Size, settings.Window)
 	}
 	if cfg.RebindInterval == 0 {
 		cfg.RebindInterval = DefaultRebindInterval
@@ -116,7 +120,7 @@ func runProbeWindow(ctx context.Context, stream *stream, settings ProbeSettings)
 	expireTicker := time.NewTicker(50 * time.Millisecond)
 	defer expireTicker.Stop()
 	for summary.Received+summary.Lost < settings.Count {
-		for inflight < defaultProbeWindow && nextSeq <= uint64(settings.Count) {
+		for inflight < settings.Window && nextSeq <= uint64(settings.Count) {
 			payload, err := wire.NewProbePayload(nextSeq, time.Now(), settings.Size)
 			if err != nil {
 				return summary, err

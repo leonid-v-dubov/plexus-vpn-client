@@ -112,13 +112,16 @@ go run ./cmd/turnvk-probe `
   -pass <turn-credential> `
   -secret <terminator-secret> `
   -peer <terminator-ip:46000> `
-  -count 64 -size 256 -interval 5ms
+  -count 64 -size 256 -interval 5ms -window 32
 ```
 
 For TURN over TCP/TLS, add `-turn-tls`. The probe reports loss, RTT and an
-echo-rate estimate. The echo rate is a lower-bound measurement of the
-media path, not a clean one-way capacity measurement; sustained bandwidth
-still needs a dedicated test matrix against a throwaway VPS.
+echo-rate estimate. The window caps probe echoes in flight: at the default
+16 the measurement is RTT-bound, so capacity probing uses larger windows
+(32-128) and 1000-byte payloads. The echo rate remains a lower-bound
+measurement of the media path, not a clean one-way capacity measurement;
+sustained bandwidth still needs a dedicated test matrix against a throwaway
+VPS.
 
 ## VK credential measurement notes
 

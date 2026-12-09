@@ -126,7 +126,7 @@ func TestLoopbackTURNMediaEcho(t *testing.T) {
 		ServerAddr:  &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: terminatorPort},
 		StreamCount: 1,
 		Logger:      log.New(io.Discard, "", 0),
-	}, client.ProbeSettings{Count: 8, Size: 128, Interval: time.Millisecond, Timeout: time.Second})
+	}, client.ProbeSettings{Count: 8, Size: 128, Interval: time.Millisecond, Timeout: time.Second, Window: 3})
 	if err != nil {
 		t.Fatalf("probe failed: %v", err)
 	}
