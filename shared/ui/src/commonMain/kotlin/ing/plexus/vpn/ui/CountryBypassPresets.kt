@@ -81,13 +81,16 @@ object CountryBypassPresets {
      * posture as the app preset, which hides its checkbox when unsupported.
      * Guessing Russia here would silently strip exactly the protection a
      * traveller abroad relies on. */
-    fun effectiveDomainBypass(serverAtoms: List<String>, countryIso: String?): List<String> {
+    fun effectiveDomainBypass(serverAtoms: List<String>, countryIso: String?, domainsEnabled: Boolean = true): List<String> {
         if (serverAtoms.isEmpty()) {
             return emptyList()
         }
         val joined = serverAtoms.joinToString(",") { it.trim().lowercase() }
         if (joined !in shippedServerDomainDefaults) {
             return serverAtoms
+        }
+        if (!domainsEnabled) {
+            return emptyList()
         }
         val catalog = countryIso?.let { domainCatalogs[it] }.orEmpty()
         return catalog.toList()

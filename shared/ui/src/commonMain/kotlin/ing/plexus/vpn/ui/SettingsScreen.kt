@@ -69,6 +69,7 @@ fun SettingsScreen(
     onSplitTunnelEnabledChange: (Boolean) -> Unit,
     onSplitTunnelAppToggle: (String, Boolean) -> Unit,
     onCountryPresetChange: (Boolean) -> Unit,
+    onDomainBypassChange: (Boolean) -> Unit,
     countryPresetAvailable: Boolean,
     onKillSwitchEnabledChange: (Boolean) -> Unit,
     onOpenSystemVpnSettings: () -> Unit,
@@ -122,6 +123,7 @@ fun SettingsScreen(
             onSplitTunnelEnabledChange = onSplitTunnelEnabledChange,
             onSplitTunnelAppToggle = onSplitTunnelAppToggle,
             onCountryPresetChange = onCountryPresetChange,
+            onDomainBypassChange = onDomainBypassChange,
             countryPresetAvailable = countryPresetAvailable,
             modifier = modifier,
         )
@@ -619,6 +621,7 @@ private fun SplitTunnelingSettingsScreen(
     onSplitTunnelEnabledChange: (Boolean) -> Unit,
     onSplitTunnelAppToggle: (String, Boolean) -> Unit,
     onCountryPresetChange: (Boolean) -> Unit,
+    onDomainBypassChange: (Boolean) -> Unit,
     countryPresetAvailable: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -654,6 +657,12 @@ private fun SplitTunnelingSettingsScreen(
                         checked = state.countryPresetEnabled,
                         onCheckedChange = onCountryPresetChange,
                     )
+                    CountryPresetRow(
+                        label = strings.countryPresetDomainsDescription,
+                        checked = state.domainBypassEnabled,
+                        onCheckedChange = onDomainBypassChange,
+                    )
+                    SettingsCaption(text = strings.countryPresetPrivacyNote)
                 }
                 SettingsCaption(text = strings.countryPresetCurrent)
             }
