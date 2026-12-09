@@ -118,6 +118,48 @@ Observed constant facts (behavioral): WIM dev key `ic1zmlWFTdkiTnkL`;
 `assertCaps` is a comma list of four capability GUIDs; `protocolVersion` 6
 for the workspace client; deviceId is a uuid with dashes stripped.
 
+## 3.5 End-to-end live confirmation (2026-12-09, autonomous probes)
+
+The full chain was executed live against production endpoints with plain
+Python urllib (no TLS spoofing, stock fingerprint — notable in itself):
+
+1. `rapi/auth/guest` — guest token minted (scope `calls/dummycode` accepted
+   even though no such call exists; the scope is validated late or never for
+   the creation flow).
+2. `wim/aim/startSession` — aimsid minted.
+3. `rapi/okcalls/getAuthToken` — call token + `apiServer` =
+   `https://calls.okcdn.ru`; the okcdn method gateway is
+   `<apiServer>/fb.do` with form-encoded `method`/`format=JSON`/
+   `application_key`/`session_key`/`anonymToken` parameters.
+4. `auth.anonymLogin` — session_data is a JSON string of
+   `{"auth_token": <call token>, "device_id": <32-hex>, "version": 3,
+   "client_version": 1.1, "client_type": "SDK_JS"}` → `session_key` (140
+   chars).
+5. `vchat.startConversation` with `conversationId` = client-generated
+   string, `isVideo=false`, `protocolVersion=6`, `createJoinLink=true` —
+   **a call was created with no account**, answer keys: `client_type`,
+   `device_idx`, `endpoint` (wss://videowebrtc.okcdn.ru/ws2…), `id`,
+   `is_concurrent`, `join_link` (96 chars), `p2p_forbidden`, `stun_server`,
+   `token`, `turn_server` (`credential`/`urls`/`username`),
+   `ws_ip_addresses` (observed 155.212.204.x), `wt_endpoint`,
+   `wt_ip_addresses`. The creation answer ALREADY carries TURN credentials.
+6. `vchat.joinConversationByLink` — rejected the raw 96-char `join_link`
+   value with `error_code 1114 join_link.decode_error`: the join expects a
+   different encoding/shape of the code than the creation answer's
+   `join_link` field verbatim. Unresolved; candidates: full join URL, a
+   decoded/transformed form, or a shorter code embedded in the value.
+
+Reference-implementation constant facts used: okcdn `application_key`
+`CIAPPDKGDIHBABABA`; join form carries `capabilities=253F`,
+`protocolVersion=6`.
+
+The harvest path is therefore **proven live in practice** for the creation
+half; what remains is the exact join-link encoding (one parameter shape) —
+or, alternatively, harvesting directly from creation answers, which the
+reference implementation deliberately avoids (a fresh call per mint is the
+abuse pattern VK is most likely to notice; a long-lived call with rotating
+guest joins blends in).
+
 ## 4. TLS fingerprinting pressure
 
 Multiple sibling implementations drive this flow through a TLS-fingerprint-
