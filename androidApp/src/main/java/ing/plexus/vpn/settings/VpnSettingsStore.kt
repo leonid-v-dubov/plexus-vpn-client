@@ -53,6 +53,11 @@ class VpnSettingsStore(context: Context) {
 
     fun countryPresetEnabled(): Boolean = preferences.getBoolean(KeyCountryPresetEnabled, false)
 
+    /** True once the user has flipped the preset checkbox in either direction.
+     *  An absent key means they never made a choice and the default-on
+     *  materialization may still apply on a cataloged network. */
+    fun hasCountryPresetChoice(): Boolean = preferences.contains(KeyCountryPresetEnabled)
+
     /** The automatic per-country domain bypass defaults ON: it is the shipping
      *  behavior since the first preset release, and flipping the default off
      *  would silently break anti-blocking for the existing user base. */
