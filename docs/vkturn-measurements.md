@@ -75,10 +75,20 @@ aggregate: 3.54 mbit/s downstream payload, zero observed loss
 ```
 
 This is preliminary pass evidence for the lower end of the 3-5 mbit/s gate
-in the intended 1-2 allocation pooling shape. It is not yet the final gate:
-runs were ~18 s, relay families vary, time-of-day behavior is unmeasured,
-and overhead means user-visible VPN throughput will be lower than payload
-goodput.
+in the intended 1-2 allocation pooling shape. Overhead means user-visible
+VPN throughput will be lower than payload goodput.
+
+A longer same-day repeat used two concurrent streams of 12000 payloads each
+at 4 ms spacing:
+
+```text
+stream A: 12000/12000, 0.0% loss, 1.75 mbit/s, 54.718 s
+stream B: 12000/12000, 0.0% loss, 1.75 mbit/s, 54.712 s
+aggregate: 3.50 mbit/s downstream payload, zero observed loss over ~55 s
+```
+
+This strengthens the bandwidth gate evidence, though relay families and
+time-of-day behavior still need repeated measurements.
 
 ## 2026-12-09 — RU vantage measurement
 
