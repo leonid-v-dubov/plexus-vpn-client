@@ -268,17 +268,18 @@ func (s *Shim) connectStream(index, attempt int) (*stream, error) {
 	// us a server-confirmed value.
 	rebindAfter := s.cfg.RebindInterval + time.Duration(index*13)*time.Second
 	stream := &stream{
-		id:          index,
-		shim:        s,
-		serverAddr:  s.cfg.ServerAddr,
-		ctx:         streamCtx,
-		cancel:      cancel,
-		done:        make(chan struct{}),
-		helloAck:    make(chan struct{}),
-		reasm:       wire.NewReassembler(),
-		probeEchoes: make(chan probeEcho, 256),
-		createdAt:   time.Now(),
-		rebindAfter: rebindAfter,
+		id:               index,
+		shim:             s,
+		serverAddr:       s.cfg.ServerAddr,
+		ctx:              streamCtx,
+		cancel:           cancel,
+		done:             make(chan struct{}),
+		helloAck:         make(chan struct{}),
+		reasm:            wire.NewReassembler(),
+		probeEchoes:      make(chan probeEcho, 256),
+		downstreamEvents: make(chan downstreamDataEvent, 4096),
+		createdAt:        time.Now(),
+		rebindAfter:      rebindAfter,
 	}
 
 	base, turnClient, relay, err := s.allocateTURN()
@@ -403,6 +404,13 @@ type probeEcho struct {
 	sentAt time.Time
 }
 
+type downstreamDataEvent struct {
+	seq        uint64
+	sentAt     time.Time
+	receivedAt time.Time
+	size       int
+}
+
 type stream struct {
 	id         int
 	shim       *Shim
@@ -426,14 +434,15 @@ type stream struct {
 	ackOnce   sync.Once
 	helloAck  chan struct{}
 
-	established atomic.Bool
-	lastAck     atomic.Int64
-	fragmentID  atomic.Uint32
-	heartbeatSq atomic.Uint64
-	reasm       *wire.Reassembler
-	probeEchoes chan probeEcho
-	createdAt   time.Time
-	rebindAfter time.Duration
+	established      atomic.Bool
+	lastAck          atomic.Int64
+	fragmentID       atomic.Uint32
+	heartbeatSq      atomic.Uint64
+	reasm            *wire.Reassembler
+	probeEchoes      chan probeEcho
+	downstreamEvents chan downstreamDataEvent
+	createdAt        time.Time
+	rebindAfter      time.Duration
 }
 
 func (s *stream) relayAddr() string {
@@ -638,6 +647,13 @@ func (s *stream) readLoop() {
 			if seq, sentAt, ok := wire.ParseProbePayload(payload); ok {
 				select {
 				case s.probeEchoes <- probeEcho{seq: seq, sentAt: sentAt}:
+				default:
+				}
+			}
+		case wire.FrameDownstreamData:
+			if seq, sentAt, ok := wire.ParseDownstreamDataPayload(payload); ok {
+				select {
+				case s.downstreamEvents <- downstreamDataEvent{seq: seq, sentAt: sentAt, receivedAt: time.Now(), size: len(payload)}:
 				default:
 				}
 			}

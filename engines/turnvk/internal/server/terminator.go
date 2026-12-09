@@ -56,6 +56,11 @@ type Terminator struct {
 	done chan struct{}
 }
 
+type downstreamTestState struct {
+	mu       sync.Mutex
+	activeID uint64
+}
+
 type session struct {
 	key        string
 	addr       *net.UDPAddr
@@ -66,6 +71,7 @@ type session struct {
 	authExport []byte
 	secret     string
 	upstream   *net.UDPConn
+	downstream downstreamTestState
 
 	server *Terminator
 
@@ -467,6 +473,63 @@ func (s *session) handleFrame(kind byte, payload []byte) {
 		if wire.IsHeartbeatPayload(payload) {
 			_ = s.sendFrame(wire.FrameKeepalive, payload)
 		}
+	case wire.FrameDownstreamRequest:
+		req, ok := wire.ParseDownstreamRequestPayload(payload)
+		if !ok {
+			s.server.logf("session %s rejected invalid downstream request", s.key)
+			return
+		}
+		s.startDownstreamTest(req)
+	}
+}
+
+func (s *session) startDownstreamTest(req wire.DownstreamRequest) {
+	s.downstream.mu.Lock()
+	if s.downstream.activeID != 0 {
+		active := s.downstream.activeID
+		s.downstream.mu.Unlock()
+		if active != req.ID {
+			s.server.logf("session %s rejected concurrent downstream request", s.key)
+		}
+		return
+	}
+	s.downstream.activeID = req.ID
+	s.downstream.mu.Unlock()
+
+	s.wg.Add(1)
+	go s.runDownstreamTest(req)
+}
+
+func (s *session) finishDownstreamTest(id uint64) {
+	s.downstream.mu.Lock()
+	if s.downstream.activeID == id {
+		s.downstream.activeID = 0
+	}
+	s.downstream.mu.Unlock()
+}
+
+func (s *session) runDownstreamTest(req wire.DownstreamRequest) {
+	defer s.wg.Done()
+	defer s.finishDownstreamTest(req.ID)
+	for seq := uint64(1); seq <= uint64(req.Count); seq++ {
+		payload, err := wire.NewDownstreamDataPayload(seq, time.Now(), int(req.Size))
+		if err != nil {
+			s.server.logf("session %s downstream payload error: %v", s.key, err)
+			return
+		}
+		if err := s.sendFrame(wire.FrameDownstreamData, payload); err != nil {
+			s.server.logf("session %s downstream send failed: %v", s.key, err)
+			return
+		}
+		if req.Interval > 0 && seq < uint64(req.Count) {
+			timer := time.NewTimer(req.Interval)
+			select {
+			case <-timer.C:
+			case <-s.done:
+				timer.Stop()
+				return
+			}
+		}
 	}
 }
 
@@ -523,6 +586,9 @@ func (s *session) sendFrame(kind byte, payload []byte) error {
 		return err
 	}
 	_, err = s.mux.SRTP.WriteTo(encrypted, s.addr)
+	if err == nil {
+		s.touch()
+	}
 	return err
 }
 

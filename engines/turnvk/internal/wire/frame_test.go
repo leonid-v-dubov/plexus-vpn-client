@@ -64,6 +64,42 @@ func TestProbeRoundTrip(t *testing.T) {
 	}
 }
 
+func TestDownstreamRequestRoundTrip(t *testing.T) {
+	req := DownstreamRequest{ID: 77, Count: 3000, Size: 1000, Interval: time.Millisecond}
+	payload, err := NewDownstreamRequestPayload(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := ParseDownstreamRequestPayload(payload)
+	if !ok {
+		t.Fatal("downstream request did not parse")
+	}
+	if got != req {
+		t.Fatalf("downstream request mismatch: %+v != %+v", got, req)
+	}
+	if _, err := NewDownstreamRequestPayload(DownstreamRequest{ID: 77, Count: MaxDownstreamTestCount + 1, Size: 1000}); err == nil {
+		t.Fatal("oversize downstream request accepted")
+	}
+	if _, err := NewDownstreamRequestPayload(DownstreamRequest{ID: 77, Count: MaxDownstreamTestCount, Size: 1000, Interval: MaxDownstreamTestInterval}); err == nil {
+		t.Fatal("overlong downstream request accepted")
+	}
+}
+
+func TestDownstreamDataRoundTrip(t *testing.T) {
+	sent := time.Unix(1700000000, 123456789)
+	payload, err := NewDownstreamDataPayload(42, sent, 128)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq, gotSent, ok := ParseDownstreamDataPayload(payload)
+	if !ok {
+		t.Fatal("downstream data did not parse")
+	}
+	if seq != 42 || !gotSent.Equal(sent) {
+		t.Fatalf("downstream data mismatch: seq=%d sent=%s", seq, gotSent)
+	}
+}
+
 func TestFragmentReassembly(t *testing.T) {
 	original := make([]byte, 2500)
 	if _, err := rand.Read(original); err != nil {

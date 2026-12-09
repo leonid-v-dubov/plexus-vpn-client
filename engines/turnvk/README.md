@@ -53,7 +53,7 @@ Other deliberate Phase 1 deviations:
 cd engines/turnvk
 go test ./...
 go vet ./...
-go build ./cmd/turnvk-client ./cmd/turnvk-server ./cmd/turnvk-probe
+go build ./cmd/turnvk-client ./cmd/turnvk-server ./cmd/turnvk-probe ./cmd/turnvk-downprobe
 ```
 
 Race detector on this Windows host: a portable MinGW-w64 gcc lives at
@@ -122,6 +122,27 @@ echo-rate estimate. The window caps probe echoes in flight: at the default
 measurement of the media path, not a clean one-way capacity measurement;
 sustained bandwidth still needs a dedicated test matrix against a throwaway
 VPS.
+
+`turnvk-downprobe` measures downstream-only payload goodput instead: after
+the mutually authenticated media session is established, it asks the
+terminator to generate a bounded sequence of 18-1000 byte payloads and
+counts what arrives. The terminator caps requests at 20000 payloads, a
+100 ms interval and two minutes of requested stream duration.
+
+```powershell
+go run ./cmd/turnvk-downprobe `
+  -turn <turn-host:port> `
+  -user <turn-username> `
+  -pass <turn-credential> `
+  -secret <terminator-secret> `
+  -peer <terminator-ip:46000> `
+  -count 6000 -size 1000 -interval 1ms
+```
+
+The reported `downstream_mbps` is application payload goodput, excluding
+RTP/SRTP/TURN and IP overhead. Loss is downstream sequence loss after the
+control request was accepted; clock skew is deliberately not used for
+one-way latency.
 
 ## VK credential measurement notes
 
