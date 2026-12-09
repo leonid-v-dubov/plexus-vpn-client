@@ -58,6 +58,13 @@ class VpnSettingsStore(context: Context) {
      *  materialization may still apply on a cataloged network. */
     fun hasCountryPresetChoice(): Boolean = preferences.contains(KeyCountryPresetEnabled)
 
+    /** Writes only the preset flag without touching the exclusion set:
+     *  unchecking one catalog app in the picker breaks the preset promise,
+     *  but the remaining catalog apps must stay excluded. */
+    fun setCountryPresetFlagOnly(enabled: Boolean) {
+        preferences.edit().putBoolean(KeyCountryPresetEnabled, enabled).apply()
+    }
+
     /** The automatic per-country domain bypass defaults ON: it is the shipping
      *  behavior since the first preset release, and flipping the default off
      *  would silently break anti-blocking for the existing user base. */
