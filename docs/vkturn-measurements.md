@@ -227,6 +227,18 @@ gate range is reachable with 2-3 streams, and 3 streams already exceed the
 top of the gate. Production pooling of 2-4 allocations is the right shape;
 more streams mostly add VK-side load and abuse surface.
 
+## 2026-12-09 — credential scope and quota semantics
+
+- Credentials are **fleet-wide, not endpoint-bound**: a credential harvested
+  with `193.203.43.x` urls allocates successfully on `91.231.135.91` — the
+  client may choose/rotate endpoints freely without re-harvesting.
+- Quota is **per-credential, not per-IP**: two credentials allocating
+  concurrently against the SAME relay ip (`91.231.135.91`) achieved 8+8 = 16
+  simultaneous allocations with zero failures. The earlier 10-of-12 ceiling
+  therefore limits each credential independently, and multi-credential
+  pooling is possible in principle (not needed at the 2-3 stream operating
+  point).
+
 ## pion/turn refresh behavior (source inspection, v5.1.4)
 
 - Allocation refresh (`internal/client/allocation.go`) re-authenticates with
