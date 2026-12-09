@@ -86,10 +86,33 @@ paths, or explicit user opt-in.
    credential). Zero-downtime rotation is possible because rebind is
    per-stream and the pool tolerates single-stream absence.
 
-## 7. Open decisions for the user
+## 7. User decisions (2026-12-09 review)
 
-- Keep or drop the WebView interactive harvester from scope (automated
-  chain currently sufficient).
-- Personal plan-Z only, or fleet-candidate evaluation.
-- Terminator placement: co-located on the main VPS vs separate throwaway.
-- Whether the exposed UDP measurement service stays up post-campaign.
+1. **WebView interactive harvester: build ahead as a pluggable library** —
+   not integrated into the app, but implemented and tested as a drop-in
+   module so it can be wired in quickly if VK deploys anti-bot against the
+   automated chain.
+2. **Fleet exposure: separate role only** if ever. Personal plan-Z first.
+   Detectability analysis: the API-side pattern (empty calls nobody joins)
+   is low-volume noise at personal scale; the relay-telemetry side (TURN
+   allocations relaying media to non-participant internet hosts for hours)
+   is trivially visible IF VK builds even basic relay analytics, and
+   statistically obvious at fleet scale. Legal framing: ToS violation in
+   fact, gray-zone use of freely-issued anonymous credentials; criminal
+   exposure implausible at personal scale, but fleet scale becomes both
+   visible and potentially actionable. Not a legal opinion.
+3. **Terminator placement: tests stay on the main VPS; production shape
+   should prefer an RF host.** Rationale: the relay-to-terminator leg then
+   stays entirely inside the RF perimeter instead of depending on VK
+   datacenter foreign connectivity surviving the end state. The new
+   terminator-to-AWG cross-border leg is a single controlled UDP flow —
+   datacenter connectivity is not consumer filtering, and worst case that
+   one flow can ride its own fallback transport. Cost: RF jurisdiction
+   exposure (the host forwards opaque encrypted UDP), RF VPS cost; the
+   existing MSK firstbyte host is a theoretical co-location candidate with
+   the usual production-inventory trade-off.
+4. **Measurement service on UDP 46000: conditional close** — if no further
+   tests are pending, stop the service and close the firewall port, but
+   document the exact re-enablement steps (systemd unit, ufw rule, binary
+   deployment) so re-setup takes minutes. If more tests are needed, keep
+   running.
