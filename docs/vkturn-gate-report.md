@@ -7,10 +7,10 @@ auto-digest `C:	empkturn-final-analysis.txt`.
 
 | Criterion | Target | Measured | Verdict |
 |---|---|---|---|
-| sustained bandwidth | 3-5 mbit/s | 3.50-3.54 aggregate x2 streams, ~4 min continuous zero-loss | PASS (fill evening peak) |
-| evening peak bandwidth | holds at RF peak | FILL: local/MSK 16:00 UTC results | TBD |
-| credential lifetime | known + renewable | 8h embedded hypothesis; FILL round-33 verdict | TBD |
-| allocation survival vs expiry | classified | FILL: soak behavior at 16:22 UTC | TBD |
+| sustained bandwidth | 3-5 mbit/s | 3.50-3.54 aggregate x2 streams, ~4 min continuous zero-loss | PASS |
+| evening peak bandwidth | holds at RF peak | 3.48 local / 3.46 MSK aggregate, <=0.1% loss at RF peak — no degradation | PASS |
+| credential lifetime | known + renewable | CONFIRMED exactly 8h: round 32 last OK (7h47m), round 33 first 401 (8h02m), permanent death, no resurrection through round 40 | PASS |
+| allocation survival vs expiry | classified | INCONCLUSIVE — day-run supervision crashed at 100min (pre-hardening runner); overnight re-run launched 2026-12-09 20:47 UTC vs MSK terminator, expiry 04:46 UTC, log C:	empkturn-soak-night.log | OPEN (non-blocking) |
 | re-harvest cost | seconds, reliable | 0.33-1.6 s, 10/10 in samples | PASS |
 | quota / scaling | pooling feasible | 10 concurrent/credential, per-credential scope | PASS |
 | fallback transports | TCP/TLS work | identical throughput UDP=TCP=TLS | PASS |
@@ -18,11 +18,17 @@ auto-digest `C:	empkturn-final-analysis.txt`.
 
 ## Key answers from the expiry experiment
 
-- Round-32/33 verdict: FILL
-- Allocation death at expiry: FILL (died exactly / survived / degraded)
-- Rotation policy implication: FILL (proactive 30-90min confirmed /
-  lazy re-harvest viable)
+- Round-32/33 verdict: exact hit — 8h hypothesis confirmed to the round
+- Allocation death at expiry: pending overnight soak (non-blocking: rotation policy 30-90min is inside the 8h window either way)
+- Rotation policy implication: proactive rotation stands regardless; survival answer only affects diagnostics semantics
 
 ## Gate decision
 
-FILL: GO / NO-GO / conditional, with reasoning and user sign-off.
+GO. All load-bearing criteria pass with margin or exactitude:
+bandwidth holds at RF evening peak, credential lifetime is exactly
+predictable and cheaply renewable, pooling scales linearly within quota,
+fallback transports are free. The allocation-survival question is open but
+non-blocking by design. Security note: terminator secret was exposed in
+transcripts twice via pre-hardening CLI args — rotated 2026-12-09 ~20:45
+UTC, MSK terminator restarted with -secret-file, Finnish measurement
+service retired (stopped, disabled, ufw closed). User sign-off: pending.
