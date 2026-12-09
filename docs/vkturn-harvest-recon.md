@@ -261,3 +261,48 @@ never copy into git). A throwaway CX22 (~€4/mo) in the existing account can
 be created and destroyed without any human signup. Decision: create it
 lazily — right before live measurements, since creation takes minutes and
 there is no reason to burn euros while harvest recon is unfinished.
+
+## 3.7 Join-link minting recon (2026-12-09) — chain mapped, blocked at app-key boundary
+
+Motivation: reusing one long-lived call with rotating guest joins is the
+stealthier production shape compared to creating a fresh empty call per
+credential mint. Systematic probing results:
+
+1. The creation answer's `join_link` is a 96-char urlsafe-base64 token
+   (decodes to 72 binary bytes — opaque, presumably encrypted/structured
+   server-side). No shorter public code exists in the creation response;
+   response fields are `client_type, device_idx, endpoint, id, is_concurrent,
+   join_link, p2p_forbidden, stun_server, token, turn_server, ws_ip_addresses,
+   wt_endpoint, wt_ip_addresses`.
+2. The public URL form `https://calls.myteam.mail.ru/join/<token>` exists:
+   it 301-redirects to `https://myteam.mail.ru/webim/vkcalls.html?saas=1&call_id=<token>`.
+   So the creation answer's `join_link` IS the public join token verbatim.
+3. The webapp JS (`vkcalls.20261201150025.js`) reveals the real join chain:
+   - `vchat.getAnonymTokenByLink {joinLink, anonymName?}` → `{uid, token}` —
+     mints a **link-scoped** anonym token;
+   - `vchat.joinConversationByLink {joinLink, isVideo, protocolVersion,
+     capabilities, anonymToken=<link-scoped token>}` → full descriptor
+     including `turn_server`.
+   The joinLink value travels verbatim in both calls — no alphabet/encoding
+   transformation. The `join_link.decode_error` we saw was therefore not a
+   token-format problem but a missing/incorrect anonym token context (the
+   creation-scoped `anonymToken` is the wrong one for joining).
+4. **Blocker**: `vchat.getAnonymTokenByLink` answers
+   `error 10 PERMISSION_DENIED: Method vchat.getAnonymTokenByLink is blocked`
+   when called under the okcdn SDK application key `CIAPPDKGDIHBABABA` with
+   a guest/anonymous session. The webapp itself uses a separate `apiKey` for
+   its main API surface (distinct from the embedded calls-SDK key);
+   reversing that identity or using an authenticated account session is
+   unexplored and deliberately left as a Phase-2 decision — it crosses from
+   anonymous-guest recon into webapp-impersonation or account-bound
+   territory, a different abuse/visibility profile.
+5. Interim verdict: creation-answer harvesting (one fresh empty call per
+   mint, ~3 mints/day at the 8h credential lifetime) is the working shape.
+   The VK-side noise of a few empty calls per day is acceptable for a
+   personal plan-Z transport; multi-user scale would need the join-link
+   shape or a different answer anyway.
+
+Schema-probe facts worth keeping: `joinConversationByLink` expects camelCase
+`joinLink` plus required `isVideo`; the server enumerates missing parameters
+one at a time in plain text (`Missing required parameter X`), which makes
+schema probing trivial.
