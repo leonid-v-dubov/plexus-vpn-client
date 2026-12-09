@@ -204,5 +204,25 @@ class LegacySubscriptionParserTest {
         val success = assertIs<SubscriptionParseResult.Success>(LegacySubscriptionParser.parseEndpoints(raw))
         assertEquals(listOf("ru", "xn--p1ai", "userapi.com"), success.bypassDomains)
     }
+    @Test
+    fun parsesTheV2CatalogLineAndItsCustomStates() {
+        val v2 = "#plexus-bypass-v2: ru=ru,vk.com|de=de,n26.com"
+        val defaultPeer = assertIs<SubscriptionParseResult.Success>(
+            LegacySubscriptionParser.parseEndpoints("$v2\n$realityLink\n"))
+        assertEquals(listOf("ru", "vk.com"), defaultPeer.bypassV2?.countryAtoms?.get("ru"))
+        assertEquals(listOf("de", "n26.com"), defaultPeer.bypassV2?.countryAtoms?.get("de"))
+        assertNull(defaultPeer.bypassV2?.customAtoms, "a default peer carries no custom key")
 
+        val edited = assertIs<SubscriptionParseResult.Success>(LegacySubscriptionParser.parseEndpoints(
+            "$v2|custom=example.com,geoip:private\n$realityLink\n"))
+        assertEquals(listOf("example.com", "geoip:private"), edited.bypassV2?.customAtoms)
+
+        val cleared = assertIs<SubscriptionParseResult.Success>(LegacySubscriptionParser.parseEndpoints(
+            "$v2|custom=none\n$realityLink\n"))
+        assertEquals(emptyList(), cleared.bypassV2?.customAtoms)
+
+        val legacy = assertIs<SubscriptionParseResult.Success>(LegacySubscriptionParser.parseEndpoints(
+            "#plexus-bypass: ru\n$realityLink\n"))
+        assertNull(legacy.bypassV2, "a pre-v2 subscription carries no v2 state")
+    }
 }

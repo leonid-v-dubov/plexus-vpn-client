@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import ing.plexus.vpn.core.domain.BypassCatalogV2
 import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.core.domain.EndpointRouteClass
 import ing.plexus.vpn.core.domain.QuotaSnapshot
@@ -100,6 +101,18 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore {
         root.put("bypassDomains", JSONArray().apply {
             snapshot.bypassDomains.forEach { put(it) }
         })
+        snapshot.bypassV2?.let { v2 ->
+            root.put("bypassV2", JSONObject().apply {
+                put("countries", JSONObject().apply {
+                    v2.countryAtoms.forEach { (country, atoms) ->
+                        put(country, JSONArray().apply { atoms.forEach { put(it) } })
+                    }
+                })
+                put("custom", v2.customAtoms
+                    ?.let { atoms -> JSONArray().apply { atoms.forEach { put(it) } } }
+                    ?: JSONObject.NULL)
+            })
+        }
         root.put("quota", JSONObject().apply {
             put("usedBytes", snapshot.quota.usedBytes ?: JSONObject.NULL)
             put("totalBytes", snapshot.quota.totalBytes ?: JSONObject.NULL)
@@ -185,6 +198,27 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore {
             bypassDomains = root.optJSONArray("bypassDomains")?.let { array ->
                 List(array.length()) { index -> array.optString(index) }.filter { it.isNotBlank() }
             }.orEmpty(),
+            bypassV2 = root.optJSONObject("bypassV2")?.let { v2Json ->
+                val countries = linkedMapOf<String, List<String>>()
+                v2Json.optJSONObject("countries")?.let { countriesJson ->
+                    for (key in countriesJson.keys()) {
+                        countriesJson.optJSONArray(key)?.let { array ->
+                            countries[key] = List(array.length()) { index -> array.optString(index) }
+                                .filter { it.isNotBlank() }
+                        }
+                    }
+                }
+                BypassCatalogV2(
+                    countryAtoms = countries,
+                    customAtoms = if (!v2Json.has("custom") || v2Json.isNull("custom")) {
+                        null
+                    } else {
+                        v2Json.optJSONArray("custom")?.let { array ->
+                            List(array.length()) { index -> array.optString(index) }.filter { it.isNotBlank() }
+                        }
+                    },
+                )
+            },
         )
     }
 
