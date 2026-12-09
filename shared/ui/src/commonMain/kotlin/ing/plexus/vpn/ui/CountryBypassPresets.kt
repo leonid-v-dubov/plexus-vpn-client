@@ -36,6 +36,62 @@ object CountryBypassPresets {
         "com.zattoo.player", // Zattoo
     )
 
+    /** Domain atoms bypassed per network country — the "local traffic goes direct"
+     * half of the preset. The Russian atoms mirror the shipped server default;
+     * the German list relies on the .de zone covering virtually all domestic
+     * services, adding only the verified foreign-TLD exceptions (2026-12-09). */
+    val russiaDomainAtoms: Set<String> = linkedSetOf(
+        "ru", "xn--p1ai", "moscow", "xn--80adxhks",
+        "vk.com", "vkontakte.com", "userapi.com", "vk-cdn.net", "vkuser.net", "vkuseraudio.net",
+        "vkuserlive.net", "vkuservideo.net", "mycdn.me",
+        "yandex.com", "yandex.net", "yastatic.net",
+        "avito.com", "avito.st", "sberbank.com", "vtb.com", "alfabank.com", "tinkoff.net",
+        "wbstatic.net", "wbcontent.net", "ozon.com", "ozonusercontent.com",
+    )
+
+    val germanyDomainAtoms: Set<String> = linkedSetOf(
+        "de", "n26.com", "zattoo.com", "dhl.com",
+    )
+
+    private val domainCatalogs: Map<String, Set<String>> =
+        mapOf("ru" to russiaDomainAtoms, "de" to germanyDomainAtoms)
+
+    /** Every server-side default ever shipped, exactly as normalized server-side.
+     *  A verbatim match means the user never made an explicit choice: the list
+     *  was aimed at old clients and is superseded by the client-side per-country
+     *  resolution. Anything else — including an empty list — is a deliberate
+     *  user choice and is applied verbatim. */
+    val shippedServerDomainDefaults: Set<String> = setOf(
+        "ru,xn--p1ai,vk.com,yandex.com",
+        "ru,xn--p1ai,moscow,xn--80adxhks,vk.com,vkontakte.com,userapi.com,vk-cdn.net,vkuser.net," +
+            "vkuseraudio.net,vkuserlive.net,vkuservideo.net,mycdn.me,yandex.com,yandex.net,yastatic.net," +
+            "avito.com,avito.st,sberbank.com,vtb.com,wbstatic.net,wbcontent.net,ozon.com,ozonusercontent.com",
+        "ru,xn--p1ai,moscow,xn--80adxhks,vk.com,vkontakte.com,userapi.com,vk-cdn.net,vkuser.net," +
+            "vkuseraudio.net,vkuserlive.net,vkuservideo.net,mycdn.me,yandex.com,yandex.net,yastatic.net," +
+            "avito.com,avito.st,sberbank.com,vtb.com,alfabank.com,tinkoff.net," +
+            "wbstatic.net,wbcontent.net,ozon.com,ozonusercontent.com",
+    )
+
+    fun domainCatalogFor(countryIso: String?): Set<String>? = countryIso?.let { domainCatalogs[it] }
+
+    /** Effective bypass atoms for the tunnel. A hand-edited or deliberately
+     * cleared server list wins verbatim — editing means taking manual control.
+     * A shipped default resolves to the detected network country's catalog;
+     * an unknown country falls back to the Russian catalog because detection
+     * gaps cluster on secondary devices of the primary audience, while a known
+     * country without a catalog bypasses nothing. */
+    fun effectiveDomainBypass(serverAtoms: List<String>, countryIso: String?): List<String> {
+        if (serverAtoms.isEmpty()) {
+            return emptyList()
+        }
+        val joined = serverAtoms.joinToString(",") { it.trim().lowercase() }
+        if (joined !in shippedServerDomainDefaults) {
+            return serverAtoms
+        }
+        val catalog = if (countryIso == null) russiaDomainAtoms else domainCatalogs[countryIso].orEmpty()
+        return catalog.toList()
+    }
+
     private val catalogs: Map<String, Set<String>> = mapOf("ru" to russiaPackages, "de" to germanyPackages)
 
     /** Packages for the network country the device is registered in, or null when

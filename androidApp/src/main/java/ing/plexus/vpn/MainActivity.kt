@@ -2077,7 +2077,9 @@ class MainActivity : ComponentActivity() {
             val result = withContext(Dispatchers.IO) { repository.refresh() }
             refreshingSubscription = false
             val refreshed = result.snapshot
-            val bypassChanged = refreshed != null && refreshed.bypassDomains != previousBypassDomains
+            val bypassChanged = refreshed != null &&
+                CountryBypassPresets.effectiveDomainBypass(refreshed.bypassDomains, networkCountryIso) !=
+                CountryBypassPresets.effectiveDomainBypass(previousBypassDomains, networkCountryIso)
             if (refreshed != null) subscription = refreshed
             refreshError = result.error
             if (result.error == SubscriptionError.NoSubscription) {
@@ -2174,7 +2176,7 @@ class MainActivity : ComponentActivity() {
         TunnelRuntime.pendingStart = PendingTunnelStart(
             preferredEndpointId = preferredEndpointId,
             endpoints = orderedEndpoints,
-            bypassDomains = current?.bypassDomains.orEmpty(),
+            bypassDomains = CountryBypassPresets.effectiveDomainBypass(current?.bypassDomains.orEmpty(), networkCountryIso),
         )
         val intent = Intent(this@MainActivity, PlexusVpnService::class.java).setAction(PlexusVpnService.ActionStart)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

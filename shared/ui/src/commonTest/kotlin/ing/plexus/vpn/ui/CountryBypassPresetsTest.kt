@@ -24,4 +24,36 @@ class CountryBypassPresetsTest {
         assertTrue(CountryBypassPresets.catalogFor("fr") == null)
         assertTrue(CountryBypassPresets.catalogFor(null) == null)
     }
+
+    @Test
+    fun shippedDefaultResolvesToTheNetworkCountryCatalog() {
+        val shipped = CountryBypassPresets.shippedServerDomainDefaults.first().split(",")
+
+        val inRussia = CountryBypassPresets.effectiveDomainBypass(shipped, "ru")
+        val inGermany = CountryBypassPresets.effectiveDomainBypass(shipped, "de")
+
+        assertTrue("ru" in inRussia)
+        assertTrue("alfabank.com" in CountryBypassPresets.effectiveDomainBypass(
+            CountryBypassPresets.shippedServerDomainDefaults.last().split(","), "ru"))
+        assertTrue("de" in inGermany)
+        assertTrue("ru" !in inGermany, "a german network must not bypass russian domains")
+        assertTrue("vk.com" !in inGermany)
+    }
+
+    @Test
+    fun unknownCountryFallsBackToRussiaAndUncataloguedCountryBypassesNothing() {
+        val shipped = CountryBypassPresets.shippedServerDomainDefaults.last().split(",")
+
+        assertTrue("ru" in CountryBypassPresets.effectiveDomainBypass(shipped, null))
+        assertTrue(CountryBypassPresets.effectiveDomainBypass(shipped, "fr").isEmpty())
+    }
+
+    @Test
+    fun handEditedOrClearedServerListIsManualControl() {
+        val edited = listOf("ru", "example.com")
+        assertTrue(CountryBypassPresets.effectiveDomainBypass(edited, "de") == edited,
+            "a hand-edited list applies verbatim even abroad")
+        assertTrue(CountryBypassPresets.effectiveDomainBypass(emptyList(), "ru").isEmpty(),
+            "a deliberately cleared list stays cleared")
+    }
 }
