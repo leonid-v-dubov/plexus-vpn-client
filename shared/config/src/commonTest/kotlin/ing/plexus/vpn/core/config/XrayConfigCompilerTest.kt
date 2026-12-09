@@ -22,6 +22,13 @@ class XrayConfigCompilerTest {
         val inbound = root.getValue("inbounds").jsonArray.single().jsonObject
         assertEquals("tun", inbound.getValue("protocol").jsonPrimitive.content)
         assertEquals("tun-in", inbound.getValue("tag").jsonPrimitive.content)
+        assertEquals(true, inbound.getValue("sniffing").jsonObject.getValue("routeOnly").jsonPrimitive.content.toBoolean())
+        val blockOutbound = root.getValue("outbounds").jsonArray.single().jsonObject
+        assertEquals("blackhole", blockOutbound.getValue("protocol").jsonPrimitive.content)
+        assertEquals("block", blockOutbound.getValue("tag").jsonPrimitive.content)
+        val unknownOwnerRule = root.getValue("routing").jsonObject.getValue("rules").jsonArray.first().jsonObject
+        assertEquals("block", unknownOwnerRule.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("-1", unknownOwnerRule.getValue("process").jsonArray.single().jsonPrimitive.content)
         val log = root.getValue("log").jsonObject
         assertEquals("none", log.getValue("access").jsonPrimitive.content)
         assertEquals(false, log.getValue("dnsLog").jsonPrimitive.content.toBoolean())
@@ -109,6 +116,13 @@ class XrayConfigCompilerTest {
             domainRule.getValue("domain").jsonArray.map { it.jsonPrimitive.content },
         )
         assertEquals("geoip:private", rules[1].jsonObject.getValue("ip").jsonArray.single().jsonPrimitive.content)
+
+        val androidRoot = Json.parseToJsonElement(
+            XrayConfigCompiler.androidTunConfig(XrayConfigCompiler.clientConfig(endpoint, listOf("ru", "userapi.com", "geoip:private")), 42),
+        ).jsonObject
+        val androidRules = androidRoot.getValue("routing").jsonObject.getValue("rules").jsonArray
+        assertEquals("block", androidRules[0].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("direct", androidRules[1].jsonObject.getValue("outboundTag").jsonPrimitive.content)
     }
 
 }

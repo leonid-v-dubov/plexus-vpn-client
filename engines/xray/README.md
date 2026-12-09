@@ -15,3 +15,5 @@ Only one Go runtime may be loaded in a process. This adapter is therefore the so
 ## Android tunnel model
 
 The adapter uses xray-core's native `tun` inbound. Android `VpnService` owns interface creation and passes the TUN file descriptor through the Xray config root `env` value `xray.tun.fd`. No tun2socks hop or extra Go runtime is used. Outbound xray sockets are protected through libXray's Android dialer controller so they cannot loop back into the VPN interface.
+
+Android per-app exclusion only changes the app's default network; it does not prevent a hostile or bundled probing library from explicitly binding a socket to the TUN interface. The adapter therefore registers libXray's Android connection-owner callback, and the generated Android config keeps sniffing in `routeOnly` mode and routes `INVALID_UID` (`-1`) to a blackhole before every bypass or proxy rule. That first rule is part of the split-tunnel security boundary: it stops excluded apps and other Android users from forcing traffic into the tunnel just to learn the exit IP, and it must not be reordered behind domain or IP bypass rules.
