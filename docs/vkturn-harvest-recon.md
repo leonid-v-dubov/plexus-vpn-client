@@ -55,12 +55,19 @@ threat-model purposes.
 Behavioral skeleton restated from reference reading plus live probing:
 
 1. `POST https://u.myteam.vmailru.net/api/v150/rapi/auth/guest`
-   — guest token issuance. JSON body shape `{"params": {...}}`; schema
-   validation (live-probed 2026-12-09) requires, in order: `params` object,
-   `params.name` (display name string), `params.scopes` (array), and a
-   query-level parameter still undetermined ("Required parameter not found"
-   after supplying name/deviceId/scopes). `application_key=workspace` and
-   `format=json` travel as query params.
+   — guest token issuance. **LIVE-CONFIRMED 2026-12-09**: exact envelope
+   `{"reqId": "<uuid4>", "params": {"name": "<display name>",
+   "scopes": ["calls/<join-link-code>"]}}` answers
+   `{"status": {"code": 20000}, "results": {"sn": "<hex>@guest",
+   "token": "<base64>", "ts": <unix>}}` with a working guest token.
+   `application_key=workspace` and `format=json` travel as query params.
+   `scopes` must be a non-empty array; the scope names the target call as
+   `calls/<code>` where `<code>` is the join-link code. A dummy code value
+   is accepted at this step (validation of the call happens later), which
+   means the creation flow can obtain a guest token without any pre-existing
+   call. Schema probing order that led here: `params` object required →
+   `params.name` required → `params.scopes` required → top-level `reqId`
+   required ("Required parameter not found") → success.
 2. `auth.anonymLogin` — exchanges the anonymous token for a session
    (`session_key` / `aimsid`).
 3. `wim/aim/startSession` — WIM protocol session bootstrap.
@@ -78,6 +85,28 @@ parameter into a `fb.do`-style gateway on `https://myteam.mail.ru`,
 `assertCaps`/`capabilities` negotiation, `events` long-polling,
 `sessionTimeout`.
 
+Exact step chain restated from behavioral reference (vk-turn-proxy-ios
+release line — read-only behavioral use):
+
+1. `rapi/auth/guest` `{name, scopes: ["calls/<code>"]}` → guest token, sn, ts
+   (live-confirmed, see above).
+2. `wim/aim/startSession` — form-encoded POST; the guest token travels as
+   the `a` parameter alongside `ts`, `k` (WIM dev key), `view=online`,
+   `clientName=webVKTeams`, `language=en-US`, `sessionTimeout`,
+   `assertCaps`, `events=myInfo,presence,buddylist,typing,hist,webrtcMsg`
+   → aimsid.
+3. `rapi/okcalls/getAuthToken` `{aimsid}` → call token + apiServer.
+4. okcdn `auth.anonymLogin` — `session_data` version 3 carrying the call
+   token → session_key.
+5. okcdn `vchat.joinConversationByLink` → `turn_server` host, username,
+   credential (harvest target).
+6. okcdn `vchat.hangupConversation` — guest leaves; relay keeps accepting
+   the credential afterwards (sibling measurement).
+
+Observed constant facts (behavioral): WIM dev key `ic1zmlWFTdkiTnkL`;
+`assertCaps` is a comma list of four capability GUIDs; `protocolVersion` 6
+for the workspace client; deviceId is a uuid with dashes stripped.
+
 ## 4. TLS fingerprinting pressure
 
 Multiple sibling implementations drive this flow through a TLS-fingerprint-
@@ -91,10 +120,11 @@ possible captcha escalation.
 
 ## 5. Open recon questions (next session)
 
-1. Exact remaining query/body parameters of `rapi/auth/guest` (the
-   "Required parameter not found" after name/deviceId/scopes — candidate:
-   a `method`/`sig`/`ts` style envelope parameter or exact scopes values).
-2. Exact `auth.anonymLogin` + `wim/aim/startSession` envelopes.
+1. ~~Exact envelope of `rapi/auth/guest`~~ — SOLVED 2026-12-09
+   (live-confirmed, section 3 step 1).
+2. Live verification of steps 2–4 envelopes: `wim/aim/startSession` host +
+   exact response schema, `rapi/okcalls/getAuthToken` response,
+   `auth.anonymLogin` session_data v3 layout.
 3. Exact `vchat.joinConversationByLink` answer schema: field names for
    TURN host list, ports, transports (udp/tcp/tls), TTL hints.
 4. Whether iceServers carry `turns:` (TLS) endpoints at all — affects the
