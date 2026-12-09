@@ -185,6 +185,16 @@ do not erode those boundaries inside this repository.
   Throwable messages are not logged; use exception classes so unexpected
   credential-bearing messages cannot leak into exports.
 
+## Releases
+
+- Version bumps and published releases are cut only for substantial
+  increments: small fixes and additive tweaks batch in `main` and ride the
+  next meaningful release (user-mandated 2026-12-09 after two same-evening
+  releases). The exception is verification demand: when a change needs
+  real-device confirmation, the user tests through the official update
+  channel rather than sideloads, so a release cut for testability is
+  legitimate — but deliberate, never automatic per merge.
+
 ## Rules
 
 - English only in code, comments, docs, commits and PR text.
