@@ -457,7 +457,12 @@ class MainActivity : ComponentActivity() {
                 permissionBody = stringResource(R.string.update_permission_body),
                 openSettings = stringResource(R.string.update_permission_action),
             )
-            val splitTunnelExclusionCount = settingsState.splitTunnelExclusions.size
+            // Count only what is actually excluded on this device: catalog entries
+            // for apps the user never installed stay in the set deliberately (a
+            // later install is covered automatically), but they must not inflate
+            // the summary — ten phantom rows read as a bug next to one real app.
+            val installedPackageNames = settingsState.splitTunnelApps.map { it.packageName }.toSet()
+            val splitTunnelExclusionCount = settingsState.splitTunnelExclusions.count { it in installedPackageNames }
             val splitTunnelSelectedSummary = resources.getQuantityString(
                 R.plurals.split_tunnel_selected_summary,
                 splitTunnelExclusionCount,
@@ -1454,7 +1459,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun setSplitTunnelAppExcluded(packageName: String, excluded: Boolean) {
+        val catalog = CountryBypassPresets.catalogFor(networkCountryIso).orEmpty()
+        val breaksPreset = !excluded && settingsState.countryPresetEnabled && packageName in catalog
         settingsStore.setSplitTunnelExcluded(packageName, excluded)
+        if (breaksPreset) {
+            // The preset promises the whole catalog; removing one member by hand
+            // voids the promise, so the checkbox must fall — but only the flag:
+            // the other catalog apps keep their exclusion as individually picked rows.
+            settingsStore.setCountryPresetFlagOnly(false)
+            settingsState = settingsState.copy(countryPresetEnabled = false)
+        }
         settingsState = settingsState.copy(
             splitTunnelExclusions = if (excluded) {
                 settingsState.splitTunnelExclusions + packageName
