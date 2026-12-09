@@ -41,10 +41,11 @@ class CountryBypassPresetsTest {
     }
 
     @Test
-    fun unknownCountryFallsBackToRussiaAndUncataloguedCountryBypassesNothing() {
+    fun unknownOrUncataloguedCountryBypassesNothing() {
         val shipped = CountryBypassPresets.shippedServerDomainDefaults.last().split(",")
 
-        assertTrue("ru" in CountryBypassPresets.effectiveDomainBypass(shipped, null))
+        assertTrue(CountryBypassPresets.effectiveDomainBypass(shipped, null).isEmpty(),
+            "an unknown country must not silently inherit the russian rules")
         assertTrue(CountryBypassPresets.effectiveDomainBypass(shipped, "fr").isEmpty())
     }
 

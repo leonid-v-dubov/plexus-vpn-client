@@ -40,8 +40,8 @@ do not erode those boundaries inside this repository.
 - Domain bypass atoms are resolved per network country client-side
   (`CountryBypassPresets.effectiveDomainBypass`): a server list verbatim-matching
   any shipped historical default is superseded by the bundled catalog of the
-  detected country (unknown country falls back to the Russian catalog, a known
-  uncatalogued country bypasses nothing), while a hand-edited or deliberately
+  detected country (an unknown or uncatalogued
+  country bypasses nothing), while a hand-edited or deliberately
   cleared server list is manual control and applies verbatim. Editing the list
   server-side therefore opts out of the automatic per-country behavior.
 - Connect uses the persisted selected `Endpoint` through `XrayConfigCompiler`;
