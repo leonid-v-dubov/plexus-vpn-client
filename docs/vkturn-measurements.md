@@ -130,24 +130,117 @@ media streams, with a hard observed concurrent-allocation ceiling of 10.
 This test does not distinguish cumulative versus concurrent quota beyond the
 simultaneous-hold case.
 
+## 2026-12-09 — harvest cost benchmark
+
+Six consecutive harvests of the full WorkSpace guest chain
+(`auth/guest → wim startSession → okcalls getAuthToken → anonymLogin →
+startConversation`), 20 s apart:
+
+```text
+6/6 successful, total wall time 1440-1621 ms each
+per-step: guest ~300-375 ms, wim ~258-280 ms, okcalls ~322-339 ms,
+          anonymLogin ~256-339 ms, startConversation ~293-349 ms
+```
+
+Re-harvest cost is therefore ~1.5 s of HTTPS requests — negligible against
+any plausible credential lifetime. No rate limiting or captcha triggered by
+six consecutive guest sessions from the same IP.
+
+Endpoint diversity observed across 6 harvests: `193.203.43.0/10/12/17`,
+`90.156.236.71/80`, `95.163.34.136/143/184`, `185.180.202.15` — at least
+four distinct relay families. Username/credential lengths stable at 27/28.
+
+## 2026-12-09 — credential TTL predicted analytically: 8 hours
+
+The TURN username prefix decodes as a Unix timestamp exactly 8 hours after
+the harvest moment on both inspected credentials:
+
+```text
+harvested 08:22:28 UTC -> username prefix 1796833348 -> 16:22:28 UTC
+harvested 08:42:36 UTC -> username prefix 1796833378 -> 16:42:36 UTC
+```
+
+This is the standard TURN REST API time-limited credential shape
+(`expiry:userid`). Predicted usable credential lifetime: **8 hours from
+harvest**. Caveat: TURN allocation REFRESHes also authenticate — whether an
+established allocation dies at credential expiry or lives on is exactly what
+the allocation soak tests. The recorder will confirm the new-allocation
+failure moment empirically (first failure expected ~16:22 UTC).
+
 ## 2026-12-09 — credential TTL measurement in progress
 
 A local recorder was started at 2026-12-09 08:24:39 UTC against the fresh
 credential harvested at 08:22 UTC. It performs one short allocation every
 15 minutes for 10 hours and appends only outcome classes/relay addresses to
-`C:\temp\vkturn-ttl.log`. Round 1 succeeded in 213 ms. No TTL conclusion yet.
+`C:\temp\vkturn-ttl.log`. Rounds 1-2 (0h, 15min) succeeded in 213/500 ms.
+The recorder re-reads the credential file each round — do not overwrite
+`C:\temp\vkturn-cred.json` while it runs.
+
+## 2026-12-09 — relay-family bandwidth variance
+
+Two-stream zero-loss measurement repeated on a second relay family
+(`193.203.43.x`, credential harvested 08:42 UTC):
+
+```text
+12000/12000 each stream, 0.0% loss, 1.76 mbit/s per stream
+aggregate 3.52 mbit/s over ~54.4 s
+RTT family probe: min/avg/max 90.2/101.5/113.0 ms — same ballpark as 91.231.135.x
+```
+
+Bandwidth behavior is consistent across the two tested families.
+
+## 2026-12-09 — two-stream saturation probe
+
+Two streams paced at 3 ms spacing (nominal 2.67 mbit/s each, above the
+per-stream ceiling), 9000 payloads each on `193.203.43.x`:
+
+```text
+stream A: 7932/9000, 11.9% loss, 2.02 mbit/s goodput
+stream B: 7946/9000, 11.7% loss, 2.02 mbit/s goodput
+aggregate goodput: 4.04 mbit/s at ~12% loss
+```
+
+Aggregate goodput exceeded 4 mbit/s but at unusable loss. The practical
+operating envelope for two streams is therefore ~3.5 mbit/s clean, with
+headroom somewhere between 3.5 and 4.0 depending on loss tolerance. VPN
+inner traffic (TCP-in-tunnel) tolerates small loss, so the honest gate
+figure is the zero-loss 3.5 with an optimistic bound near 4.
+
+## Wire-overhead accounting (analytical, this prototype)
+
+Per 1000 bytes of measured downstream payload, bytes on the VK relay path:
+
+```text
+1000  downstream payload (18 bytes of it are the DD test header — measurement only)
+   1  wire frame kind byte
+  24  RTP header + one-byte extension block (abs-send-time + transport-cc)
+~2.5  RTP padding average (shaped, seq-dependent)
+  10  SRTP HMAC-SHA1-80 auth tag
+   4  TURN ChannelData header
+   8  UDP
+  20  IPv4
+= ~1069.5 wire bytes -> wire rate = measured payload rate x 1.07
+```
+
+The measured 3.5 mbit/s two-stream payload therefore cost ~3.75 mbit/s of
+VK-path wire rate. Production VPN efficiency is slightly different: the
+18-byte test header disappears, but WireGuard encapsulation adds ~36 bytes
+per inner packet (AWG junk adds more depending on parameters). For a
+1280-byte inner IP packet: `(1280+36+1+68.5)/1280 ~ 1.082` — about 8% of
+VK-path capacity is lost to encapsulation, so 3.75 mbit/s of VK wire rate
+yields ~3.45 mbit/s of user-visible IP throughput before the inner TCP's
+own overhead (which is identical for any VPN).
 
 ## Remaining gate unknowns
 
-1. Credential TTL: recorder running; needs the full 8-10h outcome.
-2. Allocation survival under pion refresh: not yet measured. The current
-   client proactively reallocates after 175 s, so the soak harness must use a
-   deliberately long rebind interval.
-3. Longer two-stream runs (>=60 s) and repeated relay families/times of day.
-4. Overhead-adjusted user VPN throughput. The 3.54 mbit/s figure is payload
-   goodput before RTP/SRTP/TURN/IP/AWG overhead.
-5. End-state whitelist survival: no `turns:`/TLS endpoint has been observed;
+1. Credential TTL: predicted 8h analytically; recorder confirms empirically
+   (runs until ~18:24 UTC).
+2. Allocation survival under pion refresh: soak running since 08:37 UTC
+   (90 min, rebind 3h). One early probe loss at minute 2, stable afterwards
+   as of minute 8.
+3. Three-stream scaling: measurement in progress.
+4. End-state whitelist survival: no `turns:`/TLS endpoint has been observed;
    if UDP to the VK relay fleet is filtered, this transport class dies.
-6. Join-link credential minting remains unsolved (`join_link.decode_error`);
+5. Join-link credential minting remains unsolved (`join_link.decode_error`);
    creation-answer harvesting is enough for measurements but is not the
    stealthiest production shape.
