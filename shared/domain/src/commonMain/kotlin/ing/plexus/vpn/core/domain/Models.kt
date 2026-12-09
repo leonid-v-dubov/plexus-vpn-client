@@ -60,6 +60,17 @@ data class QuotaSnapshot(
     val dailyResetAtEpochSeconds: Long? = null,
 )
 
+/** The server-published v2 bypass catalog state parsed off the
+ * `#plexus-bypass-v2` subscription line. Null for pre-v2 servers or legacy
+ * cached snapshots — resolution then falls back to the frozen bundled path. */
+data class BypassCatalogV2(
+    val countryAtoms: Map<String, List<String>> = emptyMap(),
+    /** Null means the peer rides the server default and resolves the catalog
+     * for its network country; an empty list is a deliberately cleared bypass;
+     * atoms are a hand-edited list applied verbatim in any country. */
+    val customAtoms: List<String>? = null,
+)
+
 /** Locally cached subscription state. The URL and endpoint UUIDs are credential
  * material and platform stores must persist this snapshot encrypted at rest. */
 data class SubscriptionSnapshot(
@@ -73,6 +84,7 @@ data class SubscriptionSnapshot(
     /** Server-published domain atoms routed outside the tunnel. Empty means
      * either an older server or a peer with no domain bypass configured. */
     val bypassDomains: List<String> = emptyList(),
+    val bypassV2: BypassCatalogV2? = null,
 )
 
 data class RoutePolicy(

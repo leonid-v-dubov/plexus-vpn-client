@@ -81,7 +81,27 @@ object CountryBypassPresets {
      * posture as the app preset, which hides its checkbox when unsupported.
      * Guessing Russia here would silently strip exactly the protection a
      * traveller abroad relies on. */
-    fun effectiveDomainBypass(serverAtoms: List<String>, countryIso: String?, domainsEnabled: Boolean = true): List<String> {
+    /** Effective bypass atoms for the tunnel. With a v2-capable server the
+     * subscription itself carries the catalog and the server-owned manual
+     * state: a hand-edited or deliberately cleared list wins verbatim in any
+     * country, while a default peer resolves the catalog of its detected
+     * network country — an unknown or uncatalogued country bypasses nothing,
+     * the same closed posture as the app preset. The pre-v2 fallback keeps the
+     * frozen bundled catalog and the shipped-default comparisons; it never
+     * grows and disappears with the last pre-v2 server. */
+    fun effectiveDomainBypass(
+        serverAtoms: List<String>,
+        countryIso: String?,
+        domainsEnabled: Boolean = true,
+        v2: ing.plexus.vpn.core.domain.BypassCatalogV2? = null,
+    ): List<String> {
+        if (v2 != null) {
+            v2.customAtoms?.let { return it }
+            if (!domainsEnabled) {
+                return emptyList()
+            }
+            return v2.countryAtoms[countryIso].orEmpty()
+        }
         if (serverAtoms.isEmpty()) {
             return emptyList()
         }
