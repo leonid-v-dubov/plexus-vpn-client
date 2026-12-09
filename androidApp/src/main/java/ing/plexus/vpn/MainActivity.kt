@@ -473,6 +473,12 @@ class MainActivity : ComponentActivity() {
             } else {
                 stringResource(R.string.country_preset_unsupported, detectedCountryName)
             }
+            val domainBypassAtomsNow = CountryBypassPresets.effectiveDomainBypass(
+                subscription?.bypassDomains.orEmpty(),
+                detectedNetworkCountry,
+                settingsState.domainBypassEnabled,
+                subscription?.bypassV2,
+            )
             val settingsStrings = SettingsScreenStrings(
                 title = stringResource(R.string.settings),
                 back = stringResource(R.string.back),
@@ -507,6 +513,10 @@ class MainActivity : ComponentActivity() {
                 countryPresetDescription = stringResource(R.string.country_preset_description),
                 countryPresetDomainsDescription = stringResource(R.string.country_preset_domains_description),
                 countryPresetPrivacyNote = stringResource(R.string.country_preset_privacy_note),
+                countryPresetViewRules = stringResource(R.string.country_preset_view_rules),
+                countryPresetRulesTitle = stringResource(R.string.country_preset_rules_title),
+                countryPresetRulesSyntax = stringResource(R.string.country_preset_rules_syntax),
+                countryPresetRulesEmpty = stringResource(R.string.country_preset_rules_empty),
                 killSwitchTitle = stringResource(R.string.kill_switch_title),
                 enableKillSwitch = stringResource(R.string.enable_kill_switch),
                 killSwitchDescription = stringResource(R.string.kill_switch_description),
@@ -715,6 +725,7 @@ class MainActivity : ComponentActivity() {
                         onCountryPresetChange = ::setCountryPresetEnabled,
                         onDomainBypassChange = ::setDomainBypassEnabled,
                         countryPresetAvailable = countryPresetAvailableNow,
+                        domainBypassAtoms = domainBypassAtomsNow,
                         onKillSwitchEnabledChange = ::setKillSwitchEnabled,
                         onOpenSystemVpnSettings = ::openSystemVpnSettings,
                         onDiagnosticsVerboseEnabledChange = ::setDiagnosticsVerboseEnabled,

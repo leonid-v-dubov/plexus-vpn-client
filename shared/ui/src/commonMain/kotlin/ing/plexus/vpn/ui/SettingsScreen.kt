@@ -71,6 +71,7 @@ fun SettingsScreen(
     onCountryPresetChange: (Boolean) -> Unit,
     onDomainBypassChange: (Boolean) -> Unit,
     countryPresetAvailable: Boolean,
+    domainBypassAtoms: List<String>,
     onKillSwitchEnabledChange: (Boolean) -> Unit,
     onOpenSystemVpnSettings: () -> Unit,
     onDiagnosticsVerboseEnabledChange: (Boolean) -> Unit,
@@ -125,6 +126,7 @@ fun SettingsScreen(
             onCountryPresetChange = onCountryPresetChange,
             onDomainBypassChange = onDomainBypassChange,
             countryPresetAvailable = countryPresetAvailable,
+            domainBypassAtoms = domainBypassAtoms,
             modifier = modifier,
         )
         SettingsPage.KillSwitch -> KillSwitchSettingsScreen(
@@ -623,6 +625,7 @@ private fun SplitTunnelingSettingsScreen(
     onCountryPresetChange: (Boolean) -> Unit,
     onDomainBypassChange: (Boolean) -> Unit,
     countryPresetAvailable: Boolean,
+    domainBypassAtoms: List<String>,
     modifier: Modifier = Modifier,
 ) {
     SettingsScaffold(
@@ -665,6 +668,13 @@ private fun SplitTunnelingSettingsScreen(
                     SettingsCaption(text = strings.countryPresetPrivacyNote)
                 }
                 SettingsCaption(text = strings.countryPresetCurrent)
+                DomainBypassRulesRow(
+                    label = strings.countryPresetViewRules,
+                    dialogTitle = strings.countryPresetRulesTitle,
+                    syntaxNote = strings.countryPresetRulesSyntax,
+                    emptyText = strings.countryPresetRulesEmpty,
+                    atoms = domainBypassAtoms,
+                )
             }
         }
         if (capabilities.perAppSplitTunneling && state.splitTunnelEnabled) {
@@ -981,6 +991,71 @@ private fun FeatureSwitchRow(
                 checkedTrackColor = colors.accentBrand,
                 checkedBorderColor = colors.accentBrand,
             ),
+        )
+    }
+}
+
+@Composable
+private fun DomainBypassRulesRow(
+    label: String,
+    dialogTitle: String,
+    syntaxNote: String,
+    emptyText: String,
+    atoms: List<String>,
+) {
+    val colors = plexusSemanticColors()
+    var open by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { open = true },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.weight(1f),
+            color = colors.accentBrand,
+            fontSize = PlexusTypography.BodySmall.fontSize,
+            lineHeight = PlexusTypography.BodySmall.lineHeight,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = colors.accentBrand,
+        )
+    }
+    if (open) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            confirmButton = {
+                TextButton(onClick = { open = false }) {
+                    Text(text = "OK")
+                }
+            },
+            title = { Text(text = dialogTitle) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        text = if (atoms.isEmpty()) emptyText else atoms.joinToString("\n"),
+                        fontSize = PlexusTypography.BodySmall.fontSize,
+                        lineHeight = PlexusTypography.BodySmall.lineHeight,
+                    )
+                    if (atoms.isNotEmpty()) {
+                        Text(
+                            text = syntaxNote,
+                            modifier = Modifier.padding(top = 12.dp),
+                            color = colors.textMuted,
+                            fontSize = PlexusTypography.Caption.fontSize,
+                            lineHeight = PlexusTypography.Caption.lineHeight,
+                        )
+                    }
+                }
+            },
         )
     }
 }
