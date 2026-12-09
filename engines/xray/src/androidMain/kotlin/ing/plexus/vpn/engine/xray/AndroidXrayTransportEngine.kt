@@ -1,14 +1,23 @@
 package ing.plexus.vpn.engine.xray
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.InetAddresses
+import android.os.Build
+import android.os.Process
+import android.system.OsConstants
 import ing.plexus.vpn.core.control.EngineStartRequest
 import ing.plexus.vpn.core.control.TransportEngine
 import libXray.DialerController
 import libXray.LibXray
+import libXray.ProcessFinder
 import org.json.JSONObject
+import java.net.InetSocketAddress
 
 /** Android libXray adapter. libXray owns the single Go runtime in this
  * process; do not load another independently built gomobile library beside it. */
-class AndroidXrayTransportEngine : TransportEngine {
+class AndroidXrayTransportEngine(context: Context) : TransportEngine {
+    private val connectivityManager = context.applicationContext.getSystemService(ConnectivityManager::class.java)
     private val lock = Any()
     @Volatile private var running = false
 
@@ -19,11 +28,13 @@ class AndroidXrayTransportEngine : TransportEngine {
                 override fun protectFd(fd: Long): Boolean = request.protectSocket(fd.toInt())
             }
             LibXray.registerDialerController(controller)
+            LibXray.registerProcessFinder(connectionOwnerFinder, Build.VERSION.SDK_INT.toLong())
             LibXray.setDNS(controller, "1.1.1.1:53")
             val payload = """{"xrayJson":${JSONObject.quote(request.engineConfigJson)}}"""
             val response = invoke("runXray", payload)
             if (!response.optBoolean("success")) {
                 runCatching { LibXray.resetDNS() }
+                runCatching { LibXray.registerProcessFinder(null, 0L) }
                 throw IllegalStateException(response.optString("error", "xray start failed"))
             }
             running = true
@@ -49,7 +60,31 @@ class AndroidXrayTransportEngine : TransportEngine {
     private fun stopLocked() {
         runCatching { invoke("stopXray", "{}") }
         runCatching { LibXray.resetDNS() }
+        runCatching { LibXray.registerProcessFinder(null, 0L) }
         running = false
+    }
+
+    private val connectionOwnerFinder = object : ProcessFinder {
+        override fun findProcessByConnection(
+            network: String,
+            srcIP: String,
+            srcPort: Long,
+            destIP: String,
+            destPort: Long,
+        ): Long {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return Process.INVALID_UID.toLong()
+            val protocol = when (network) {
+                "tcp" -> OsConstants.IPPROTO_TCP
+                "udp" -> OsConstants.IPPROTO_UDP
+                else -> return Process.INVALID_UID.toLong()
+            }
+            return runCatching {
+                val local = InetSocketAddress(InetAddresses.parseNumericAddress(srcIP), srcPort.toInt())
+                val remote = InetSocketAddress(InetAddresses.parseNumericAddress(destIP), destPort.toInt())
+                connectivityManager?.getConnectionOwnerUid(protocol, local, remote)?.toLong()
+                    ?: Process.INVALID_UID.toLong()
+            }.getOrDefault(Process.INVALID_UID.toLong())
+        }
     }
 
     private fun invoke(method: String, payload: String): JSONObject {
