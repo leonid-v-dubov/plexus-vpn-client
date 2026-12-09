@@ -134,6 +134,23 @@ func TestLoopbackTURNMediaEcho(t *testing.T) {
 		t.Fatalf("probe received no echoes: %+v", probeSummary)
 	}
 
+	downstreamSummary, err := client.RunDownstreamProbe(ctx, client.Config{
+		TURNServer:  net.JoinHostPort("127.0.0.1", strconv.Itoa(turnPort)),
+		Username:    "turnvk",
+		Password:    turnSecret,
+		Secret:      secret,
+		Realm:       "turnvk.test",
+		ServerAddr:  &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: terminatorPort},
+		StreamCount: 1,
+		Logger:      log.New(io.Discard, "", 0),
+	}, client.DownstreamSettings{Count: 32, Size: 128, Interval: time.Millisecond, Timeout: time.Second})
+	if err != nil {
+		t.Fatalf("downstream probe failed: %v", err)
+	}
+	if downstreamSummary.Received == 0 || downstreamSummary.Lost == downstreamSummary.Requested {
+		t.Fatalf("downstream probe received no payloads: %+v", downstreamSummary)
+	}
+
 	cancel()
 	select {
 	case err := <-serverErr:
