@@ -1,5 +1,9 @@
 package ing.plexus.vpn.auth
 
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -7,6 +11,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 internal data class MultipartRequestBody(val bytes: ByteArray, val contentType: String)
 
@@ -81,6 +86,12 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
     private data class HttpResponse(val code: Int, val body: String?)
 
     private val hosts = listOf("https://api.plexus.ing", "https://ru.api.plexus.ing")
+    private val patchHttpClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
     @Volatile private var hostIndex = 0
     @Volatile private var cookies = store.load()
     @Volatile private var bearer: String? = store.loadBearer()
@@ -287,6 +298,9 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
         contentType: String,
         csrf: Boolean,
     ): HttpResponse {
+        if (method == "PATCH") {
+            return performPatch(base, body, contentType, csrf)
+        }
         val connection = URL(base).openConnection() as HttpURLConnection
         connection.connectTimeout = 10_000
         connection.readTimeout = 15_000
@@ -321,10 +335,43 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
         return HttpResponse(code, text)
     }
 
+    private fun performPatch(
+        base: String,
+        body: ByteArray?,
+        contentType: String,
+        csrf: Boolean,
+    ): HttpResponse {
+        val requestBody = (body ?: ByteArray(0)).toRequestBody(contentType.toMediaType())
+        val request = Request.Builder()
+            .url(base)
+            .patch(requestBody)
+            .header("Accept", "application/json")
+            .header("User-Agent", "plexus-vpn-android/0.2")
+            .apply {
+                val cookieHeader = cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
+                if (cookieHeader.isNotBlank()) header("Cookie", cookieHeader)
+                bearer?.let { header("Authorization", "Bearer $it") }
+                if (csrf) cookies["XSRF-TOKEN"]?.let { header("X-XSRF-TOKEN", it) }
+            }
+            .build()
+        patchHttpClient.newCall(request).execute().use { response ->
+            captureCookieHeaders(response.headers("Set-Cookie"))
+            val code = response.code
+            if (code >= 500) {
+                throw IOException("vpn host unavailable: $code")
+            }
+            val text = if (code in 200..299) response.body.string() else null
+            return HttpResponse(code, text)
+        }
+    }
+
     private fun captureCookies(connection: HttpURLConnection) {
-        val values = connection.headerFields.orEmpty()
+        captureCookieHeaders(connection.headerFields.orEmpty()
             .filterKeys { it.equals("Set-Cookie", ignoreCase = true) }
-            .values.flatten()
+            .values.flatten())
+    }
+
+    private fun captureCookieHeaders(values: List<String>) {
         var changed = false
         val next = cookies.toMutableMap()
         values.forEach { header ->
