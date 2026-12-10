@@ -23,6 +23,7 @@
     <string name="quota_unavailable">Kontingentinformationen sind nicht verfügbar.</string>
     <string name="quota_used">%1$s von %2$s verbraucht</string>
     <string name="quota_used_no_total">%1$s verbraucht</string>
+    <string name="quota_valid_until">gültig bis %1$s</string>
     <string name="quota_used_value">%1$s von %2$s</string>
     <string name="subscription_traffic_used">Verbrauchter Traffic</string>
     <string name="subscription_updated_label">Aktualisiert</string>

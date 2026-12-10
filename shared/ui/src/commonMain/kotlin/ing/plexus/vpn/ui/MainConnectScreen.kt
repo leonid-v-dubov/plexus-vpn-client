@@ -56,6 +56,8 @@ fun MainConnectScreen(
     refreshingSubscription: Boolean,
     profileTitle: String?,
     quotaText: String,
+    quotaProgress: Float?,
+    quotaExpiresText: String?,
     refreshNotice: String?,
     connectGlyph: Painter,
     activeFeatureText: String?,
@@ -293,12 +295,57 @@ fun MainConnectScreen(
                         }
                     }
                     if (hasSubscription) {
-                        Text(
-                            text = listOfNotNull(profileTitle, quotaText).joinToString(" · "),
-                            color = colors.textMuted,
-                            fontSize = PlexusTypography.Caption.fontSize,
-                            lineHeight = PlexusTypography.Caption.lineHeight,
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            profileTitle?.let { title ->
+                                Text(
+                                    text = title,
+                                    color = colors.textMuted,
+                                    fontSize = PlexusTypography.Caption.fontSize,
+                                    lineHeight = PlexusTypography.Caption.lineHeight,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = quotaText,
+                                    modifier = Modifier.weight(1f),
+                                    color = colors.textMuted,
+                                    fontSize = PlexusTypography.Caption.fontSize,
+                                    lineHeight = PlexusTypography.Caption.lineHeight,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                quotaExpiresText?.let { expires ->
+                                    Text(
+                                        text = expires,
+                                        color = colors.textMuted,
+                                        fontSize = PlexusTypography.Caption.fontSize,
+                                        lineHeight = PlexusTypography.Caption.lineHeight,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                            quotaProgress?.let { progress ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(5.dp)
+                                        .background(colors.border, RoundedCornerShape(3.dp)),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(progress.coerceIn(0f, 1f))
+                                            .height(5.dp)
+                                            .background(colors.accentPrimary, RoundedCornerShape(3.dp)),
+                                    )
+                                }
+                            }
+                        }
                     }
                     if (!refreshNotice.isNullOrBlank()) {
                         Text(

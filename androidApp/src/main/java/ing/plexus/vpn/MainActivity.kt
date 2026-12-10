@@ -430,6 +430,14 @@ class MainActivity : ComponentActivity() {
             } else {
                 monthlyQuotaText
             }
+            val quotaProgress = if (usedBytes != null && totalBytes != null && totalBytes > 0L) {
+                (usedBytes.toDouble() / totalBytes.toDouble()).toFloat().coerceIn(0f, 1f)
+            } else {
+                null
+            }
+            val quotaExpiresText = currentSubscription?.quota?.expiresAtEpochSeconds?.let { expiresAt ->
+                stringResource(R.string.quota_valid_until, formatDateEpochSeconds(expiresAt))
+            }
             val strings = ConnectScreenStrings(
                 appName = stringResource(R.string.app_name),
                 settings = stringResource(R.string.settings),
@@ -822,6 +830,8 @@ class MainActivity : ComponentActivity() {
                         refreshingSubscription = refreshingSubscription,
                         profileTitle = currentSubscription?.profileTitle ?: currentSubscription?.let { fallbackProfileTitle },
                         quotaText = quotaText,
+                        quotaProgress = quotaProgress,
+                        quotaExpiresText = quotaExpiresText,
                         refreshNotice = refreshReason?.let { String.format(refreshFailedTemplate, it) },
                         connectGlyph = connectGlyph,
                         activeFeatureText = activeFeatureText,
@@ -2548,6 +2558,10 @@ class MainActivity : ComponentActivity() {
 
     private fun formatEpochSeconds(epochSeconds: Long): String =
         DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, Locale.getDefault())
+            .format(Date(epochSeconds * 1000L))
+
+    private fun formatDateEpochSeconds(epochSeconds: Long): String =
+        DateFormat.getDateInstance(DateFormat.SHORT, Locale.getDefault())
             .format(Date(epochSeconds * 1000L))
 
     private fun formatBytes(bytes: Long): String {

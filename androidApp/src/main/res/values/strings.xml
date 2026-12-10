@@ -23,6 +23,7 @@
     <string name="quota_unavailable">Quota information is unavailable.</string>
     <string name="quota_used">%1$s of %2$s used</string>
     <string name="quota_used_no_total">%1$s used</string>
+    <string name="quota_valid_until">valid until %1$s</string>
     <string name="quota_used_value">%1$s of %2$s</string>
     <string name="subscription_traffic_used">Traffic used</string>
     <string name="subscription_updated_label">Updated</string>
