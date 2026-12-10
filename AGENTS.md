@@ -168,7 +168,10 @@ do not erode those boundaries inside this repository.
   rather than stop traffic. The ownerless `INVALID_UID` blackhole stays first;
   the night UID block rule follows it and precedes bypass/proxy rules. Split
   tunnel exclusions are temporarily not applied while the restriction is
-  active, because otherwise excluded apps could evade it.
+  active, because otherwise excluded apps could evade it. Owner-based
+  routing requires `ConnectivityManager.getConnectionOwnerUid`, and minSdk 29
+  (Android 10) is the deliberate floor: older Android cannot attribute
+  connections to apps at all.
 - The editable allowlist defaults to messengers; the user identity remains in
   control after the first toggle because the effective list is materialized.
   Push infrastructure packages and the VPN app itself stay allowed, while UIDs
