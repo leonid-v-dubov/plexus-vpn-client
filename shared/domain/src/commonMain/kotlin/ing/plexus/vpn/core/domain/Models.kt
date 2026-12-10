@@ -49,6 +49,11 @@ data class Endpoint(
      * only — never user-facing and never transmitted anywhere. */
     val routeId: String? = null,
     val routePriority: Int? = null,
+    /** Server-published entry country of relay routes (`plexus-geo` marker),
+     *  lowercase ISO alpha-2. Explicit metadata replacing the relay name
+     *  heuristics; null for pre-marker subscriptions and non-relay routes.
+     *  Local ordering input only — never transmitted anywhere. */
+    val entryCountry: String? = null,
 )
 
 data class QuotaSnapshot(

@@ -112,11 +112,13 @@ do not erode those boundaries inside this repository.
   SSID plus the registered network country when Android exposes one; cellular
   health uses hashed operator plus that country. Crossing into another country
   starts with a fresh direct attempt instead of inheriting the previous
-  country's failure memory. The current relay inventory is Russian-fronting:
-  it leads indirect candidates for Russian or unknown-country networks, while
-  a known foreign network prefers the Cloudflare reserve before a non-local
-  Russian relay. Future relays in other countries need explicit country
-  metadata, not more name heuristics.
+  country's failure memory. Relay links may carry the explicit entry-country
+  marker `plexus-geo=<iso alpha-2>`: a relay in the network's own country is
+  the first indirect candidate, a relay anywhere else yields to the Cloudflare
+  reserve. Unknown-country networks keep the Russian-fronting assumption (an
+  unreported country is most likely a Russian network hiding it), and
+  pre-marker subscriptions fall back to the same legacy behavior — relay
+  country must stay server-published metadata, never new name heuristics.
 - While a reserve is connected, `PlexusVpnService` probes primary transports
   outside the tunnel with credential-free TLS decoy fetches. Recovery requires a
   minimum reserve dwell, repeated probe successes and a pinned single-shot
