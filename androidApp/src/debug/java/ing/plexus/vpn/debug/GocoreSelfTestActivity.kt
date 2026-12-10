@@ -5,11 +5,9 @@ import android.os.Bundle
 import android.util.Log
 import android.widget.ScrollView
 import android.widget.TextView
-import awgmobile.Awgmobile
 import java.io.File
 import kotlin.concurrent.thread
 import libXray.LibXray
-import turnvkmobile.Turnvkmobile
 
 /**
  * Spike self-test for the combined gocore runtime: proves libXray, the vkturn
@@ -36,19 +34,29 @@ class GocoreSelfTestActivity : Activity() {
             lines += "libXray: " + LibXray.invoke("""{"apiVersion":3,"method":"xrayVersion","payload":{}}""")
             val shimConfig = File(filesDir, "selftest-shim.json").readText()
             val awgConfig = File(filesDir, "selftest-awg.json").readText()
-            val shim = Turnvkmobile.startShim(shimConfig)
+            // Reflection keeps this debug-only class compiling against the official
+            // libXray.aar too, where the gocore packages are absent.
+            val shim = Class.forName("turnvkmobile.Turnvkmobile")
+                .getMethod("startShim", String::class.java).invoke(null, shimConfig)!!
+            fun call(name: String, vararg args: Any): Any? =
+                shim.javaClass.methods.first { it.name == name && it.parameterCount == args.size }.invoke(shim, *args)
             try {
-                if (!shim.waitEstablished(20_000)) {
+                if (call("waitEstablished", 20_000L) != true) {
                     lines += "FAIL shim pool did not establish"
                 } else {
-                    lines += "shim 127.0.0.1:${shim.localPort()} pool ${shim.established()}/${shim.total()}"
-                    val config = awgConfig.replace("__SHIM_ENDPOINT__", "127.0.0.1:${shim.localPort()}")
-                    lines += Awgmobile.selfTest(config, target, 30_000)
+                    val port = call("localPort")
+                    lines += "shim 127.0.0.1:$port pool ${call("established")}/${call("total")}"
+                    val config = awgConfig.replace("__SHIM_ENDPOINT__", "127.0.0.1:$port")
+                    lines += Class.forName("awgmobile.Awgmobile")
+                        .getMethod("selfTest", String::class.java, String::class.java, Long::class.javaPrimitiveType)
+                        .invoke(null, config, target, 30_000L) as String
                 }
             } finally {
-                shim.stop()
+                call("stop")
             }
             lines.joinToString("\n")
+        } catch (e: ClassNotFoundException) {
+            (lines + "FAIL gocore runtime not bundled (official libXray.aar build)").joinToString("\n")
         } catch (e: Exception) {
             (lines + "FAIL ${e.javaClass.simpleName}").joinToString("\n")
         }

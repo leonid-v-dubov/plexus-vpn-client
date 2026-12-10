@@ -482,3 +482,26 @@ internet traffic through the tunnel.
   the run (`awg show wg0 peers` back to zero). No config files changed
   anywhere; the peer would not survive a container restart anyway.
 - The awgprobe harness lives in `C:\temp\awg-probe` (scratch, not committed).
+
+## 2026-12-10 — combined gocore runtime on device (spike P1)
+
+Physical phone (Motorola Edge 60 Neo, arm64, home Wi-Fi in Europe), debug
+package `ing.plexus.vpn.gocore` beside the production app.
+
+- Self-test (libXray + vkturn shim + amneziawg-go v1.0.4 in one Go runtime):
+  libXray reports 26.11.9, shim pool 2/2, AWG over shim -> VK TURN -> MSK
+  :46001 -> production AWG -> ICMP 1.1.1.1: first reply 410 ms (incl.
+  handshake), RTT 166/171 ms min/avg, 5/5. Note: the production Plexus VPN
+  was active at that moment, so this self-test path also traversed the
+  Reality tunnel; the emulator and desktop runs (no VPN) gave the same PASS.
+- Reality regression: the gocore build connects (Xray 26.11.9 started,
+  connect verification HTTPS 200/204).
+- Throughput A/B, single HTTP flow from `speed.cloudflare.com`, MB moved in
+  12 s, same spike app code (0.3.18 base), Finland exit:
+  - official libXray.aar: 3 / 57 / 13 / 18 / 8
+  - gocore runtime:       57 / 49 / 10 / 44
+  - production app 0.3.24 (official runtime, newer app code): 80 / 80
+  The runtime swap shows no regression; samples are very noisy. The gap to
+  production comes with the 0.3.18-vs-0.3.24 app code difference (or
+  timing), not with the runtime — to be re-checked once the gocore work is
+  rebased onto current main.
