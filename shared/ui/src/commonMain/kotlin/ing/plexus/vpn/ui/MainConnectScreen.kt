@@ -213,20 +213,11 @@ fun MainConnectScreen(
                 }
             }
 
-            if (appUpdateState != null) {
-                AppUpdateCard(
-                    state = appUpdateState,
-                    strings = appUpdateStrings,
-                    onPrimaryClick = onAppUpdatePrimaryClick,
-                    onCancelClick = onAppUpdateCancelClick,
-                    modifier = Modifier.padding(top = 20.dp),
-                )
-            }
 
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = if (appUpdateState == null) 20.dp else 12.dp, bottom = 24.dp),
+                    .padding(top = 20.dp, bottom = 24.dp),
                 shape = RoundedCornerShape(PlexusRadius.Card),
                 color = colors.surface,
                 border = BorderStroke(1.dp, colors.border),
@@ -319,6 +310,16 @@ fun MainConnectScreen(
                     }
                 }
             }
+            if (appUpdateState != null) {
+                AppUpdateCard(
+                    state = appUpdateState,
+                    strings = appUpdateStrings,
+                    onPrimaryClick = onAppUpdatePrimaryClick,
+                    onCancelClick = onAppUpdateCancelClick,
+                    modifier = Modifier.padding(bottom = 24.dp),
+                )
+            }
+
             if (!errorMessage.isNullOrBlank()) {
                 Surface(
                     modifier = Modifier
