@@ -217,6 +217,77 @@ class EndpointThroughputTest {
         assertEquals(setOf(first.id, second.id), siblings)
     }
 
+
+    @Test
+    fun baselineReferenceProducesPoorVerdictWithoutAnySibling() {
+        val store = MemoryHealthStore()
+        var now = 1_000L
+        val health = EndpointHealthRepository(store, nowEpochSeconds = { now })
+        val relay = endpoint("relay", title = "Finland")
+
+        val record = health.recordThroughputSample(
+            endpointId = relay.id,
+            networkKey = network,
+            bytes = (3.0 * 125_000.0).toLong(),
+            durationMs = 1_000L,
+            source = ThroughputSampleSource.PassiveTraffic,
+            siblingEndpointIds = setOf(relay.id),
+            baselineReferenceMbps = 80.0,
+        )
+
+        assertNotNull(record)
+        assertEquals(1, record.throughputState.consecutivePoor,
+            "3mbps against an 80mbps provider baseline is objective bottleneck evidence " +
+                "even when no sibling was ever measured")
+    }
+
+    @Test
+    fun missingSiblingAndBaselineStaysInconclusive() {
+        val store = MemoryHealthStore()
+        var now = 1_000L
+        val health = EndpointHealthRepository(store, nowEpochSeconds = { now })
+        val relay = endpoint("relay", title = "Finland")
+
+        val record = health.recordThroughputSample(
+            endpointId = relay.id,
+            networkKey = network,
+            bytes = (3.0 * 125_000.0).toLong(),
+            durationMs = 1_000L,
+            source = ThroughputSampleSource.PassiveTraffic,
+            siblingEndpointIds = setOf(relay.id),
+        )
+
+        assertNotNull(record)
+        assertEquals(0, record.throughputState.consecutivePoor,
+            "without any reference the sample must not accuse the path")
+    }
+
+    @Test
+    fun siblingReferenceWinsOverBaseline() {
+        val store = MemoryHealthStore()
+        var now = 1_000L
+        val health = EndpointHealthRepository(store, nowEpochSeconds = { now })
+        val sibling = endpoint("sibling", title = "Finland")
+        val relay = endpoint("relay", title = "Finland")
+        // sibling demonstrates 10mbps; the 80mbps baseline must not override it:
+        // 6mbps is fine against the sibling but poor against the baseline.
+        seedSiblingReference(health, sibling.id, 10.0, now)
+
+        val record = health.recordThroughputSample(
+            endpointId = relay.id,
+            networkKey = network,
+            bytes = (6.0 * 125_000.0).toLong(),
+            durationMs = 1_000L,
+            source = ThroughputSampleSource.PassiveTraffic,
+            siblingEndpointIds = setOf(relay.id, sibling.id),
+            baselineReferenceMbps = 80.0,
+        )
+
+        assertNotNull(record)
+        assertEquals(0, record.throughputState.consecutivePoor,
+            "same-exit sibling evidence is the cleaner comparison and must win")
+    }
+
     private fun seedSiblingReference(
         health: EndpointHealthRepository,
         endpointId: String,

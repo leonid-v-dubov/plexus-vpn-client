@@ -91,6 +91,20 @@ do not erode those boundaries inside this repository.
   group stage. Group weights are deliberately equal: overload steering is the
   server's demotion priority, and capacity weighting would need a dedicated
   subscription marker.
+- Relay locality inside one country uses the ping pool: foreground coverage
+  probing measures one TCP-connect RTT per physical relay group (never only
+  the currently preferred one, which would lock the pool onto the first hash
+  winner) at most once per hour per network, and the rendezvous input is
+  restricted to groups within `best + max(20ms, 30%)` of the nearest measured
+  group. Evidence is scoped per network exactly like health, uses the median
+  of the newest samples as flap protection instead of a consecutive-count
+  state machine, and expires after 24h. Groups without evidence stay eligible
+  (fail-open), and with no evidence at all the ordering is byte-identical to
+  the pre-pool behavior. The pool gates locality only: RTT never measures
+  relay quality (a congested upstream keeps a low handshake RTT), so connect
+  and throughput evidence still dominate in the score stages before the group
+  preference is compared. This is relay-entry selection inside one pinned
+  exit, not latency-based exit switching.
 - Client throughput feedback is passive evidence only: fixed 60-second
   TrafficStats windows count only when at least 6 MiB moved through the active
   tunnel, and explicit speedtest results are recorded once for the technical
@@ -99,7 +113,11 @@ do not erode those boundaries inside this repository.
   health (hashed Wi-Fi/operator identity plus country), compare only same-exit
   siblings on that network, and never contain server names, UUIDs or network
   names. A sample is poor only when it is materially below a demonstrated
-  sibling reference; uniformly slow networks do not demote everything. Three
+  sibling reference; the per-network provider baseline is the fallback
+  reference when no sibling was ever measured, because otherwise a hash-pinned
+  congested relay could never accumulate poor verdicts. Uniformly slow
+  networks still do not demote everything because their baseline is equally
+  slow. Three
   consecutive poor samples demote a path, three consecutive good samples
   restore it, and demotions always expire after three days so an unused path
   re-enters rotation for re-evaluation. Direct decoy variants sharing one
@@ -112,11 +130,13 @@ do not erode those boundaries inside this repository.
   SSID plus the registered network country when Android exposes one; cellular
   health uses hashed operator plus that country. Crossing into another country
   starts with a fresh direct attempt instead of inheriting the previous
-  country's failure memory. The current relay inventory is Russian-fronting:
-  it leads indirect candidates for Russian or unknown-country networks, while
-  a known foreign network prefers the Cloudflare reserve before a non-local
-  Russian relay. Future relays in other countries need explicit country
-  metadata, not more name heuristics.
+  country's failure memory. Relay links may carry the explicit entry-country
+  marker `plexus-geo=<iso alpha-2>`: a relay in the network's own country is
+  the first indirect candidate, a relay anywhere else yields to the Cloudflare
+  reserve. Unknown-country networks keep the Russian-fronting assumption (an
+  unreported country is most likely a Russian network hiding it), and
+  pre-marker subscriptions fall back to the same legacy behavior — relay
+  country must stay server-published metadata, never new name heuristics.
 - While a reserve is connected, `PlexusVpnService` probes primary transports
   outside the tunnel with credential-free TLS decoy fetches. Recovery requires a
   minimum reserve dwell, repeated probe successes and a pinned single-shot
@@ -140,8 +160,9 @@ do not erode those boundaries inside this repository.
   (default 00:00-06:00, wrap-around supported, collapsed start=end inactive)
   plus a non-interactive device state (screen off or keyguard locked). While it
   is active the full-flavor service-loop update checks pause, steady tunnel
-  probes stretch from 15/60s to 120/300s and reserve recovery probes from 60s
-  to 600s.
+  probes stretch from 15/60s to 120/300s, reserve recovery probes stretch
+  from 60s to 600s, and passive throughput evidence collection resets instead
+  of smearing short bursts across the sparse monitor interval.
 - Optional night traffic restriction is enforced inside xray owner routing,
   never through Android per-app exclusion: exclusion would bypass the tunnel
   rather than stop traffic. The ownerless `INVALID_UID` blackhole stays first;
@@ -157,8 +178,8 @@ do not erode those boundaries inside this repository.
   `QUERY_ALL_PACKAGES` for this feature without a deliberate Play-policy
   decision.
 - Android activity probes must stay foreground-bound: endpoint RTT rows,
-  ordinary subscription-refresh ticks, update-download polling and provider
-  baseline measurements stop in `onStop`. The tunnel-failure subscription
+  relay-coverage probes, ordinary subscription-refresh ticks, update-download
+  polling and provider baseline measurements stop in `onStop`. The tunnel-failure subscription
   refresh is the deliberate exception because total-failure recovery currently
   lives in `MainActivity` and the service stops itself after a non-lockdown
   failure; do not "fix" that lifecycle without moving recovery ownership into

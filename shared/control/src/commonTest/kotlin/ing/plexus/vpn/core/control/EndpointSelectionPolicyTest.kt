@@ -548,6 +548,68 @@ class EndpointSelectionPolicyTest {
         assertEquals(direct.id, foreign.first().endpoint.id)
     }
 
+    @Test
+    fun explicitEntryCountryDeprioritizesTheRelayOnForeignNetworks() {
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, title = "Finland", entryCountry = "ru")
+        val reserve = endpoint(
+            "reserve",
+            EndpointRouteClass.XhttpFallback,
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+        )
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(relay, reserve),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "wifi:hotel;cc=de",
+        )
+
+        assertEquals(listOf(reserve.id, relay.id), ranked.map { it.endpoint.id },
+            "a russian-entry relay is a non-local detour for a german network")
+    }
+
+    @Test
+    fun explicitEntryCountryKeepsTheRelayLocalOnMatchingNetworks() {
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, title = "Finland", entryCountry = "ru")
+        val reserve = endpoint(
+            "reserve",
+            EndpointRouteClass.XhttpFallback,
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+        )
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(reserve, relay),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "wifi:home;cc=ru",
+        )
+
+        assertEquals(listOf(relay.id, reserve.id), ranked.map { it.endpoint.id })
+    }
+
+    @Test
+    fun explicitEntryCountryFallsBackToFrontingOnUnknownCountryNetworks() {
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, title = "Finland", entryCountry = "ru")
+        val reserve = endpoint(
+            "reserve",
+            EndpointRouteClass.XhttpFallback,
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+        )
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(reserve, relay),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "wifi:unlabeled",
+        )
+
+        assertEquals(listOf(relay.id, reserve.id), ranked.map { it.endpoint.id },
+            "an unreported network country keeps the russian-fronting assumption")
+    }
+
     private fun relayVariants(groupTag: String, server: String, count: Int, routePriority: Int? = null): List<Endpoint> =
         (1..count).map { index ->
             endpoint(
@@ -609,6 +671,102 @@ class EndpointSelectionPolicyTest {
         assertEquals(first, second)
     }
 
+
+    private fun pingRecord(endpointId: String, rttMs: Long, atEpochSeconds: Long = 900L) = EndpointHealthRecord(
+        endpointId = endpointId,
+        networkKey = network,
+        pingSamples = listOf(EndpointPingSample(atEpochSeconds = atEpochSeconds, rttMs = rttMs)),
+    )
+
+    private fun firstRelayGroupServerWithPing(
+        endpoints: List<Endpoint>,
+        records: List<EndpointHealthRecord>,
+        salt: String,
+    ): String = EndpointSelectionPolicy.rank(
+        endpoints = endpoints,
+        records = records,
+        preferredEndpointId = null,
+        networkKey = network,
+        tiebreakSalt = salt,
+        nowEpochSeconds = 1_000L,
+    ).first().endpoint.server
+
+    @Test
+    fun farRelayGroupIsExcludedFromThePingPool() {
+        val near = relayVariants("near", "relay-near.example", 4)
+        val far = relayVariants("far", "relay-far.example", 4)
+        val records = listOf(pingRecord(near.first().id, 10L)) + far.map { pingRecord(it.id, 80L) }
+        (1..10).forEach { index ->
+            assertEquals(
+                "relay-near.example",
+                firstRelayGroupServerWithPing(near + far, records, "installation-$index"),
+                "a relay 70ms beyond the margin must leave the rendezvous pool entirely",
+            )
+        }
+    }
+
+    @Test
+    fun nearRelayGroupsBothStayInThePingPool() {
+        val a = relayVariants("a", "relay-a.example", 4)
+        val b = relayVariants("b", "relay-b.example", 4)
+        // best 10ms -> margin max(20ms, 30%) = 20ms -> pool threshold 30ms, b at 25ms stays in.
+        val records = listOf(pingRecord(a.first().id, 10L), pingRecord(b.first().id, 25L))
+        val leaders = (1..40).map { index ->
+            firstRelayGroupServerWithPing(a + b, records, "installation-$index")
+        }.toSet()
+        assertEquals(setOf("relay-a.example", "relay-b.example"), leaders,
+            "relays inside the margin remain interchangeable and keep the fleet spread")
+    }
+
+    @Test
+    fun relayGroupWithoutPingEvidenceStaysEligible() {
+        val measured = relayVariants("m", "relay-measured.example", 4)
+        val unknown = relayVariants("u", "relay-unknown.example", 4)
+        val records = listOf(pingRecord(measured.first().id, 10L))
+        val leaders = (1..40).map { index ->
+            firstRelayGroupServerWithPing(measured + unknown, records, "installation-$index")
+        }.toSet()
+        assertEquals(setOf("relay-measured.example", "relay-unknown.example"), leaders,
+            "missing measurements must fail open, not shrink the failover inventory")
+    }
+
+    @Test
+    fun stalePingEvidenceIsIgnored() {
+        val near = relayVariants("near", "relay-near.example", 4)
+        val far = relayVariants("far", "relay-far.example", 4)
+        val stale = 1_000L - 25L * 60L * 60L
+        val records = listOf(pingRecord(near.first().id, 10L, atEpochSeconds = stale)) +
+            far.map { pingRecord(it.id, 80L, atEpochSeconds = stale) }
+        val leaders = (1..40).map { index ->
+            firstRelayGroupServerWithPing(near + far, records, "installation-$index")
+        }.toSet()
+        assertEquals(setOf("relay-near.example", "relay-far.example"), leaders,
+            "evidence older than the ttl must not gate the pool")
+    }
+
+    @Test
+    fun throughputDemotedPingPreferredGroupStillLoses() {
+        val demoted = relayVariants("d", "relay-demoted.example", 4)
+        val healthy = relayVariants("h", "relay-healthy.example", 4)
+        val records = healthy.map { pingRecord(it.id, 12L) } +
+            demoted.map { endpoint ->
+                throughputRecord(endpoint.id, network, demotedAt = 900L)
+                    .copy(pingSamples = listOf(EndpointPingSample(atEpochSeconds = 900L, rttMs = 8L)))
+            }
+        (1..10).forEach { index ->
+            val ranked = EndpointSelectionPolicy.rank(
+                endpoints = demoted + healthy,
+                records = records,
+                preferredEndpointId = null,
+                networkKey = network,
+                tiebreakSalt = "installation-$index",
+                nowEpochSeconds = 1_000L,
+            )
+            assertEquals("relay-healthy.example", ranked.first().endpoint.server,
+                "quality evidence dominates locality: the demoted group loses even when nearest")
+        }
+    }
+
     private fun throughputRecord(endpointId: String, networkKey: String, demotedAt: Long) = EndpointHealthRecord(
         endpointId = endpointId,
         networkKey = networkKey,
@@ -628,6 +786,7 @@ class EndpointSelectionPolicyTest {
         port: Int = 443,
         routeId: String? = null,
         routePriority: Int? = null,
+        entryCountry: String? = null,
     ) = Endpoint(
         id = id,
         title = title,
@@ -638,5 +797,6 @@ class EndpointSelectionPolicyTest {
         routeClass = routeClass,
         routeId = routeId,
         routePriority = routePriority,
+        entryCountry = entryCountry,
     )
 }
