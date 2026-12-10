@@ -36,6 +36,7 @@ fun FeedbackSettingsScreen(
     onAddScreenshots: () -> Unit,
     onRemoveScreenshot: (String) -> Unit,
     onSend: () -> Unit,
+    onSignIn: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     SettingsScaffold(
@@ -170,11 +171,16 @@ fun FeedbackSettingsScreen(
                         fontSize = PlexusTypography.Caption.fontSize,
                         lineHeight = PlexusTypography.Caption.lineHeight,
                     )
+                    TextButton(onClick = onSignIn, enabled = !state.sending) {
+                        Text(strings.feedbackSignInAction)
+                    }
                 }
                 when (state.error) {
                     FeedbackSendError.Network -> FeedbackErrorText(strings.feedbackErrorNetwork)
                     FeedbackSendError.RateLimited -> FeedbackErrorText(strings.feedbackErrorRateLimited)
-                    FeedbackSendError.SignInRequired -> FeedbackErrorText(strings.feedbackSignInRequired)
+                    FeedbackSendError.SignInRequired -> {
+                        if (state.authenticated) FeedbackErrorText(strings.feedbackSignInRequired)
+                    }
                     null -> Unit
                 }
                 Row(

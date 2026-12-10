@@ -202,6 +202,7 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
 
     fun clear() {
         cookies = emptyMap()
+        bearer = null
         store.clear()
     }
 

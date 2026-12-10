@@ -82,6 +82,7 @@ fun SettingsScreen(
     onAddFeedbackScreenshots: () -> Unit,
     onRemoveFeedbackScreenshot: (String) -> Unit,
     onSendFeedback: () -> Unit,
+    onFeedbackSignIn: () -> Unit,
     subscriptionState: SubscriptionSettingsUiState,
     onSubscriptionEditorVisibilityChange: (Boolean) -> Unit,
     onImportSubscription: (String) -> Unit,
@@ -166,6 +167,7 @@ fun SettingsScreen(
             onAddScreenshots = onAddFeedbackScreenshots,
             onRemoveScreenshot = onRemoveFeedbackScreenshot,
             onSend = onSendFeedback,
+            onSignIn = onFeedbackSignIn,
             modifier = modifier,
         )
     }
