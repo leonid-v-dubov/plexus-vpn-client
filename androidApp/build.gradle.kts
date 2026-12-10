@@ -33,8 +33,8 @@ android {
         applicationId = "ing.plexus.vpn"
         minSdk = 29
         targetSdk = 36
-        versionCode = 28
-        versionName = "0.3.24"
+        versionCode = 29
+        versionName = "0.3.25"
     }
 
     flavorDimensions += "distribution"
