@@ -1316,7 +1316,7 @@ class MainActivity : ComponentActivity() {
                 selectedEndpointId = subscription?.selectedEndpointId,
             )
         }
-        if (subscription?.selectedEndpointId != endpointId) {
+        if (!activeHere && subscription?.selectedEndpointId != endpointId) {
             selectEndpoint(endpointId, invalidateSpeedTest = false)
         }
         pendingSpeedTestEndpointId = endpointId.takeUnless { activeHere }
@@ -1576,9 +1576,9 @@ class MainActivity : ComponentActivity() {
 
     private fun selectEndpoint(endpointId: String, invalidateSpeedTest: Boolean = true) {
         if (invalidateSpeedTest) cancelSpeedTestMeasurement()
-        val selectionChanged = subscription?.selectedEndpointId != endpointId
-        val activeEndpointDiffers = snapshot.endpointId != endpointId
-        val restartTunnel = snapshot.phase.isTunnelActive() && (selectionChanged || activeEndpointDiffers)
+        val restartTunnel = snapshot.phase.isTunnelActive() &&
+            snapshot.endpointId != endpointId &&
+            !sameLogicalExit(snapshot.endpointId, endpointId)
         subscription = repository.selectEndpoint(endpointId)
         errorMessage = null
         if (restartTunnel) connectTunnel()
