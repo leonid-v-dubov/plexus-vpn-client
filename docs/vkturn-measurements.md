@@ -331,6 +331,35 @@ what even the TCP control channel carries comfortably. The fallback cost is
 therefore only latency (+~50 ms RTT) and TCP-in-TCP loss coupling under
 pathological network conditions, not capacity.
 
+## 2026-12-10 — accelerated overlap-rotation soak
+
+Terminator: RF MSK echo-mode `turnvk.service` at `157.228.138.103:46000`.
+Client: Windows dev machine on the non-RU access network. Fresh externally
+harvested credential supplied through `-cred`; terminator secret supplied
+through `-secret-file`. Pool shape: 2 streams, randomized rotation window
+2-4 minutes, 2 second drain, 64-byte datagram probes every 5 seconds with a
+2 second loss timeout. The soak harness sent those probes through the shim's
+real UDP ingress and followed whichever pool stream was currently usable.
+
+```text
+duration: 1800 s
+sent/received/lost/outstanding: 361/359/1/1
+network_lost=1, cutover_lost=0, send_failures=0
+rtt min/avg/max: 81.19/109.15/240.94 ms
+rotations=20, rotation_failures=0, stream_deaths=0
+pool health min/final/total: 2/2/2, pool_empty=0 ms
+```
+
+The lone expired probe occurred at 17:05:14 local, outside any cutover
+window, and is therefore ordinary network/path loss rather than rotation
+loss. Twenty successful overlap cutovers included one near-simultaneous
+two-stream rotation at 17:26:08/17:26:09; neither that event nor any other
+rotation produced a cutover-attributed probe loss. Minimum and final pool
+health stayed 2/2, so there was no stream-count collapse. This is the
+required accelerated zero-loss-cutover evidence for the rotation mechanics;
+it does not change the separate capacity numbers above because the probe
+rate was deliberately small.
+
 ## Wire-overhead accounting (analytical, this prototype)
 
 Per 1000 bytes of measured downstream payload, bytes on the VK relay path:
@@ -356,7 +385,7 @@ VK-path capacity is lost to encapsulation, so 3.75 mbit/s of VK wire rate
 yields ~3.45 mbit/s of user-visible IP throughput before the inner TCP's
 own overhead (which is identical for any VPN).
 
-## Preliminary gate assessment (2026-12-09, evidence still accumulating)
+## Gate assessment (updated after the completed expiry experiment)
 
 Phase 1 gate criteria vs measured evidence:
 
@@ -364,30 +393,25 @@ Phase 1 gate criteria vs measured evidence:
 |---|---|---|
 | Harvest path viability | **PASS** | guest chain 6/6 local + 4/4 MSK, no captcha, no rate limiting |
 | Re-harvest cost | **PASS** | 1.4-1.6 s non-RU vantage, 0.33-0.39 s RF vantage — negligible even at daily re-minting |
-| Credential lifetime | likely **PASS** | embedded expiry = harvest+8h exactly; recorder confirming (rounds 1-3 ok) |
-| Allocation survival | **open** | long soak running 08:51-17:21 UTC; first 12 minutes clean |
+| Credential lifetime | **PASS** | confirmed exactly 8h: round 32 last OK at 7h47m, round 33 first 401 at 8h02m, no resurrection through round 40 |
+| Allocation survival | **PASS** | allocation survived credential expiry with zero probe losses 38+ minutes past death; 401 gates only new allocations |
 | Sustained bandwidth | **PASS** | 3.50 mbit/s zero-loss over 55 s (2 streams); 5.22 mbit/s at 3 streams; linear scaling |
 | Bandwidth target 3-5 mbit/s | **PASS** | 2 streams hit the floor, 3 streams exceed the top; pool quota (10) is ample |
 | Relay-family variance | low | two families tested, identical behavior; RTT stable ~100 ms |
 | Whitelist survivability | partially de-risked | UDP+TCP+TLS multiplex on one port; TLS carries valid VK cert; total IP de-whitelisting still fatal |
 | Join-link stealth shape | open, non-blocking | creation-per-mint works; join chain mapped but blocked at app-key permission boundary |
 
-Interim bottom line: **bandwidth and harvest mechanics pass the gate
-comfortably**; the decision now hinges on allocation/credential survival
-behavior over hours, which the running long measurements answer today.
+Bottom line after the completed expiry experiment: **bandwidth, harvest
+mechanics, credential lifetime and allocation survival pass the gate**.
+Rotation is therefore a stealth-duration policy, not a survival requirement;
+a failed rotation must never cost a working stream.
 
 ## Remaining gate unknowns
 
-1. Credential TTL: predicted 8h analytically; recorder confirms empirically
-   (runs until ~18:24 UTC).
-2. Allocation survival under pion refresh: soak running since 08:37 UTC
-   (90 min, rebind 3h). One early probe loss at minute 2, stable afterwards
-   as of minute 8.
-3. Three-stream scaling: measurement in progress.
-4. End-state whitelist survival: partially de-risked — TCP and TLS
+1. End-state whitelist survival: partially de-risked — TCP and TLS
    fallback transports confirmed live on the same relay port. If the relay
    IPs themselves are de-whitelisted entirely, the transport class still
    dies regardless of protocol.
-5. Join-link credential minting remains unsolved (`join_link.decode_error`);
+2. Join-link credential minting remains unsolved (`join_link.decode_error`);
    creation-answer harvesting is enough for measurements but is not the
    stealthiest production shape.

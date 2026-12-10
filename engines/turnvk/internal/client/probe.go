@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"time"
 
-	"github.com/leonid-v-dubov/plexus-vpn-client/engines/turnvk/internal/media"
 	"github.com/leonid-v-dubov/plexus-vpn-client/engines/turnvk/internal/wire"
 )
 
@@ -63,32 +61,14 @@ func RunProbe(ctx context.Context, cfg Config, settings ProbeSettings) (ProbeSum
 	if settings.Count < 0 || settings.Size < 18 || settings.Size > wire.MaxFragmentPayload || settings.Window < 0 {
 		return ProbeSummary{}, fmt.Errorf("invalid probe settings: count=%d size=%d window=%d", settings.Count, settings.Size, settings.Window)
 	}
-	if cfg.RebindInterval == 0 {
-		cfg.RebindInterval = DefaultRebindInterval
-	}
-	if cfg.HeartbeatInterval == 0 {
-		cfg.HeartbeatInterval = DefaultHeartbeatInterval
-	}
-	if cfg.HeartbeatTimeout == 0 {
-		cfg.HeartbeatTimeout = DefaultHeartbeatTimeout
-	}
-	if cfg.TURNTimeout == 0 {
-		cfg.TURNTimeout = DefaultTURNTimeout
-	}
-	if cfg.Logger == nil {
-		cfg.Logger = log.Default()
-	}
-	if cfg.Certificate.Certificate == nil {
-		cert, err := media.GenerateSelfSignedCertificate()
-		if err != nil {
-			return ProbeSummary{}, fmt.Errorf("generate media certificate: %w", err)
-		}
-		cfg.Certificate = cert
+	cfg, err := normalizeConfig(cfg)
+	if err != nil {
+		return ProbeSummary{}, err
 	}
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	shim := &Shim{cfg: cfg, ctx: runCtx, cancel: cancel, done: make(chan struct{})}
+	shim := newShim(cfg, runCtx, cancel)
 	stream, err := shim.connectStream(0, 1)
 	if err != nil {
 		return ProbeSummary{}, err

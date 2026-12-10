@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"log"
@@ -22,14 +23,19 @@ import (
 
 const (
 	ChannelNumber            = 0x4000
-	DefaultRebindInterval    = 175 * time.Second
 	DefaultHeartbeatInterval = 10 * time.Second
 	DefaultHeartbeatTimeout  = 45 * time.Second
 	DefaultTURNTimeout       = 15 * time.Second
+	DefaultRotationMin       = 60 * time.Minute
+	DefaultRotationMax       = 120 * time.Minute
+	DefaultRotationDrain     = 2 * time.Second
 	defaultHandshakeTimeout  = 10 * time.Second
 	defaultHelloTimeout      = 6 * time.Second
 	defaultStreamCount       = 2
 	defaultDialTimeout       = 10 * time.Second
+	defaultStreamBackoff     = time.Second
+	maxStreamBackoff         = 30 * time.Second
+	streamStabilityThreshold = 30 * time.Second
 )
 
 type Config struct {
@@ -46,13 +52,57 @@ type Config struct {
 	UseTLS            bool
 	UseTCP            bool
 	TURNServerName    string
-	RebindInterval    time.Duration
 	HeartbeatInterval time.Duration
 	HeartbeatTimeout  time.Duration
 	TURNTimeout       time.Duration
 
+	// CredentialProvider is consulted for every new stream allocation. When
+	// nil, Username/Password are reused as one static credential.
+	CredentialProvider CredentialProvider
+
+	// RotationMin/RotationMax bound the randomized per-stream rotation age.
+	// RotationDrain is the overlap interval during which a replaced stream
+	// remains open for in-flight packets but no longer receives new datagrams.
+	RotationMin   time.Duration
+	RotationMax   time.Duration
+	RotationDrain time.Duration
+
+	// RebindInterval is the legacy measurement override: when positive it is
+	// used as the fixed base rotation age plus a randomized stagger. Leave it
+	// zero for the production randomized rotation window.
+	RebindInterval time.Duration
+
+	// Events optionally receives lifecycle/rotation notifications. Events are
+	// metadata only and are dropped rather than blocking the media path.
+	Events chan<- ShimEvent
+
 	Certificate tls.Certificate
 	Logger      *log.Logger
+}
+
+type PoolHealth struct {
+	Established int
+	Total       int
+}
+
+type ShimEventType uint8
+
+const (
+	ShimEventStreamEstablished ShimEventType = iota + 1
+	ShimEventStreamDied
+	ShimEventRotationCutover
+	ShimEventRotationFailed
+)
+
+type ShimEvent struct {
+	Type       ShimEventType
+	Slot       int
+	Generation int
+	Time       time.Time
+}
+
+type streamSlot struct {
+	current *stream
 }
 
 type Shim struct {
@@ -66,70 +116,58 @@ type Shim struct {
 
 	streamMu sync.Mutex
 	streams  []*stream
+	slots    []streamSlot
 	next     atomic.Uint32
+
+	probeEchoes chan probeEcho
 
 	// lastPeer is the most recent local UDP sender. The Phase 1 shim is a
 	// single-client dumb datagram mover, so inbound terminator datagrams are
 	// returned there; multi-client NAT behavior is explicitly out of scope.
 	lastPeer atomic.Value
 
-	closed atomic.Bool
-	done   chan struct{}
-	wg     sync.WaitGroup
+	closed   atomic.Bool
+	done     chan struct{}
+	doneOnce sync.Once
+	wg       sync.WaitGroup
+	streamWg sync.WaitGroup
 }
 
 func RunShim(ctx context.Context, cfg Config) error {
-	if cfg.ListenAddr == nil {
-		cfg.ListenAddr = &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 0}
+	shim, err := StartShim(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	<-shim.ctx.Done()
+	shim.Close()
+	shim.Wait()
+	return nil
+}
+
+func StartShim(ctx context.Context, cfg Config) (*Shim, error) {
+	cfg, err := normalizeConfig(cfg)
+	if err != nil {
+		return nil, err
 	}
 	if cfg.ServerAddr == nil {
-		return errors.New("server address is required")
+		return nil, errors.New("server address is required")
 	}
 	if cfg.ServerAddr.IP != nil && cfg.ServerAddr.IP.To4() == nil {
-		return errors.New("server address must be IPv4 in the phase 1 prototype")
-	}
-	if cfg.StreamCount == 0 {
-		cfg.StreamCount = defaultStreamCount
-	}
-	if cfg.StreamCount < 0 {
-		return errors.New("stream count cannot be negative")
-	}
-	if cfg.RebindInterval == 0 {
-		cfg.RebindInterval = DefaultRebindInterval
-	}
-	if cfg.HeartbeatInterval == 0 {
-		cfg.HeartbeatInterval = DefaultHeartbeatInterval
-	}
-	if cfg.HeartbeatTimeout == 0 {
-		cfg.HeartbeatTimeout = DefaultHeartbeatTimeout
-	}
-	if cfg.TURNTimeout == 0 {
-		cfg.TURNTimeout = DefaultTURNTimeout
-	}
-	if cfg.Logger == nil {
-		cfg.Logger = log.Default()
-	}
-	if cfg.Certificate.Certificate == nil {
-		cert, err := media.GenerateSelfSignedCertificate()
-		if err != nil {
-			return fmt.Errorf("generate media certificate: %w", err)
-		}
-		cfg.Certificate = cert
+		return nil, errors.New("server address must be IPv4 in the phase 1 prototype")
 	}
 
 	udp, err := net.ListenUDP("udp", cfg.ListenAddr)
 	if err != nil {
-		return fmt.Errorf("listen udp: %w", err)
+		return nil, fmt.Errorf("listen udp: %w", err)
 	}
 
 	runCtx, cancel := context.WithCancel(ctx)
-	shim := &Shim{
-		cfg:    cfg,
-		ctx:    runCtx,
-		cancel: cancel,
-		udp:    udp,
-		done:   make(chan struct{}),
-	}
+	shim := newShim(cfg, runCtx, cancel)
+	shim.udp = udp
+	go func() {
+		<-runCtx.Done()
+		shim.close()
+	}()
 	shim.logf("turnvk shim listening on %s, terminator %s, streams=%d tls=%v", udp.LocalAddr(), cfg.ServerAddr, cfg.StreamCount, cfg.UseTLS)
 
 	if cfg.StreamCount > 0 {
@@ -140,27 +178,120 @@ func RunShim(ctx context.Context, cfg Config) error {
 	}
 	shim.wg.Add(1)
 	go shim.udpReadLoop()
+	return shim, nil
+}
 
-	<-runCtx.Done()
-	shim.close()
-	shim.wg.Wait()
-	close(shim.done)
-	return nil
+func normalizeConfig(cfg Config) (Config, error) {
+	if cfg.ListenAddr == nil {
+		cfg.ListenAddr = &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 0}
+	}
+	if cfg.StreamCount == 0 {
+		cfg.StreamCount = defaultStreamCount
+	}
+	if cfg.StreamCount < 0 {
+		return cfg, errors.New("stream count cannot be negative")
+	}
+	if cfg.HeartbeatInterval == 0 {
+		cfg.HeartbeatInterval = DefaultHeartbeatInterval
+	}
+	if cfg.HeartbeatTimeout == 0 {
+		cfg.HeartbeatTimeout = DefaultHeartbeatTimeout
+	}
+	if cfg.TURNTimeout == 0 {
+		cfg.TURNTimeout = DefaultTURNTimeout
+	}
+	if cfg.RotationMin == 0 {
+		cfg.RotationMin = DefaultRotationMin
+	}
+	if cfg.RotationMax == 0 {
+		cfg.RotationMax = DefaultRotationMax
+	}
+	if cfg.RotationDrain == 0 {
+		cfg.RotationDrain = DefaultRotationDrain
+	}
+	if cfg.RebindInterval < 0 || cfg.RotationMin < 0 || cfg.RotationMax < cfg.RotationMin || cfg.RotationDrain < 0 {
+		return cfg, fmt.Errorf("invalid rotation settings: min=%s max=%s drain=%s rebind=%s", cfg.RotationMin, cfg.RotationMax, cfg.RotationDrain, cfg.RebindInterval)
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = log.Default()
+	}
+	if cfg.Certificate.Certificate == nil {
+		cert, err := media.GenerateSelfSignedCertificate()
+		if err != nil {
+			return cfg, fmt.Errorf("generate media certificate: %w", err)
+		}
+		cfg.Certificate = cert
+	}
+	return cfg, nil
+}
+
+func newShim(cfg Config, ctx context.Context, cancel context.CancelFunc) *Shim {
+	return &Shim{
+		cfg:         cfg,
+		ctx:         ctx,
+		cancel:      cancel,
+		done:        make(chan struct{}),
+		slots:       make([]streamSlot, cfg.StreamCount),
+		probeEchoes: make(chan probeEcho, 1024),
+	}
 }
 
 func (s *Shim) LocalAddr() net.Addr   { return s.udp.LocalAddr() }
 func (s *Shim) Done() <-chan struct{} { return s.done }
 
+func (s *Shim) Close() {
+	s.cancel()
+	s.close()
+}
+
+func (s *Shim) Wait() {
+	s.wg.Wait()
+	s.streamWg.Wait()
+	s.doneOnce.Do(func() { close(s.done) })
+}
+
+func (s *Shim) PoolHealth() PoolHealth {
+	s.streamMu.Lock()
+	defer s.streamMu.Unlock()
+	return s.poolHealthLocked()
+}
+
+func (s *Shim) poolHealthLocked() PoolHealth {
+	health := PoolHealth{Total: s.cfg.StreamCount}
+	for i := range s.slots {
+		current := s.slots[i].current
+		if current != nil && current.IsUsable() {
+			health.Established++
+		}
+	}
+	return health
+}
+
 func (s *Shim) logf(format string, args ...any) { s.cfg.Logger.Printf(format, args...) }
+
+func (s *Shim) emitEvent(kind ShimEventType, slot, generation int) {
+	if s.cfg.Events == nil {
+		return
+	}
+	event := ShimEvent{Type: kind, Slot: slot, Generation: generation, Time: time.Now()}
+	select {
+	case s.cfg.Events <- event:
+	default:
+	}
+}
 
 func (s *Shim) close() {
 	if s.closed.CompareAndSwap(false, true) {
-		_ = s.udp.Close()
+		if s.udp != nil {
+			_ = s.udp.Close()
+		}
 		s.streamMu.Lock()
-		for _, stream := range s.streams {
+		streams := append([]*stream(nil), s.streams...)
+		s.streamMu.Unlock()
+		for _, stream := range streams {
 			stream.Close()
 		}
-		s.streamMu.Unlock()
+		go s.Wait()
 	}
 }
 
@@ -170,7 +301,7 @@ func (s *Shim) udpReadLoop() {
 	for {
 		n, addr, err := s.udp.ReadFromUDP(buf)
 		if err != nil {
-			if s.closed.Load() {
+			if s.closed.Load() || s.ctx.Err() != nil {
 				return
 			}
 			s.logf("udp ingress stopped: %v", err)
@@ -195,7 +326,7 @@ func (s *Shim) selectStream() *stream {
 	defer s.streamMu.Unlock()
 	var established []*stream
 	for _, stream := range s.streams {
-		if stream.IsEstablished() {
+		if stream.IsUsable() {
 			established = append(established, stream)
 		}
 	}
@@ -212,65 +343,194 @@ func (s *Shim) removeStream(target *stream) {
 	for i, stream := range s.streams {
 		if stream == target {
 			s.streams = append(s.streams[:i], s.streams[i+1:]...)
-			return
+			break
+		}
+	}
+	if target.id >= 0 && target.id < len(s.slots) && s.slots[target.id].current == target {
+		s.slots[target.id].current = nil
+	}
+}
+
+func (s *Shim) installStream(stream, replacing *stream) {
+	s.streamMu.Lock()
+	s.streams = append(s.streams, stream)
+	if stream.id >= 0 && stream.id < len(s.slots) {
+		s.slots[stream.id].current = stream
+	}
+	if replacing != nil {
+		replacing.retiring.Store(true)
+	}
+	s.streamMu.Unlock()
+
+	if replacing != nil {
+		s.emitEvent(ShimEventRotationCutover, stream.id, stream.generation)
+		drain := s.cfg.RotationDrain
+		if drain <= 0 {
+			replacing.Close()
+		} else {
+			time.AfterFunc(drain, replacing.Close)
 		}
 	}
 }
 
 func (s *Shim) streamSupervisor(index int) {
 	defer s.wg.Done()
-	attempt := 0
-	backoff := 200 * time.Millisecond
+	backoff := defaultStreamBackoff
+	rotationRetry := defaultStreamBackoff
+	generation := 0
+	var current *stream
+	var rotateAt time.Time
+
 	for {
-		select {
-		case <-s.ctx.Done():
+		if s.ctx.Err() != nil {
 			return
-		default:
 		}
-		attempt++
-		stream, err := s.connectStream(index, attempt)
-		if err != nil {
-			select {
-			case <-s.ctx.Done():
+		if current == nil {
+			generation++
+			stream, err := s.connectStream(index, generation)
+			if err != nil {
+				if s.ctx.Err() != nil {
+					return
+				}
+				wait := jitteredDuration(backoff)
+				s.logf("stream %d connect attempt %d failed: %v (%s); retry in %s", index, generation, err, describeTURNError(err), wait)
+				if sleepContext(s.ctx, wait) {
+					return
+				}
+				backoff = nextBackoff(backoff)
+				continue
+			}
+			if s.ctx.Err() != nil {
+				stream.Close()
 				return
-			default:
 			}
-			s.logf("stream %d connect attempt %d failed: %v (%s)", index, attempt, err, describeTURNError(err))
-			if sleepContext(s.ctx, backoff) {
-				return
-			}
-			backoff *= 2
-			if backoff > 5*time.Second {
-				backoff = 5 * time.Second
-			}
+			rotationRetry = defaultStreamBackoff
+			s.installStream(stream, nil)
+			current = stream
+			rotateAt = time.Now().Add(s.rotationAge())
+			s.emitEvent(ShimEventStreamEstablished, stream.id, stream.generation)
+			health := s.PoolHealth()
+			s.logf("stream %d established relay=%s pool=%d/%d", index, stream.relayAddr(), health.Established, health.Total)
 			continue
 		}
-		backoff = 200 * time.Millisecond
-		s.logf("stream %d established relay=%s", index, stream.relayAddr())
-		<-stream.Done()
-		s.removeStream(stream)
-		stream.Close()
+
+		wait := time.Until(rotateAt)
+		if wait < 0 {
+			wait = 0
+		}
+		timer := time.NewTimer(wait)
 		select {
 		case <-s.ctx.Done():
+			timer.Stop()
 			return
-		default:
-		}
-		s.logf("stream %d closed; reconnecting", index)
-		if sleepContext(s.ctx, backoff) {
-			return
+		case <-current.Done():
+			timer.Stop()
+			if s.ctx.Err() != nil {
+				return
+			}
+			s.emitEvent(ShimEventStreamDied, current.id, current.generation)
+			if time.Since(current.establishedAt) >= streamStabilityThreshold {
+				backoff = defaultStreamBackoff
+			}
+			current.Close()
+			current = nil
+			wait = jitteredDuration(backoff)
+			s.logf("stream %d closed; respawning in %s", index, wait)
+			if sleepContext(s.ctx, wait) {
+				return
+			}
+			backoff = nextBackoff(backoff)
+		case <-timer.C:
+			generation++
+			replacement, err := s.connectStream(index, generation)
+			if err != nil {
+				if s.ctx.Err() != nil {
+					return
+				}
+				s.emitEvent(ShimEventRotationFailed, index, generation)
+				wait = jitteredDuration(rotationRetry)
+				s.logf("stream %d rotation attempt %d failed: %v (%s); keeping current stream; retry in %s", index, generation, err, describeTURNError(err), wait)
+				rotateAt = time.Now().Add(wait)
+				rotationRetry = nextBackoff(rotationRetry)
+				continue
+			}
+			if s.ctx.Err() != nil {
+				replacement.Close()
+				return
+			}
+			if time.Since(current.establishedAt) >= streamStabilityThreshold {
+				backoff = defaultStreamBackoff
+			}
+			s.installStream(replacement, current)
+			rotationRetry = defaultStreamBackoff
+			rotateAt = time.Now().Add(s.rotationAge())
+			health := s.PoolHealth()
+			s.logf("stream %d rotated relay=%s pool=%d/%d", index, replacement.relayAddr(), health.Established, health.Total)
+			current = replacement
 		}
 	}
 }
 
-func (s *Shim) connectStream(index, attempt int) (*stream, error) {
+func nextBackoff(current time.Duration) time.Duration {
+	if current < defaultStreamBackoff {
+		return defaultStreamBackoff
+	}
+	if current >= maxStreamBackoff/2 {
+		return maxStreamBackoff
+	}
+	return current * 2
+}
+
+func jitteredDuration(d time.Duration) time.Duration {
+	if d <= 0 {
+		return 0
+	}
+	quarter := d / 4
+	spread := 2*quarter + 1
+	return d - quarter + randomDurationBelow(spread)
+}
+
+func randomDurationBelow(limit time.Duration) time.Duration {
+	if limit <= 0 {
+		return 0
+	}
+	var raw [8]byte
+	if _, err := rand.Read(raw[:]); err == nil {
+		return time.Duration(binary.BigEndian.Uint64(raw[:]) % uint64(limit))
+	}
+	return time.Duration(time.Now().UnixNano() % int64(limit))
+}
+
+func randomDurationRange(min, max time.Duration) time.Duration {
+	if max <= min {
+		return min
+	}
+	return min + randomDurationBelow(max-min+time.Nanosecond)
+}
+
+func (s *Shim) rotationAge() time.Duration {
+	if s.cfg.RebindInterval > 0 {
+		spread := time.Duration(s.cfg.StreamCount) * 13 * time.Second
+		if spread <= 0 {
+			spread = 13 * time.Second
+		}
+		return s.cfg.RebindInterval + randomDurationBelow(spread)
+	}
+	return randomDurationRange(s.cfg.RotationMin, s.cfg.RotationMax)
+}
+
+func (s *Shim) connectStream(index, generation int) (*stream, error) {
 	streamCtx, cancel := context.WithCancel(s.ctx)
-	// Small deterministic staggering prevents pooled streams from rotating in
-	// lockstep. The interval is deliberately shorter than the observed VK-side
-	// permission/channel lifetime behavior until the measurement matrix gives
-	// us a server-confirmed value.
-	rebindAfter := s.cfg.RebindInterval + time.Duration(index*13)*time.Second
+	credentialCtx, stopCredential := context.WithTimeout(streamCtx, s.cfg.TURNTimeout)
+	credential, err := s.credentials(credentialCtx)
+	stopCredential()
+	if err != nil {
+		cancel()
+		return nil, err
+	}
 	stream := &stream{
 		id:               index,
+		generation:       generation,
 		shim:             s,
 		serverAddr:       s.cfg.ServerAddr,
 		ctx:              streamCtx,
@@ -280,11 +540,9 @@ func (s *Shim) connectStream(index, attempt int) (*stream, error) {
 		reasm:            wire.NewReassembler(),
 		probeEchoes:      make(chan probeEcho, 256),
 		downstreamEvents: make(chan downstreamDataEvent, 4096),
-		createdAt:        time.Now(),
-		rebindAfter:      rebindAfter,
 	}
 
-	base, turnClient, relay, err := s.allocateTURN()
+	base, turnClient, relay, err := s.allocateTURN(credential)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -300,22 +558,34 @@ func (s *Shim) connectStream(index, attempt int) (*stream, error) {
 
 	// The media reader must already be running before HELLO is transmitted:
 	// the acknowledgement arrives on the same SRTP queue that readLoop owns.
-	stream.wg.Add(1)
-	go stream.readLoop()
+	stream.startLoop(stream.readLoop)
 	if err := stream.performHello(); err != nil {
 		stream.Close()
 		return nil, err
 	}
 	stream.established.Store(true)
+	stream.establishedAt = time.Now()
 	stream.lastAck.Store(time.Now().UnixNano())
 
-	s.streamMu.Lock()
-	s.streams = append(s.streams, stream)
-	s.streamMu.Unlock()
-
-	stream.wg.Add(1)
-	go stream.heartbeatLoop()
+	stream.startLoop(stream.heartbeatLoop)
 	return stream, nil
+}
+
+func (s *Shim) credentials(ctx context.Context) (Credential, error) {
+	if s.cfg.CredentialProvider == nil {
+		if s.cfg.Username == "" || s.cfg.Password == "" {
+			return Credential{}, errors.New("static TURN credential is incomplete")
+		}
+		return Credential{Username: s.cfg.Username, Password: s.cfg.Password}, nil
+	}
+	credential, err := s.cfg.CredentialProvider.Credentials(ctx)
+	if err != nil {
+		return Credential{}, fmt.Errorf("obtain TURN credential: %w", err)
+	}
+	if credential.Username == "" || credential.Password == "" {
+		return Credential{}, errors.New("credential provider returned an incomplete TURN credential")
+	}
+	return credential, nil
 }
 
 func describeTURNError(err error) string {
@@ -344,7 +614,7 @@ func describeTURNError(err error) string {
 	}
 }
 
-func (s *Shim) allocateTURN() (net.PacketConn, *turn.Client, net.PacketConn, error) {
+func (s *Shim) allocateTURN(credential Credential) (net.PacketConn, *turn.Client, net.PacketConn, error) {
 	tctx, cancel := context.WithTimeout(s.ctx, s.cfg.TURNTimeout)
 	defer cancel()
 
@@ -355,8 +625,8 @@ func (s *Shim) allocateTURN() (net.PacketConn, *turn.Client, net.PacketConn, err
 	client, err := turn.NewClient(&turn.ClientConfig{
 		STUNServerAddr: s.cfg.TURNServer,
 		TURNServerAddr: s.cfg.TURNServer,
-		Username:       s.cfg.Username,
-		Password:       s.cfg.Password,
+		Username:       credential.Username,
+		Password:       credential.Password,
 		Realm:          s.cfg.Realm,
 		Conn:           base,
 		// The prototype carries IPv4 UDP peers only. Pinning the family
@@ -409,8 +679,10 @@ func openTURNBaseConn(ctx context.Context, server string, useTLS, useTCP bool, s
 }
 
 type probeEcho struct {
-	seq    uint64
-	sentAt time.Time
+	seq        uint64
+	sentAt     time.Time
+	streamID   int
+	generation int
 }
 
 type downstreamDataEvent struct {
@@ -422,6 +694,7 @@ type downstreamDataEvent struct {
 
 type stream struct {
 	id         int
+	generation int
 	shim       *Shim
 	serverAddr *net.UDPAddr
 
@@ -437,21 +710,20 @@ type stream struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	done   chan struct{}
-	wg     sync.WaitGroup
 
 	closeOnce sync.Once
 	ackOnce   sync.Once
 	helloAck  chan struct{}
 
 	established      atomic.Bool
+	establishedAt    time.Time
+	retiring         atomic.Bool
 	lastAck          atomic.Int64
 	fragmentID       atomic.Uint32
 	heartbeatSq      atomic.Uint64
 	reasm            *wire.Reassembler
 	probeEchoes      chan probeEcho
 	downstreamEvents chan downstreamDataEvent
-	createdAt        time.Time
-	rebindAfter      time.Duration
 }
 
 func (s *stream) relayAddr() string {
@@ -584,11 +856,21 @@ func (s *stream) sendFrame(kind byte, payload []byte) error {
 	return err
 }
 
-func (s *stream) IsEstablished() bool   { return s.established.Load() }
+func (s *stream) IsEstablished() bool { return s.established.Load() }
+func (s *stream) IsUsable() bool {
+	return s.IsEstablished() && !s.retiring.Load() && !s.closed()
+}
 func (s *stream) Done() <-chan struct{} { return s.done }
 
+func (s *stream) startLoop(loop func()) {
+	s.shim.streamWg.Add(1)
+	go func() {
+		defer s.shim.streamWg.Done()
+		loop()
+	}()
+}
+
 func (s *stream) heartbeatLoop() {
-	defer s.wg.Done()
 	ticker := time.NewTicker(s.shim.cfg.HeartbeatInterval)
 	defer ticker.Stop()
 	for {
@@ -596,11 +878,6 @@ func (s *stream) heartbeatLoop() {
 		case <-ticker.C:
 			if !s.IsEstablished() {
 				continue
-			}
-			if time.Since(s.createdAt) > s.rebindAfter {
-				s.shim.logf("stream %d proactive rebind after %s", s.id, time.Since(s.createdAt).Round(time.Second))
-				s.Close()
-				return
 			}
 			last := time.Unix(0, s.lastAck.Load())
 			if time.Since(last) > s.shim.cfg.HeartbeatTimeout {
@@ -623,13 +900,12 @@ func (s *stream) heartbeatLoop() {
 }
 
 func (s *stream) readLoop() {
-	defer s.wg.Done()
 	defer close(s.done)
 	buf := make([]byte, 65535)
 	for {
 		n, _, err := s.mux.SRTP.ReadFrom(buf)
 		if err != nil {
-			if !s.closed() {
+			if !s.closed() && s.ctx.Err() == nil {
 				s.shim.logf("stream %d media read stopped: %v", s.id, err)
 				s.Close()
 			}
@@ -654,10 +930,7 @@ func (s *stream) readLoop() {
 			}
 		case wire.FrameProbe:
 			if seq, sentAt, ok := wire.ParseProbePayload(payload); ok {
-				select {
-				case s.probeEchoes <- probeEcho{seq: seq, sentAt: sentAt}:
-				default:
-				}
+				s.emitProbeEcho(probeEcho{seq: seq, sentAt: sentAt, streamID: s.id, generation: s.generation})
 			}
 		case wire.FrameDownstreamData:
 			if seq, sentAt, ok := wire.ParseDownstreamDataPayload(payload); ok {
@@ -676,6 +949,20 @@ func (s *stream) readLoop() {
 				s.deliverToLocal(complete)
 			}
 		}
+	}
+}
+
+func (s *stream) emitProbeEcho(echo probeEcho) {
+	select {
+	case s.probeEchoes <- echo:
+	default:
+	}
+	if s.shim.probeEchoes == nil {
+		return
+	}
+	select {
+	case s.shim.probeEchoes <- echo:
+	default:
 	}
 }
 
@@ -708,6 +995,9 @@ func (s *stream) closed() bool {
 
 func (s *stream) Close() {
 	s.closeOnce.Do(func() {
+		s.established.Store(false)
+		s.retiring.Store(true)
+		s.shim.removeStream(s)
 		s.cancel()
 		s.closeResources()
 	})

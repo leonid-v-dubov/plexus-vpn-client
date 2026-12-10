@@ -32,9 +32,13 @@ Other deliberate Phase 1 deviations:
 - pion/turn performs ChannelBind lazily inside the first peer `WriteTo`;
   its binding allocator starts at channel `0x4000`. There is no exported
   imperative bind API in `pion/turn/v5`.
-- Streams are proactively closed and reallocated after 175 seconds plus a
-  deterministic per-stream stagger. This is a conservative rebind ladder
-  until live VK measurements establish actual permission/channel lifetimes.
+- Streams live in a supervised pool. Dead streams are respawned with
+  jittered exponential backoff, and healthy streams are rotated at randomized
+  per-stream ages inside the configured window (60-120 minutes by default).
+  Rotation is an overlap cutover: the replacement must finish allocation,
+  DTLS and HELLO before the old stream is marked draining and closed after
+  the drain interval (2 seconds by default). Rotation failure keeps the old
+  stream running.
 - DTLS uses ephemeral self-signed certificates without PKI validation, in
   the WebRTC style. Trust is established by mutual HELLO/ACK proofs keyed
   with the terminator secret and bound to the exact DTLS association through
@@ -67,8 +71,9 @@ go test -race ./...
 
 The integration test starts a loopback pion TURN server, terminator, client
 shim and upstream UDP echo endpoint. It verifies small datagrams,
-fragmented 2500-byte datagrams and probe echoes over the full
-TURN/DTLS/SRTP path.
+fragmented 2500-byte datagrams, probe echoes over the full TURN/DTLS/SRTP
+path, and an accelerated rotation scenario with a scripted credential
+failure before a successful zero-loss cutover.
 
 ## Local loopback harness
 
@@ -107,10 +112,8 @@ through the same encrypted media path:
 
 ```powershell
 go run ./cmd/turnvk-probe `
-  -turn <turn-host:port> `
-  -user <turn-username> `
-  -pass <turn-credential> `
-  -secret <terminator-secret> `
+  -cred <harvested-credential.json> `
+  -secret-file <terminator-secret-file> `
   -peer <terminator-ip:46000> `
   -count 64 -size 256 -interval 5ms -window 32
 ```
@@ -131,10 +134,8 @@ counts what arrives. The terminator caps requests at 20000 payloads, a
 
 ```powershell
 go run ./cmd/turnvk-downprobe `
-  -turn <turn-host:port> `
-  -user <turn-username> `
-  -pass <turn-credential> `
-  -secret <terminator-secret> `
+  -cred <harvested-credential.json> `
+  -secret-file <terminator-secret-file> `
   -peer <terminator-ip:46000> `
   -count 6000 -size 1000 -interval 1ms
 ```
@@ -151,28 +152,37 @@ credential material never appears in process command lines. VK relays
 multiplex UDP+TCP+TLS on the same port 19302 — see
 `../../docs/vkturn-measurements.md`.
 
-`turnvk-soak` keeps one media stream open and sends small probe frames at a
-slow cadence. Set `-rebind` high (for example `2h`) when measuring native
-TURN allocation survival; the default client rebind ladder would otherwise
-replace the allocation after 175 seconds and measure the rebind logic rather
-than VK behavior.
+`turnvk-soak` sends small probe-shaped UDP datagrams through the shim's real
+local-datagram ingress and counts the echoes that return through whichever
+pool stream is currently usable. The terminator must therefore run in echo
+mode or forward to a UDP echo endpoint for this harness. It follows
+rotation/respawn cutovers instead of pinning one stream identity. The summary separates
+`network_lost` from `cutover_lost` (a loss while a cutover was in flight) and
+reports rotation counts plus minimum/final pool health. Use `-streams`,
+`-rotate-min`, `-rotate-max` and `-rotate-drain` to shape the rotation test.
+`-rebind` remains as a legacy fixed-age measurement override; set it high
+(for example `3h`) when measuring native TURN allocation survival rather
+than rotation. Leave it zero for the randomized rotation window.
 
 ```powershell
 go run ./cmd/turnvk-soak `
-  -turn <turn-host:port> `
-  -user <turn-username> `
-  -pass <turn-credential> `
-  -secret <terminator-secret> `
+  -cred <harvested-credential.json> `
+  -secret-file <terminator-secret-file> `
   -peer <terminator-ip:46000> `
-  -duration 2h -interval 30s -rebind 3h
+  -streams 2 -rotate-min 2m -rotate-max 4m `
+  -duration 30m -interval 5s
 ```
 
 ## VK credential measurement notes
 
-Manual credential injection is intentionally flag-based. Do not paste VK
-credentials into source, tests, docs or committed files. Runtime logs record
-stream lifecycle, allocation error classes and rebinding events so credential
-TTL/quota behavior can be measured without logging payload contents.
+Manual credential injection is intentionally file-based. Do not paste VK
+credentials into source, tests, docs or committed files. When `-cred` is
+present the measurement binaries install a file-backed credential provider;
+the engine re-reads that JSON file for every new allocation/rotation, so an
+external harvester can replace it out of band. The engine itself contains no
+harvest logic. Runtime logs record stream lifecycle, allocation error
+classes and rotation events so credential TTL/quota behavior can be measured
+without logging payload contents or credential material.
 
 Relevant error classes are surfaced in client logs:
 
@@ -182,5 +192,5 @@ Relevant error classes are surfaced in client logs:
 - `400/437`: allocation state mismatch, reallocate;
 - `508`: relay capacity/allocation failure.
 
-The VK measurement matrix remains gated on the manual browser/devtools
-credential observation and a throwaway foreign VPS decision.
+The measurement binaries still require an externally harvested credential
+file and a running terminator; neither dependency is embedded in the engine.

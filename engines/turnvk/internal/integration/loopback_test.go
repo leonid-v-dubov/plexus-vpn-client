@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"errors"
 	"io"
 	"log"
 	"net"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -43,6 +45,24 @@ func waitForEcho(t *testing.T, conn *net.UDPConn, destination *net.UDPAddr, payl
 		}
 	}
 	t.Fatalf("no echo for %d-byte payload within %s", len(payload), timeout)
+}
+
+type failOnceCredentialProvider struct {
+	mu       sync.Mutex
+	username string
+	password string
+	failCall int
+	calls    int
+}
+
+func (p *failOnceCredentialProvider) Credentials(context.Context) (client.Credential, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.calls++
+	if p.calls == p.failCall {
+		return client.Credential{}, errors.New("scripted credential failure")
+	}
+	return client.Credential{Username: p.username, Password: p.password}, nil
 }
 
 func TestLoopbackTURNMediaEcho(t *testing.T) {
@@ -167,6 +187,38 @@ func TestLoopbackTURNMediaEcho(t *testing.T) {
 	}
 	if soakSummary.Received == 0 {
 		t.Fatalf("allocation soak received no echoes: %+v", soakSummary)
+	}
+
+	rotationProvider := &failOnceCredentialProvider{username: "turnvk", password: turnSecret, failCall: 2}
+	rotationSummary, err := client.RunAllocationSoak(ctx, client.Config{
+		TURNServer:         net.JoinHostPort("127.0.0.1", strconv.Itoa(turnPort)),
+		Secret:             secret,
+		Realm:              "turnvk.test",
+		ServerAddr:         &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: terminatorPort},
+		StreamCount:        1,
+		CredentialProvider: rotationProvider,
+		RotationMin:        250 * time.Millisecond,
+		RotationMax:        400 * time.Millisecond,
+		RotationDrain:      200 * time.Millisecond,
+		Logger:             log.New(io.Discard, "", 0),
+	}, client.SoakSettings{Duration: 5 * time.Second, Interval: 20 * time.Millisecond, ProbeTimeout: 800 * time.Millisecond, Size: 64})
+	if err != nil {
+		t.Fatalf("rotation soak failed: %v", err)
+	}
+	if rotationSummary.RotationFailures == 0 {
+		t.Fatalf("rotation soak did not exercise a kept-old-stream failure: %+v", rotationSummary)
+	}
+	if rotationSummary.RotationCutovers == 0 {
+		t.Fatalf("rotation soak did not rotate: %+v", rotationSummary)
+	}
+	if rotationSummary.Received == 0 {
+		t.Fatalf("rotation soak received no echoes: %+v", rotationSummary)
+	}
+	if rotationSummary.CutoverLost != 0 || rotationSummary.NetworkLost != 0 {
+		t.Fatalf("rotation soak lost probes on loopback: %+v", rotationSummary)
+	}
+	if rotationSummary.MinEstablished < 1 || rotationSummary.FinalEstablished != 1 || rotationSummary.TotalStreams != 1 {
+		t.Fatalf("rotation soak pool health collapsed: %+v", rotationSummary)
 	}
 
 	cancel()

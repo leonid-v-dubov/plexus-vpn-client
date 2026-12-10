@@ -36,7 +36,9 @@ func main() {
 		window     = flag.Int("window", client.DefaultProbeWindow, "maximum probe echoes in flight")
 	)
 	flag.Parse()
+	var credentialProvider client.CredentialProvider
 	if *credFile != "" {
+		credentialProvider = cmdutil.FileCredentialProvider{Path: *credFile}
 		c, err := cmdutil.LoadCredential(*credFile)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "load -cred: %v\n", err)
@@ -71,18 +73,19 @@ func main() {
 	defer stop()
 	logger := log.New(os.Stderr, "turnvk-probe ", log.LstdFlags|log.Lmicroseconds)
 	summary, err := client.RunProbe(ctx, client.Config{
-		TURNServer:     *turnServer,
-		Username:       *username,
-		Password:       *password,
-		Secret:         *secret,
-		Realm:          *realm,
-		ServerAddr:     serverAddr,
-		StreamCount:    1,
-		UseTLS:         *turnTLS,
-		UseTCP:         *turnTCP,
-		TURNServerName: *turnSNI,
-		TURNTimeout:    15 * time.Second,
-		Logger:         logger,
+		TURNServer:         *turnServer,
+		Username:           *username,
+		Password:           *password,
+		Secret:             *secret,
+		Realm:              *realm,
+		ServerAddr:         serverAddr,
+		StreamCount:        1,
+		UseTLS:             *turnTLS,
+		UseTCP:             *turnTCP,
+		TURNServerName:     *turnSNI,
+		CredentialProvider: credentialProvider,
+		TURNTimeout:        15 * time.Second,
+		Logger:             logger,
 	}, client.ProbeSettings{
 		Count:    *count,
 		Size:     *size,
