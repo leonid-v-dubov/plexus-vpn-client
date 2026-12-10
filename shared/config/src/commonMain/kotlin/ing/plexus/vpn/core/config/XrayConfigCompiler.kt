@@ -64,7 +64,7 @@ object XrayConfigCompiler {
         return json.encodeToString(JsonObject.serializer(), config)
     }
 
-    fun androidTunConfig(clientConfigJson: String, tunFd: Int): String {
+    fun androidTunConfig(clientConfigJson: String, tunFd: Int, blockedProcessUids: Set<Int> = emptySet()): String {
         val input = Json.parseToJsonElement(clientConfigJson).jsonObject
         val out = input.toMutableMap()
         val existingEnv = input["env"] as? JsonObject
@@ -80,11 +80,15 @@ object XrayConfigCompiler {
         log["dnsLog"] = JsonPrimitive(false)
         out["log"] = JsonObject(log)
         out["inbounds"] = JsonArray(listOf(tunInbound(input)))
-        hardenAgainstForcedTunBinding(input, out)
+        hardenAgainstForcedTunBinding(input, out, blockedProcessUids)
         return json.encodeToString(JsonObject.serializer(), JsonObject(out))
     }
 
-    private fun hardenAgainstForcedTunBinding(input: JsonObject, out: MutableMap<String, JsonElement>) {
+    private fun hardenAgainstForcedTunBinding(
+        input: JsonObject,
+        out: MutableMap<String, JsonElement>,
+        blockedProcessUids: Set<Int>,
+    ) {
         val outbounds = (input["outbounds"] as? JsonArray)?.toMutableList() ?: mutableListOf()
         outbounds += buildJsonObject {
             put("protocol", "blackhole")
@@ -101,6 +105,15 @@ object XrayConfigCompiler {
             }
             put("outboundTag", "block")
         })
+        if (blockedProcessUids.isNotEmpty()) {
+            rules.add(1, buildJsonObject {
+                put("type", "field")
+                putJsonArray("process") {
+                    blockedProcessUids.sorted().forEach { uid -> add(JsonPrimitive(uid.toString())) }
+                }
+                put("outboundTag", "block")
+            })
+        }
         routing["rules"] = JsonArray(rules)
         out["routing"] = JsonObject(routing)
     }
