@@ -216,6 +216,19 @@ private fun SettingsHomeScreen(
         onBack = onBack,
         modifier = modifier,
     ) {
+        HomeSection(title = strings.subscriptionTitle, caption = strings.subscriptionCaption) {
+            SubscriptionCard(
+                title = if (subscriptionState.installed) {
+                    subscriptionState.title ?: strings.subscriptionTitle
+                } else {
+                    strings.noSubscription
+                },
+                meta = subscriptionState.summary,
+                pill = if (subscriptionState.installed) strings.subscriptionActivePill else null,
+                onClick = onOpenSubscription,
+            )
+        }
+
         HomeSection(title = strings.appearanceTitle, caption = strings.appearanceCaption) {
             SegmentedChoiceRow(
                 label = strings.themeTitle,
@@ -266,24 +279,11 @@ private fun SettingsHomeScreen(
                 onClick = onOpenKillSwitch,
             )
             IconNavigationRow(
-                icon = { Icon(Icons.Default.Settings, contentDescription = null, tint = plexusSemanticColors().accentBrand, modifier = Modifier.size(20.dp)) },
+                icon = { NightSaverGlyph(tint = plexusSemanticColors().accentBrand) },
                 title = strings.nightSaverTitle,
                 summary = if (state.nightSaverEnabled) strings.nightSaverHomeSummary else strings.disabled,
                 enabled = true,
                 onClick = onOpenNightSaver,
-            )
-        }
-
-        HomeSection(title = strings.subscriptionTitle, caption = strings.subscriptionCaption) {
-            SubscriptionCard(
-                title = if (subscriptionState.installed) {
-                    subscriptionState.title ?: strings.subscriptionTitle
-                } else {
-                    strings.noSubscription
-                },
-                meta = subscriptionState.summary,
-                pill = if (subscriptionState.installed) strings.subscriptionActivePill else null,
-                onClick = onOpenSubscription,
             )
         }
 
@@ -299,7 +299,7 @@ private fun SettingsHomeScreen(
 
         HomeSection(title = strings.diagnosticsTitle, caption = strings.diagnosticsCaption) {
             IconNavigationRow(
-                icon = { Icon(Icons.Default.Share, contentDescription = null, tint = plexusSemanticColors().accentBrand, modifier = Modifier.size(20.dp)) },
+                icon = { DiagnosticsLogGlyph(tint = plexusSemanticColors().accentBrand) },
                 title = strings.diagnosticsLogTitle,
                 summary = strings.diagnosticsHomeSummary,
                 enabled = true,

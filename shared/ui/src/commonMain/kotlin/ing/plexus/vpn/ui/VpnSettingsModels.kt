@@ -52,7 +52,6 @@ data class SubscriptionSettingsUiState(
     val installed: Boolean = false,
     val title: String? = null,
     val summary: String = "",
-    val endpointCountText: String? = null,
     val quota: SubscriptionQuotaUiState? = null,
     val metaItems: List<SubscriptionMetaItem> = emptyList(),
     val autoRefreshNote: String? = null,
