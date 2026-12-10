@@ -260,21 +260,33 @@ object EndpointSelectionPolicy {
 
     private fun staticPriority(endpoint: Endpoint, networkCountry: String?): Int = when (endpoint.routeClass) {
         EndpointRouteClass.Direct -> directPriority(endpoint, networkCountry)
-        EndpointRouteClass.MskRelay -> relayPriority(isRussia = networkCountry == null || networkCountry == "ru")
+        EndpointRouteClass.MskRelay -> relayPriority(endpoint, networkCountry)
         EndpointRouteClass.XhttpFallback -> 72
         EndpointRouteClass.Unknown -> when (endpoint.protocol) {
             TransportProtocol.VlessXhttp -> 72
             TransportProtocol.VlessReality, TransportProtocol.VlessTls ->
-                if (isMskLike(endpoint)) relayPriority(isRussia = networkCountry == null || networkCountry == "ru") else 110
+                if (isMskLike(endpoint)) relayPriority(endpoint, networkCountry) else 110
             else -> 50
         }
     }
 
-    /** The current relay inventory is Russian-fronting. It is the first indirect
-     * candidate for Russian or unknown-country networks; outside Russia it is not
-     * a local relay and therefore yields to the Cloudflare reserve. When relays in
-     * other countries appear, their country must become explicit endpoint metadata
-     * rather than another name heuristic. */
+    /** Relay locality decides whether the relay is the first indirect
+     * candidate or yields to the Cloudflare reserve. The explicit
+     * `plexus-geo` entry country wins when the server publishes it: a relay
+     * in the network's own country fronts local censorship, a relay anywhere
+     * else is a non-local detour. Unknown-country networks keep the
+     * Russian-fronting assumption because an unreported country is most
+     * likely a Russian network hiding it. Pre-marker subscriptions carry no
+     * entry country and fall back to the legacy Russian-fronting behavior —
+     * name heuristics must not grow for relays in other countries. */
+    private fun relayPriority(endpoint: Endpoint, networkCountry: String?): Int {
+        val entryCountry = endpoint.entryCountry
+        if (entryCountry != null && networkCountry != null) {
+            return if (entryCountry == networkCountry) 100 else 70
+        }
+        return relayPriority(isRussia = networkCountry == null || networkCountry == "ru")
+    }
+
     private fun relayPriority(isRussia: Boolean): Int = if (isRussia) 100 else 70
 
     /** The two direct REALITY variants are the same edge host:port with different
