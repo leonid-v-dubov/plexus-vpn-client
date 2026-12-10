@@ -54,6 +54,12 @@ data class EndpointHealthEvent(
 )
 
 @Serializable
+data class EndpointPingSample(
+    val atEpochSeconds: Long,
+    val rttMs: Long,
+)
+
+@Serializable
 data class EndpointHealthRecord(
     val endpointId: String,
     val networkKey: String,
@@ -64,6 +70,7 @@ data class EndpointHealthRecord(
     val lastLatencyMs: Long? = null,
     val throughputSamples: List<EndpointThroughputSample> = emptyList(),
     val throughputState: EndpointThroughputState = EndpointThroughputState(),
+    val pingSamples: List<EndpointPingSample> = emptyList(),
 ) {
     val key: String get() = "$networkKey|$endpointId"
 
@@ -88,6 +95,13 @@ data class EndpointHealthRecord(
     ): EndpointHealthRecord = copy(
         throughputSamples = (throughputSamples + sample).takeLast(maxSamples),
         throughputState = state,
+    )
+
+    fun withPingSample(
+        sample: EndpointPingSample,
+        maxSamples: Int,
+    ): EndpointHealthRecord = copy(
+        pingSamples = (pingSamples + sample).takeLast(maxSamples),
     )
 
     fun connectAttempts(windowSize: Int): List<EndpointHealthEvent> =
@@ -141,10 +155,23 @@ data class EndpointThroughputEventLine(
     val referenceMbps: Double? = null,
 )
 
+/** Entry-RTT journal envelope. The payload field is deliberately named
+ * `sample` without a `verdict` key: older clients probe the `sample` key first
+ * and fail the throughput decode because the verdict is missing, so they skip
+ * ping lines entirely instead of misparsing them as empty record snapshots and
+ * wiping replayed state after a downgrade. */
+@Serializable
+data class EndpointPingEventLine(
+    val endpointId: String,
+    val networkKey: String,
+    val sample: EndpointPingSample,
+)
+
 sealed interface EndpointHealthJournalLine {
     data class Snapshot(val record: EndpointHealthRecord) : EndpointHealthJournalLine
     data class Event(val line: EndpointHealthEventLine) : EndpointHealthJournalLine
     data class Throughput(val line: EndpointThroughputEventLine) : EndpointHealthJournalLine
+    data class Ping(val line: EndpointPingEventLine) : EndpointHealthJournalLine
 }
 
 object EndpointHealthCodec {
@@ -166,6 +193,9 @@ object EndpointHealthCodec {
     fun encodeThroughputEvent(line: EndpointThroughputEventLine): String =
         json.encodeToString(EndpointThroughputEventLine.serializer(), line)
 
+    fun encodePingEvent(line: EndpointPingEventLine): String =
+        json.encodeToString(EndpointPingEventLine.serializer(), line)
+
     /** Journal lines are either full-record snapshots or single-event envelopes.
      * The envelope checks must come first: envelopes also carry endpointId and
      * networkKey, so they would otherwise parse as a record with an empty event
@@ -174,9 +204,12 @@ object EndpointHealthCodec {
         val element = runCatching { json.parseToJsonElement(line) }.getOrNull()
             as? kotlinx.serialization.json.JsonObject ?: return null
         return when {
-            element.containsKey("sample") -> runCatching {
+            element.containsKey("sample") && element.containsKey("verdict") -> runCatching {
                 json.decodeFromString(EndpointThroughputEventLine.serializer(), line)
             }.getOrNull()?.let(EndpointHealthJournalLine::Throughput)
+            element.containsKey("sample") -> runCatching {
+                json.decodeFromString(EndpointPingEventLine.serializer(), line)
+            }.getOrNull()?.let(EndpointHealthJournalLine::Ping)
             element.containsKey("event") -> runCatching {
                 json.decodeFromString(EndpointHealthEventLine.serializer(), line)
             }.getOrNull()?.let(EndpointHealthJournalLine::Event)
@@ -186,6 +219,7 @@ object EndpointHealthCodec {
 }
 
 object EndpointHealthJournal {
+    const val MaxStoredPingSamples: Int = 12
     /** Replays a mixed journal of snapshot and event lines in order. Event lines
      * fold into the current state through the same windowed [EndpointHealthRecord.withEvent]
      * the runtime uses, so the reloaded state matches the pre-restart one. */
@@ -220,6 +254,12 @@ object EndpointHealthJournal {
                         throughputConfig.maxStoredSamples,
                     )
                 }
+                is EndpointHealthJournalLine.Ping -> {
+                    val key = "${decoded.line.networkKey}|${decoded.line.endpointId}"
+                    val current = latest[key]
+                        ?: EndpointHealthRecord(decoded.line.endpointId, decoded.line.networkKey)
+                    latest[key] = current.withPingSample(decoded.line.sample, MaxStoredPingSamples)
+                }
                 null -> Unit
             }
         }
@@ -233,6 +273,7 @@ interface EndpointHealthStore {
     fun load(): List<EndpointHealthRecord>
     fun appendEvent(endpointId: String, networkKey: String, event: EndpointHealthEvent)
     fun appendThroughputEvent(line: EndpointThroughputEventLine)
+    fun appendPingEvent(line: EndpointPingEventLine)
 }
 
 class EndpointHealthRepository(
@@ -266,6 +307,7 @@ class EndpointHealthRepository(
         durationMs: Long,
         source: ThroughputSampleSource,
         siblingEndpointIds: Set<String>,
+        baselineReferenceMbps: Double? = null,
     ): EndpointHealthRecord? {
         if (bytes <= 0L || durationMs <= 0L) return recordFor(endpointId, networkKey)
         val megabitsPerSecond = bytes * 8.0 / (durationMs / 1000.0) / 1_000_000.0
@@ -279,7 +321,14 @@ class EndpointHealthRepository(
             durationMs = durationMs,
             source = source,
         )
-        val referenceMbps = ThroughputEvidenceEvaluator.siblingReferenceMbps(
+        // Sibling evidence wins whenever it exists: same-exit paths on the same
+        // network are the cleanest comparison. The provider baseline is the
+        // fallback reference for paths never measured against a sibling — without
+        // it a hash-pinned congested relay could never accumulate poor verdicts,
+        // because every sample would stay Inconclusive for lack of a reference.
+        // Uniformly slow networks still do not demote everything because their
+        // baseline is equally slow.
+        val siblingReference = ThroughputEvidenceEvaluator.siblingReferenceMbps(
             records = records.values,
             networkKey = networkKey,
             endpointId = endpointId,
@@ -287,6 +336,8 @@ class EndpointHealthRepository(
             nowEpochSeconds = now,
             config = throughputConfig,
         )
+        val referenceMbps = siblingReference
+            ?: baselineReferenceMbps?.takeIf { it.isFinite() && it > 0.0 }
         val verdict = ThroughputEvidenceEvaluator.verdictFor(sample, referenceMbps, throughputConfig)
         val key = "$networkKey|$endpointId"
         val previous = records[key]
@@ -306,6 +357,32 @@ class EndpointHealthRepository(
             )
         } catch (_: Throwable) {
             // Keep memory and disk together exactly like connectivity events.
+            if (previous == null) records.remove(key) else records[key] = previous
+            return previous
+        }
+        return updated
+    }
+
+    /** Entry-RTT evidence for the relay ping pool. Ping samples are locality
+     * input only: they never carry server names (endpoint ids are transport
+     * hashes) and never override quality evidence in ordering. */
+    fun recordPingSample(
+        endpointId: String,
+        networkKey: String,
+        rttMs: Long,
+    ): EndpointHealthRecord? {
+        if (rttMs <= 0L) return recordFor(endpointId, networkKey)
+        reloadFromStore()
+        val now = nowEpochSeconds()
+        val sample = EndpointPingSample(atEpochSeconds = now, rttMs = rttMs)
+        val key = "$networkKey|$endpointId"
+        val previous = records[key]
+        val base = previous ?: EndpointHealthRecord(endpointId, networkKey)
+        val updated = base.withPingSample(sample, EndpointHealthJournal.MaxStoredPingSamples)
+        records[key] = updated
+        try {
+            store.appendPingEvent(EndpointPingEventLine(endpointId, networkKey, sample))
+        } catch (_: Throwable) {
             if (previous == null) records.remove(key) else records[key] = previous
             return previous
         }

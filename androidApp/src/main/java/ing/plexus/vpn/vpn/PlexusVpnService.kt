@@ -475,6 +475,20 @@ class PlexusVpnService : VpnService() {
                 throughputWindowCounter.reset()
             } else {
                 throughputWindowCounter.observe(trafficNow, SystemClock.elapsedRealtime())?.let { window ->
+                    // The cached provider baseline is the fallback reference when
+                    // no same-exit sibling was ever measured on this network;
+                    // without it a hash-pinned congested relay could never
+                    // accumulate poor verdicts. Roaming networks never carry a
+                    // baseline, so the fallback simply stays absent there.
+                    val baselineMbps = if (networkIdentityProvider.currentPhysicalNetworkIsNonRoaming()) {
+                        settingsStore.providerBaselineMbps(
+                            activeNetworkKey,
+                            System.currentTimeMillis(),
+                            BaselineReferenceMaxAgeMs,
+                        )
+                    } else {
+                        null
+                    }
                     healthRepository.recordThroughputSample(
                         endpointId = endpoint.id,
                         networkKey = activeNetworkKey,
@@ -485,6 +499,7 @@ class PlexusVpnService : VpnService() {
                             .filter { TransportFailoverPolicy.sameExit(it, endpoint) }
                             .map { it.id }
                             .toSet(),
+                        baselineReferenceMbps = baselineMbps,
                     )
                 }
             }
@@ -849,6 +864,8 @@ class PlexusVpnService : VpnService() {
     }
 
     companion object {
+        /** Mirrors the provider-baseline cache TTL used by the measurement UI. */
+        private const val BaselineReferenceMaxAgeMs = 3L * 60 * 60 * 1000
         /** Process-wide hook let latency probes exclude their sockets from the
          *  tunnel without binding to the service. Non-null only while the
          *  service instance is alive; protecting a socket is harmless when no
