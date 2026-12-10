@@ -275,18 +275,18 @@
     <string name="night_saver_title">Nächlicher Batteriesparmodus</string>
     <string name="night_saver_home_summary">%1$s–%2$s bei Sperrung</string>
     <string name="enable_night_saver">Nachtmodus aktivieren</string>
-    <string name="night_saver_description">Im gewählten Zeitfenster, bei ausgeschaltetem Bildschirm oder gesperrtem Gerät, werden Update-Prüfungen pausiert, Tunnel-Probes seltener ausgeführt und Hintergrundverkehr kann begrenzt werden.</string>
-    <string name="night_saver_schedule_title">Nachtfenster</string>
+    <string name="night_saver_description">Während des festgelegten Zeitraums pausiert die App bei ausgeschaltetem Bildschirm oder gesperrtem Gerät die Update-Prüfung und überprüft den VPN-Tunnel seltener. Der Hintergrunddatenverkehr kann zusätzlich eingeschränkt werden.</string>
+    <string name="night_saver_schedule_title">Zeitplan</string>
     <string name="night_saver_start_label">Beginn</string>
     <string name="night_saver_end_label">Ende</string>
     <string name="night_saver_time_dialog_title">Zeit bearbeiten</string>
     <string name="night_saver_hour_label">Stunde</string>
     <string name="night_saver_minute_label">Minute</string>
     <string name="night_saver_collapsed_warning">Beginn und Ende sind gleich, daher wird der Nachtmodus nicht aktiviert.</string>
-    <string name="night_saver_traffic_limit_title">Hintergrundverkehr begrenzen (experimentell)</string>
-    <string name="night_saver_traffic_limit_description">Im Nachtmodus können angezeigte Apps außerhalb der erlaubten Liste keinen Verkehr durch den Tunnel senden. Split-Tunneling wird dafür vorübergehend außer Kraft gesetzt.</string>
+    <string name="night_saver_traffic_limit_title">Hintergrunddatenverkehr begrenzen (experimentell)</string>
+    <string name="night_saver_traffic_limit_description">Im Nachtmodus können nur die unten aufgeführten Apps Daten über den VPN-Tunnel übertragen. Die Einstellungen für Split Tunneling werden während dieser Zeit vorübergehend außer Kraft gesetzt.</string>
     <string name="night_saver_apps_title">Erlaubte Apps</string>
-    <string name="night_saver_apps_description">Messenger sind vorausgewählt. Markierte Apps behalten im Nachtmodus Netzwerkzugriff.</string>
+    <string name="night_saver_apps_description">Messenger sind standardmäßig ausgewählt. Ausgewählte Apps können den VPN-Tunnel auch im Nachtmodus nutzen.</string>
     <string name="night_saver_system_note">Push-Zustellung und zentrale Android-Netzwerkfunktionen bleiben erlaubt; sonst könnten Messenger-Benachrichtigungen das Gerät nicht aufwecken. Apps und Komponenten, die Android nicht in dieser Liste anzeigt, werden nicht eingeschränkt.</string>
     <string name="save">Speichern</string>
 </resources>
