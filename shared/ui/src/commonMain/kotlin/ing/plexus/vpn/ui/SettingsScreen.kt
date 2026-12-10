@@ -79,7 +79,10 @@ fun SettingsScreen(
     domainBypassSaving: Boolean,
     domainBypassSaveError: Boolean,
     domainBypassSaveSuccess: Boolean,
+    domainPresetChecked: Boolean,
+    domainPresetOverwriteNeeded: Boolean,
     onDomainBypassSave: (String) -> Unit,
+    onDomainPresetOverwrite: () -> Unit,
     onKillSwitchEnabledChange: (Boolean) -> Unit,
     onOpenSystemVpnSettings: () -> Unit,
     onNightSaverEnabledChange: (Boolean) -> Unit,
@@ -145,7 +148,10 @@ fun SettingsScreen(
             domainBypassSaving = domainBypassSaving,
             domainBypassSaveError = domainBypassSaveError,
             domainBypassSaveSuccess = domainBypassSaveSuccess,
+            domainPresetChecked = domainPresetChecked,
+            domainPresetOverwriteNeeded = domainPresetOverwriteNeeded,
             onDomainBypassSave = onDomainBypassSave,
+            onDomainPresetOverwrite = onDomainPresetOverwrite,
             modifier = modifier,
         )
         SettingsPage.KillSwitch -> KillSwitchSettingsScreen(
@@ -668,9 +674,13 @@ private fun SplitTunnelingSettingsScreen(
     domainBypassSaving: Boolean,
     domainBypassSaveError: Boolean,
     domainBypassSaveSuccess: Boolean,
+    domainPresetChecked: Boolean,
+    domainPresetOverwriteNeeded: Boolean,
     onDomainBypassSave: (String) -> Unit,
+    onDomainPresetOverwrite: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var showPresetOverwriteWarning by remember { mutableStateOf(false) }
     SettingsScaffold(
         title = strings.splitTunnelTitle,
         backContentDescription = strings.back,
@@ -705,8 +715,14 @@ private fun SplitTunnelingSettingsScreen(
                     )
                     CountryPresetRow(
                         label = strings.countryPresetDomainsDescription,
-                        checked = state.domainBypassEnabled,
-                        onCheckedChange = onDomainBypassChange,
+                        checked = domainPresetChecked,
+                        onCheckedChange = { enabled ->
+                            if (enabled && domainPresetOverwriteNeeded) {
+                                showPresetOverwriteWarning = true
+                            } else {
+                                onDomainBypassChange(enabled)
+                            }
+                        },
                     )
                     SettingsCaption(text = strings.countryPresetPrivacyNote)
                 }
@@ -726,8 +742,29 @@ private fun SplitTunnelingSettingsScreen(
                     saveErrorText = strings.countryPresetSaveError,
                     saveText = strings.save,
                     cancelText = strings.cancel,
+                    placeholderText = strings.countryPresetRulesPlaceholder,
                     onSave = onDomainBypassSave,
                 )
+                if (showPresetOverwriteWarning) {
+                    AlertDialog(
+                        onDismissRequest = { showPresetOverwriteWarning = false },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                showPresetOverwriteWarning = false
+                                onDomainPresetOverwrite()
+                            }) {
+                                Text(text = strings.countryPresetOverwriteConfirm)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showPresetOverwriteWarning = false }) {
+                                Text(text = strings.cancel)
+                            }
+                        },
+                        title = { Text(text = strings.countryPresetOverwriteTitle) },
+                        text = { Text(text = strings.countryPresetOverwriteText) },
+                    )
+                }
             }
         }
         if (capabilities.perAppSplitTunneling && state.splitTunnelEnabled) {
@@ -1264,6 +1301,7 @@ private fun DomainBypassRulesRow(
     saveErrorText: String,
     saveText: String,
     cancelText: String,
+    placeholderText: String,
     onSave: (String) -> Unit,
 ) {
     val colors = plexusSemanticColors()
@@ -1331,6 +1369,7 @@ private fun DomainBypassRulesRow(
                             onValueChange = { draft = it },
                             modifier = Modifier.fillMaxWidth(),
                             minLines = 6,
+                            placeholder = { Text(text = placeholderText) },
                         )
                     } else {
                         Text(

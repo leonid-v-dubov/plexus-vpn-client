@@ -531,6 +531,12 @@ class MainActivity : ComponentActivity() {
                 subscription?.bypassV2,
             )
             val domainBypassAtomsDisplay = domainBypassAtomsNow.map(::displayableBypassAtom)
+            val domainPresetAtomsNow = domainPresetAtoms(detectedNetworkCountry)
+            val manualDomainBypassAtomsNow = manualDomainBypassAtoms()
+            val domainPresetMatchesNow = manualDomainBypassAtomsNow == null ||
+                bypassAtomSet(manualDomainBypassAtomsNow) == bypassAtomSet(domainPresetAtomsNow)
+            val domainPresetCheckedNow = settingsState.domainBypassEnabled && domainPresetMatchesNow
+            val domainPresetOverwriteNeededNow = manualDomainBypassAtomsNow != null && !domainPresetMatchesNow
             val nightSaverHomeSummary = stringResource(
                 R.string.night_saver_home_summary,
                 formatClockMinute(settingsState.nightSaverStartMinute),
@@ -577,6 +583,10 @@ class MainActivity : ComponentActivity() {
                 countryPresetEditSignIn = stringResource(R.string.country_preset_edit_sign_in),
                 countryPresetSaveSuccess = stringResource(R.string.country_preset_save_success),
                 countryPresetSaveError = stringResource(R.string.country_preset_save_error),
+                countryPresetRulesPlaceholder = stringResource(R.string.country_preset_rules_placeholder),
+                countryPresetOverwriteTitle = stringResource(R.string.country_preset_overwrite_title),
+                countryPresetOverwriteText = stringResource(R.string.country_preset_overwrite_text),
+                countryPresetOverwriteConfirm = stringResource(R.string.country_preset_overwrite_confirm),
                 killSwitchTitle = stringResource(R.string.kill_switch_title),
                 enableKillSwitch = stringResource(R.string.enable_kill_switch),
                 killSwitchDescription = stringResource(R.string.kill_switch_description),
@@ -801,7 +811,10 @@ class MainActivity : ComponentActivity() {
                         domainBypassSaving = domainBypassSaving,
                         domainBypassSaveError = domainBypassSaveError,
                         domainBypassSaveSuccess = domainBypassSaveSuccess,
+                        domainPresetChecked = domainPresetCheckedNow,
+                        domainPresetOverwriteNeeded = domainPresetOverwriteNeededNow,
                         onDomainBypassSave = ::saveDomainBypassRules,
+                        onDomainPresetOverwrite = ::enableDomainPresetWithOverwrite,
                         onKillSwitchEnabledChange = ::setKillSwitchEnabled,
                         onOpenSystemVpnSettings = ::openSystemVpnSettings,
                         onNightSaverEnabledChange = ::setNightSaverEnabled,
@@ -1627,6 +1640,49 @@ class MainActivity : ComponentActivity() {
         settingsState = settingsState.copy(splitTunnelEnabled = enabled)
     }
 
+    /** Atoms of the domain preset for the detected network country. The v2
+     * subscription catalog wins because the server owns catalog growth; the
+     * bundled copy remains the pre-v2 fallback. */
+    private fun domainPresetAtoms(countryIso: String?): List<String> {
+        val fromSubscription = subscription?.bypassV2?.countryAtoms?.get(countryIso)
+        if (!fromSubscription.isNullOrEmpty()) return fromSubscription
+        return CountryBypassPresets.domainCatalogFor(countryIso)?.toList().orEmpty()
+    }
+
+    /** The server-owned manual bypass state, or null when the peer still rides
+     * the automatic/default catalog. Pre-v2 subscriptions cannot represent a
+     * deliberately cleared list distinctly, so an empty legacy list stays
+     * non-manual here exactly as the legacy resolver treats it. */
+    private fun manualDomainBypassAtoms(): List<String>? {
+        val current = subscription ?: return null
+        current.bypassV2?.let { return it.customAtoms }
+        val atoms = current.bypassDomains
+        if (atoms.isEmpty()) return null
+        val joined = atoms.joinToString(",") { it.trim().lowercase() }
+        return if (joined in CountryBypassPresets.shippedServerDomainDefaults) null else atoms
+    }
+
+    /** Converts user-facing wildcard/unicode domain text back into the xray atom
+     * form the server validates. `*.ru` and `ru` are the same atom; Cyrillic
+     * zones are encoded back to punycode before the PATCH. */
+    private fun normalizeBypassAtomInput(entry: String): String {
+        val withoutWildcard = entry.trim().removePrefix("*.")
+        val prefixes = listOf("domain:", "geosite:", "geoip:", "full:", "keyword:")
+        val prefix = prefixes.firstOrNull { withoutWildcard.startsWith(it) }.orEmpty()
+        val value = withoutWildcard.removePrefix(prefix)
+        val ascii = runCatching { java.net.IDN.toASCII(value) }.getOrDefault(value)
+        return (prefix + ascii).lowercase()
+    }
+
+    private fun normalizeBypassInput(raw: String): List<String> =
+        raw.split(Regex("""[,;\s]+"""))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .map(::normalizeBypassAtomInput)
+
+    private fun bypassAtomSet(atoms: List<String>): Set<String> =
+        atoms.map(::normalizeBypassAtomInput).toSet()
+
     /** Presentation-only rendering of a bypass atom: bare atoms gain the
      * wildcard prefix users recognize from other software, punycode segments
      * decode to their unicode zone. The tunnel compiler keeps consuming the
@@ -2265,8 +2321,9 @@ class MainActivity : ComponentActivity() {
 
     /** Saves the server-owned manual bypass list through the account API, then refreshes
      * the subscription so the encrypted snapshot and any active tunnel pick up the change. */
-    private fun saveDomainBypassRules(raw: String) {
+    private fun saveDomainBypassRules(raw: String, enablePresetOnSuccess: Boolean = false) {
         if (!authSignedIn || domainBypassSaving) return
+        val normalized = normalizeBypassInput(raw).joinToString("\n")
         domainBypassSaving = true
         domainBypassSaveError = false
         domainBypassSaveSuccess = false
@@ -2278,15 +2335,34 @@ class MainActivity : ComponentActivity() {
                     ?.takeIf { it.isNotBlank() }
                 val peer = configs.firstOrNull { it.label == expectedLabel }
                     ?: configs.singleOrNull()
-                peer != null && authClient.updateBypass(peer.id, raw)
+                peer != null && authClient.updateBypass(peer.id, normalized)
             }
             domainBypassSaving = false
             domainBypassSaveError = !saved
             domainBypassSaveSuccess = saved
             if (saved) {
+                val presetAtoms = domainPresetAtoms(networkCountryIso)
+                val savedAtoms = normalizeBypassInput(normalized)
+                if (enablePresetOnSuccess) {
+                    settingsStore.setDomainBypassEnabled(true)
+                    settingsState = settingsState.copy(domainBypassEnabled = true)
+                } else if (settingsState.domainBypassEnabled && bypassAtomSet(savedAtoms) != bypassAtomSet(presetAtoms)) {
+                    // Manual edits take the list away from the preset promise. Drop the
+                    // preset flag itself; the freshly saved custom rules remain intact.
+                    settingsStore.setDomainBypassEnabled(false)
+                    settingsState = settingsState.copy(domainBypassEnabled = false)
+                }
                 refreshSubscription()
             }
         }
+    }
+
+    /** Replaces a divergent manual list with the current country preset after
+     * the user confirms the overwrite warning. */
+    private fun enableDomainPresetWithOverwrite() {
+        val atoms = domainPresetAtoms(networkCountryIso)
+        if (atoms.isEmpty()) return
+        saveDomainBypassRules(atoms.joinToString("\n"), enablePresetOnSuccess = true)
     }
 
     private fun importSubscription(url: String) {

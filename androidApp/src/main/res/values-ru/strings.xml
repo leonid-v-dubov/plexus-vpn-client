@@ -95,11 +95,15 @@
     <string name="country_preset_privacy_note">Исключённый трафик идёт напрямую, мимо ВПН, и остаётся виден вашему провайдеру.</string>
     <string name="country_preset_view_rules">Правила обхода</string>
     <string name="country_preset_rules_title">Трафик в обход VPN</string>
-    <string name="country_preset_rules_syntax">Запись со звёздочкой покрывает сам домен и все его поддомены.</string>
+    <string name="country_preset_rules_syntax">Примеры: *.ru, avito.com. Запись со звёздочкой покрывает сам домен и все его поддомены.</string>
     <string name="country_preset_rules_empty">Сейчас в обход не идёт ничего — весь трафик проходит через VPN.</string>
     <string name="country_preset_edit_sign_in">Войдите в аккаунт, которому принадлежит подписка, чтобы редактировать правила.</string>
     <string name="country_preset_save_success">Сохранено. Подписка сейчас обновится.</string>
     <string name="country_preset_save_error">Не удалось сохранить правила. Проверьте записи и права аккаунта.</string>
+    <string name="country_preset_rules_placeholder">*.ru&#10;avito.com</string>
+    <string name="country_preset_overwrite_title">Заменить правила пресетом?</string>
+    <string name="country_preset_overwrite_text">Текущий список отличается от пресета страны. При включении пресета ваши правки будут заменены.</string>
+    <string name="country_preset_overwrite_confirm">Заменить</string>
     <string name="split_tunnel_unsupported">Раздельное туннелирование по приложениям недоступно на этой платформе.</string>
     <string name="split_tunnel_search">Поиск приложений</string>
     <string name="split_tunnel_no_apps">Нет подходящих приложений.</string>
