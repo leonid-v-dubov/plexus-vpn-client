@@ -53,10 +53,6 @@
     <string name="subscription_last_updated">Zuletzt aktualisiert: %1$s</string>
     <string name="subscription_auto_refresh_hours">Automatische Aktualisierung: alle %1$d Std.</string>
     <string name="subscription_auto_refresh_note">Wird geprüft, solange die App geöffnet ist, und wenn sie in den Vordergrund zurückkehrt; der Abonnementserver kann das Intervall verlängern.</string>
-    <plurals name="endpoint_count">
-        <item quantity="one">%1$d Endpunkt</item>
-        <item quantity="other">%1$d Endpunkte</item>
-    </plurals>
     <string name="error_invalid_url">Geben Sie einen gültigen Plexus-Abonnementlink ein, der mit https:// beginnt.</string>
     <string name="error_subscription_not_found">Dieses Abonnement wurde nicht gefunden oder ist nicht mehr aktiv.</string>
     <string name="error_subscription_rejected">Der Abonnementserver hat den Zugriff abgelehnt.</string>

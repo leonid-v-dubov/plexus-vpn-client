@@ -53,10 +53,6 @@
     <string name="subscription_last_updated">Last updated: %1$s</string>
     <string name="subscription_auto_refresh_hours">Auto-refresh: every %1$d h</string>
     <string name="subscription_auto_refresh_note">Checked while the app is open and when it returns to the foreground; the subscription server can extend the interval.</string>
-    <plurals name="endpoint_count">
-        <item quantity="one">%1$d endpoint</item>
-        <item quantity="other">%1$d endpoints</item>
-    </plurals>
     <string name="error_invalid_url">Enter a valid Plexus subscription link starting with https://.</string>
     <string name="error_subscription_not_found">This subscription was not found or is no longer active.</string>
     <string name="error_subscription_rejected">The subscription server rejected access.</string>

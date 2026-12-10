@@ -197,6 +197,19 @@ private fun SettingsHomeScreen(
         onBack = onBack,
         modifier = modifier,
     ) {
+        HomeSection(title = strings.subscriptionTitle, caption = strings.subscriptionCaption) {
+            SubscriptionCard(
+                title = if (subscriptionState.installed) {
+                    subscriptionState.title ?: strings.subscriptionTitle
+                } else {
+                    strings.noSubscription
+                },
+                meta = subscriptionState.summary,
+                pill = if (subscriptionState.installed) strings.subscriptionActivePill else null,
+                onClick = onOpenSubscription,
+            )
+        }
+
         HomeSection(title = strings.appearanceTitle, caption = strings.appearanceCaption) {
             SegmentedChoiceRow(
                 label = strings.themeTitle,
@@ -245,19 +258,6 @@ private fun SettingsHomeScreen(
                 summary = killSummary,
                 enabled = capabilities.softKillSwitch,
                 onClick = onOpenKillSwitch,
-            )
-        }
-
-        HomeSection(title = strings.subscriptionTitle, caption = strings.subscriptionCaption) {
-            SubscriptionCard(
-                title = if (subscriptionState.installed) {
-                    subscriptionState.title ?: strings.subscriptionTitle
-                } else {
-                    strings.noSubscription
-                },
-                meta = subscriptionState.summary,
-                pill = if (subscriptionState.installed) strings.subscriptionActivePill else null,
-                onClick = onOpenSubscription,
             )
         }
 

@@ -53,12 +53,6 @@
     <string name="subscription_last_updated">Обновлено: %1$s</string>
     <string name="subscription_auto_refresh_hours">Автообновление: каждые %1$d ч</string>
     <string name="subscription_auto_refresh_note">Проверяется, пока приложение открыто, и при возвращении на передний план; сервер подписки может увеличить интервал.</string>
-    <plurals name="endpoint_count">
-        <item quantity="one">%1$d точка подключения</item>
-        <item quantity="few">%1$d точки подключения</item>
-        <item quantity="many">%1$d точек подключения</item>
-        <item quantity="other">%1$d точки подключения</item>
-    </plurals>
     <string name="error_invalid_url">Введите корректную ссылку на подписку Plexus, начинающуюся с https://.</string>
     <string name="error_subscription_not_found">Эта подписка не найдена или больше не активна.</string>
     <string name="error_subscription_rejected">Сервер подписки отклонил доступ.</string>

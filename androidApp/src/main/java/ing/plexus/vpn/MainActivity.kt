@@ -618,12 +618,6 @@ class MainActivity : ComponentActivity() {
                 enabled = stringResource(R.string.enabled),
                 disabled = stringResource(R.string.disabled),
             )
-            val endpointCount = currentSubscription?.endpoints?.size ?: 0
-            val endpointCountText = resources.getQuantityString(
-                R.plurals.endpoint_count,
-                endpointCount,
-                endpointCount,
-            )
             val subscriptionTitleText = currentSubscription?.profileTitle
                 ?: currentSubscription?.let { fallbackProfileTitle }
             val subscriptionSettingsState = SubscriptionSettingsUiState(
@@ -632,9 +626,8 @@ class MainActivity : ComponentActivity() {
                 summary = if (currentSubscription == null) {
                     stringResource(R.string.no_subscription)
                 } else {
-                    listOfNotNull(subscriptionTitleText, endpointCountText).joinToString(" · ")
+                    subscriptionTitleText
                 },
-                endpointCountText = endpointCountText.takeIf { currentSubscription != null },
                 quota = if (currentSubscription == null || usedBytes == null) {
                     null
                 } else {
