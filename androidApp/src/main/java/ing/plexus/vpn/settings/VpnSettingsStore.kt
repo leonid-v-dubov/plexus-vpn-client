@@ -22,6 +22,11 @@ class VpnSettingsStore(context: Context) {
         countryPresetEnabled = preferences.getBoolean(KeyCountryPresetEnabled, false),
         domainBypassEnabled = preferences.getBoolean(KeyDomainBypassEnabled, true),
         killSwitchEnabled = preferences.getBoolean(KeyKillSwitchEnabled, false),
+        nightSaverEnabled = preferences.getBoolean(KeyNightSaverEnabled, false),
+        nightSaverStartMinute = preferences.getInt(KeyNightSaverStartMinute, 0),
+        nightSaverEndMinute = preferences.getInt(KeyNightSaverEndMinute, 6 * 60),
+        nightSaverTrafficLimitEnabled = preferences.getBoolean(KeyNightSaverTrafficLimitEnabled, true),
+        nightSaverAllowedApps = nightSaverAllowedApps(),
     )
 
     fun setThemeMode(mode: PlexusThemeMode) {
@@ -96,7 +101,55 @@ class VpnSettingsStore(context: Context) {
     }
 
     fun unregisterSplitTunnelChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        unregisterPreferenceChangeListener(listener)
+    }
+
+    fun unregisterPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
         preferences.unregisterOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun registerNightSaverChangeListener(onChanged: () -> Unit): SharedPreferences.OnSharedPreferenceChangeListener {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key in NightSaverPreferenceKeys) onChanged()
+        }
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+        return listener
+    }
+
+    fun setNightSaverEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KeyNightSaverEnabled, enabled).apply()
+    }
+
+    fun nightSaverEnabled(): Boolean = preferences.getBoolean(KeyNightSaverEnabled, false)
+
+    fun setNightSaverWindow(startMinute: Int, endMinute: Int) {
+        preferences.edit()
+            .putInt(KeyNightSaverStartMinute, startMinute.coerceIn(0, 24 * 60 - 1))
+            .putInt(KeyNightSaverEndMinute, endMinute.coerceIn(0, 24 * 60 - 1))
+            .apply()
+    }
+
+    fun nightSaverStartMinute(): Int = preferences.getInt(KeyNightSaverStartMinute, 0)
+
+    fun nightSaverEndMinute(): Int = preferences.getInt(KeyNightSaverEndMinute, 6 * 60)
+
+    fun setNightSaverTrafficLimitEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KeyNightSaverTrafficLimitEnabled, enabled).apply()
+    }
+
+    fun nightSaverTrafficLimitEnabled(): Boolean = preferences.getBoolean(KeyNightSaverTrafficLimitEnabled, true)
+
+    /** Null means the factory default messenger catalog. Once the user toggles
+     * one row the whole effective list is materialized, so later catalog edits
+     * never silently override a deliberate choice. */
+    fun nightSaverAllowedApps(): Set<String> =
+        preferences.getStringSet(KeyNightSaverAllowedApps, null)?.toSet()
+            ?: NightSaverPackagePolicy.DefaultMessengerPackages
+
+    fun setNightSaverAllowedApp(packageName: String, allowed: Boolean) {
+        val updated = nightSaverAllowedApps().toMutableSet()
+        if (allowed) updated.add(packageName) else updated.remove(packageName)
+        preferences.edit().putStringSet(KeyNightSaverAllowedApps, updated).apply()
     }
 
     fun setKillSwitchEnabled(enabled: Boolean) {
@@ -136,6 +189,18 @@ class VpnSettingsStore(context: Context) {
         private const val KeyCountryPresetEnabled = "country_preset_enabled"
         private const val KeyKillSwitchEnabled = "kill_switch_enabled"
         private const val KeyAutomaticSubscriptionRefreshAttemptAt = "automatic_subscription_refresh_attempt_at"
+        private const val KeyNightSaverEnabled = "night_saver_enabled"
+        private const val KeyNightSaverStartMinute = "night_saver_start_minute"
+        private const val KeyNightSaverEndMinute = "night_saver_end_minute"
+        private const val KeyNightSaverTrafficLimitEnabled = "night_saver_traffic_limit_enabled"
+        private const val KeyNightSaverAllowedApps = "night_saver_allowed_apps"
+        private val NightSaverPreferenceKeys = setOf(
+            KeyNightSaverEnabled,
+            KeyNightSaverStartMinute,
+            KeyNightSaverEndMinute,
+            KeyNightSaverTrafficLimitEnabled,
+            KeyNightSaverAllowedApps,
+        )
         private const val ProviderBaselineMbpsPrefix = "provider_baseline_mbps_v4_"
         private const val ProviderBaselineAtPrefix = "provider_baseline_at_v4_"
 

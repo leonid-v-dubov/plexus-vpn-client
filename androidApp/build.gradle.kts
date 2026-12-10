@@ -30,7 +30,7 @@ android {
 
     defaultConfig {
         applicationId = "ing.plexus.vpn"
-        minSdk = 26
+        minSdk = 29
         targetSdk = 36
         versionCode = 27
         versionName = "0.3.23"
