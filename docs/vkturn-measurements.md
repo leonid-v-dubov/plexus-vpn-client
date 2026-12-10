@@ -415,3 +415,70 @@ a failed rotation must never cost a working stream.
 2. Join-link credential minting remains unsolved (`join_link.decode_error`);
    creation-answer harvesting is enough for measurements but is not the
    stealthiest production shape.
+
+## 2026-12-10 — end-to-end forward-leg validation (production path)
+
+First validation of the real production chain, executed from the Windows dev
+machine (Europe-side client position):
+
+```
+userspace amneziawg client (netstack harness)
+  -> 127.0.0.1:19305 vkturn shim (2 streams, harvested VK credential)
+  -> VK TURN relay 91.231.135.92
+  -> MSK terminator in -forward mode (157.228.138.103:46001, new turnvk-forward.service)
+  -> production AWG server amneziawg-go (2.29.27.127:51820, Hetzner Finland)
+  -> container NAT masquerade -> internet
+```
+
+Result: **PASS** — full AWG handshake with junk obfuscation end-to-end, real
+internet traffic through the tunnel.
+
+| Measurement | Value | Notes |
+|---|---|---|
+| First TCP connect (incl. handshake) | 313-422 ms | 1.1.1.1:80 through tunnel |
+| TCP-connect RTT through tunnel | min 148-157 ms, avg 186-385 ms | includes shim+TURN+terminator+AWG layers |
+| TLS handshake through tunnel | 277 ms | speed.cloudflare.com |
+| Single-flow throughput | 2.55 mbit/s | 3 MB Cloudflare speedtest download, first byte 194 ms |
+
+### Harness discoveries that matter for Phase 2 mobile integration
+
+1. **amneziawg-go v1.0.3 single-pass IPC apply bug**: `packetSizeToMsgType` /
+   `msgTypeToJunkSize` are built BEFORE the magic-header variables
+   (`MessageInitiationType` etc.) are reassigned within the same apply pass,
+   so a single `IpcSet` leaves the receive-side size map keyed to default
+   types 1-4 — every valid junk-obfuscated response is dropped with
+   "transport packet lined up with another msg type" / "unknown type".
+   Workaround: apply the same config twice; the second pass rebuilds the maps
+   with final values. Sending is unaffected (reads live variables), which made
+   this nasty to diagnose: initiations went out fine, replies were dropped
+   locally. Fixed upstream in v1.0.4 (2025-07-04): the magic-header
+   assignment now precedes the map construction (code-level check, not yet
+   exercised against the server). Mobile integration pins v1.0.4 and needs
+   no double-apply.
+   Note: `tun/netstack` is the only amneziawg-go package importing gvisor;
+   `device`/`conn` do not, so the gvisor issue below affects the desktop
+   netstack harness, not a TUN-fd Android build.
+2. **gvisor pin broken for pure Go module builds**: the pinned
+   `gvisor.dev/gvisor@v0.0.0-20250606233247` relies on Bazel-generated symbols
+   (`pkg/bits` MaskOf64, `pkg/waiter` list types) that are not committed, so
+   `tun/netstack` cannot compile as a plain module dependency at that pin.
+   Working combination: `replace` to `v0.0.0-20250503011706-39ed1f5ac29c`
+   (the upstream wireguard-go pin) plus a one-line netstack patch
+   (`pkt.IsNil()` -> `pkt == nil`, an API rename between the two versions).
+3. AmneziaWG wire-shape confirmed on the real server: initiation = 148+s1
+   (244 B), response = 92+s2 (109 B), junk packets random in jmin..jmax
+   (47-295 B) — matched byte-for-byte in tcpdump.
+4. The vkturn media path is byte-transparent in both directions at these
+   sizes: forward-mode demux validated over the real cross-border path (the
+   loopback integration test already covered mechanics; this removes the
+   network-reality doubt).
+
+### Production footprint left behind
+
+- `turnvk-forward.service` on MSK (:46001, `-forward 2.29.27.127:51820`) —
+  left active intentionally as the standing forward endpoint for further
+  e2e/mobile testing; echo terminator :46000 untouched.
+- AWG test peer on the production server was runtime-only and removed after
+  the run (`awg show wg0 peers` back to zero). No config files changed
+  anywhere; the peer would not survive a container restart anyway.
+- The awgprobe harness lives in `C:\temp\awg-probe` (scratch, not committed).
