@@ -80,6 +80,17 @@ do not erode those boundaries inside this repository.
   per-installation hash tiebreak; absent or malformed values are ignored, so a
   marker-free subscription keeps the legacy ordering exactly. Route ids and
   priorities are cached only inside the encrypted subscription snapshot.
+- Relay endpoints collapse to physical relay groups by entry host:port (the
+  SNI decoy variants of one box share that outer address), and each
+  installation rendezvous-prefers one group inside the best `plexus-prio`
+  tier before the per-link hash tiebreak. This spreads the fleet across
+  physical relays proportional to relay count rather than published variant
+  count, keeps the assignment stable per installation, and remaps only the
+  affected share when relays join or leave the inventory. A demoted relay
+  group is never preferred because server priority is compared before the
+  group stage. Group weights are deliberately equal: overload steering is the
+  server's demotion priority, and capacity weighting would need a dedicated
+  subscription marker.
 - Client throughput feedback is passive evidence only: fixed 60-second
   TrafficStats windows count only when at least 6 MiB moved through the active
   tunnel, and explicit speedtest results are recorded once for the technical

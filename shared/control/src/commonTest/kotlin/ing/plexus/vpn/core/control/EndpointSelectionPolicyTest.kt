@@ -548,6 +548,67 @@ class EndpointSelectionPolicyTest {
         assertEquals(direct.id, foreign.first().endpoint.id)
     }
 
+    private fun relayVariants(groupTag: String, server: String, count: Int, routePriority: Int? = null): List<Endpoint> =
+        (1..count).map { index ->
+            endpoint(
+                "$groupTag-v$index",
+                EndpointRouteClass.MskRelay,
+                title = "Finland",
+                server = server,
+                routePriority = routePriority,
+            )
+        }
+
+    private fun firstRelayGroupServer(endpoints: List<Endpoint>, salt: String): String =
+        EndpointSelectionPolicy.rank(
+            endpoints = endpoints,
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = network,
+            tiebreakSalt = salt,
+        ).first().endpoint.server
+
+    @Test
+    fun relayGroupPreferenceIsInvariantToTheDecoyVariantCount() {
+        val serverA = "relay-a.example"
+        val serverB = "relay-b.example"
+        val salt = "installation-invariance"
+
+        val fewA = relayVariants("a", serverA, 1) + relayVariants("b", serverB, 4)
+        val manyA = relayVariants("a", serverA, 4) + relayVariants("b", serverB, 1)
+
+        assertEquals(firstRelayGroupServer(fewA, salt), firstRelayGroupServer(manyA, salt),
+            "the preferred physical relay must not depend on how many SNI variants each box publishes")
+    }
+
+    @Test
+    fun relayGroupPreferenceSpreadsTheFleetAcrossPhysicalRelays() {
+        val endpoints = relayVariants("a", "relay-a.example", 4) + relayVariants("b", "relay-b.example", 4)
+        val leaders = (1..40).map { index ->
+            firstRelayGroupServer(endpoints, "installation-$index")
+        }.toSet()
+        assertEquals(setOf("relay-a.example", "relay-b.example"), leaders,
+            "equal-capacity relays must both receive fleet share, not just one hash winner")
+    }
+
+    @Test
+    fun demotedRelayGroupIsNeverPreferredOverAHealthyOne() {
+        val endpoints = relayVariants("a", "relay-a.example", 4, routePriority = 50) +
+            relayVariants("b", "relay-b.example", 4, routePriority = 100)
+        (1..10).forEach { index ->
+            assertEquals("relay-b.example", firstRelayGroupServer(endpoints, "installation-$index"),
+                "the demoted relay must lose before the rendezvous group stage runs")
+        }
+    }
+
+    @Test
+    fun relayGroupPreferenceIsStableForTheSameInstallation() {
+        val endpoints = relayVariants("a", "relay-a.example", 4) + relayVariants("b", "relay-b.example", 4)
+        val first = firstRelayGroupServer(endpoints.shuffled(), "installation-stable")
+        val second = firstRelayGroupServer(endpoints.shuffled(), "installation-stable")
+        assertEquals(first, second)
+    }
+
     private fun throughputRecord(endpointId: String, networkKey: String, demotedAt: Long) = EndpointHealthRecord(
         endpointId = endpointId,
         networkKey = networkKey,

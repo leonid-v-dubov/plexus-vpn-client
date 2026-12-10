@@ -61,9 +61,14 @@ object EndpointSelectionPolicy {
     /** [tiebreakSalt] is a stable per-device random string. Endpoints scoring
      * equal are ordered by a hash of salt+id rather than alphabetically, so a
      * fleet of fresh clients spreads across same-priority relays instead of
-     * all piling onto the alphabetically first one. Null keeps the legacy
-     * deterministic title ordering (tests, single-endpoint deployments). The
-     * salt is local-only ordering input and must never be transmitted. */
+     * all piling onto the alphabetically first one. Relay endpoints first
+     * collapse to physical relay groups (entry host:port) and one group is
+     * rendezvous-preferred per installation: the per-link hash alone would
+     * bias the fleet towards relay boxes publishing more decoy variants,
+     * because every variant competes for the same candidate seats. Null keeps
+     * the legacy deterministic title ordering (tests, single-endpoint
+     * deployments). The salt is local-only ordering input and must never be
+     * transmitted. */
     fun rank(
         endpoints: List<Endpoint>,
         records: List<EndpointHealthRecord>,
@@ -88,6 +93,7 @@ object EndpointSelectionPolicy {
             .filter { it.routeClass == EndpointRouteClass.Direct && throughputDemoted(it.id) }
             .map { it.server.lowercase() + ":" + it.port }
             .toSet()
+        val preferredRelayGroup = selectPreferredRelayGroup(endpoints, tiebreakSalt)
         val scored = endpoints
             .filter { it.protocol != TransportProtocol.Unsupported }
             .map { endpoint ->
@@ -151,6 +157,7 @@ object EndpointSelectionPolicy {
             .sortedWith(
                 compareByDescending<ScoredEndpoint> { it.score }
                     .thenByDescending { it.endpoint.routePriority ?: 0 }
+                    .thenBy { relayGroupOrder(it.endpoint, preferredRelayGroup) }
                     .thenBy { tiebreakKey(it.endpoint.id, tiebreakSalt) }
                     .thenBy { it.endpoint.title },
             )
@@ -199,6 +206,46 @@ object EndpointSelectionPolicy {
             scored.removeAt(currentIndex)
             scored.add(0, current)
         }
+    }
+
+    /** Physical relay groups are keyed by entry host:port because the SNI
+     *  decoy variants of one relay box share exactly that outer address.
+     *  Rendezvous choice: the group with the highest hash of salt+group key
+     *  wins among the currently best-priority relays. Relay inventory churn
+     *  therefore remaps only the clients whose group entered or left the
+     *  inventory — adding a third relay moves roughly a third of the fleet
+     *  instead of reshuffling everyone, and shrinking back restores the
+     *  previous assignment. Weights are deliberately equal for now: the
+     *  overload signal is the server demotion priority, and capacity-aware
+     *  weighting needs a dedicated subscription marker rather than a hash
+     *  input the server cannot influence. */
+    private fun selectPreferredRelayGroup(endpoints: List<Endpoint>, salt: String?): String? {
+        if (salt == null) return null
+        val relays = endpoints.filter {
+            it.routeClass == EndpointRouteClass.MskRelay && it.protocol != TransportProtocol.Unsupported
+        }
+        if (relays.size < 2) return null
+        val bestPriority = relays.maxOf { it.routePriority ?: 0 }
+        val groups = relays
+            .filter { (it.routePriority ?: 0) == bestPriority }
+            .map(::relayGroupKey)
+            .distinct()
+        if (groups.size < 2) return null
+        return groups.maxByOrNull { tiebreakKey(it, salt) }
+    }
+
+    private fun relayGroupKey(endpoint: Endpoint): String =
+        endpoint.server.lowercase() + ":" + endpoint.port
+
+    /** Comparator stage between the server priority and the per-endpoint hash:
+     *  the installation's rendezvous-preferred physical relay group sorts
+     *  ahead of other relay groups inside the same priority tier. Server
+     *  demotion still dominates because it moves the whole group to a lower
+     *  routePriority tier before this stage is ever compared. Non-relay
+     *  endpoints compare equal here so direct/reserve ordering is untouched. */
+    private fun relayGroupOrder(endpoint: Endpoint, preferredRelayGroup: String?): Int {
+        if (preferredRelayGroup == null || endpoint.routeClass != EndpointRouteClass.MskRelay) return 0
+        return if (relayGroupKey(endpoint) == preferredRelayGroup) 0 else 1
     }
 
     private fun tiebreakKey(endpointId: String, salt: String?): Long {
