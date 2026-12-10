@@ -51,6 +51,23 @@ Other deliberate Phase 1 deviations:
 - There is no credential harvester, no VK API automation and no Android
   integration.
 
+## Carrier seam
+
+Stream establishment is split into two layers:
+
+- a `client.Carrier` opens one datagram link toward the terminator;
+- the shared media/session layer then runs DTLS/SRTP, HELLO, heartbeat,
+  fragmentation and data framing over that link.
+
+The default carrier is still the VK-compatible TURN allocation path. The
+controlled direct-UDP carrier exists primarily as a test counterpart: it uses
+the same terminator media protocol without a relay, so loopback tests can
+rotate a stream between heterogeneous carriers while keeping the local shim
+endpoint stable. Direct UDP is not a whitelist-survival transport by itself.
+Future document, WebRTC-data-channel or SFU carriers should adapt their
+message semantics to the same small datagram-link interface instead of
+forking the VPN/session layer.
+
 ## Build and test
 
 ```powershell

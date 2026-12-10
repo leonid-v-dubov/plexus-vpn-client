@@ -10,13 +10,12 @@ import (
 	"log"
 	"net"
 	"sync"
-	"syscall"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/pion/dtls/v3"
 	"github.com/pion/stun/v4"
-	"github.com/pion/turn/v5"
 
 	"github.com/leonid-v-dubov/plexus-vpn-client/engines/turnvk/internal/media"
 	"github.com/leonid-v-dubov/plexus-vpn-client/engines/turnvk/internal/wire"
@@ -56,6 +55,15 @@ type Config struct {
 	HeartbeatInterval time.Duration
 	HeartbeatTimeout  time.Duration
 	TURNTimeout       time.Duration
+
+	// Carrier opens the underlying datagram path for each stream. When nil,
+	// the VK-compatible TURN carrier is built from the TURN-specific fields
+	// above. Custom carriers still run the same DTLS/SRTP media and wire-frame
+	// session layer, so replacing the carrier does not change the local shim
+	// endpoint or the terminator protocol. Custom carriers that open their own
+	// off-device sockets must apply the same SocketControl discipline; the
+	// default TURN carrier receives it automatically.
+	Carrier Carrier
 
 	// CredentialProvider is consulted for every new stream allocation. When
 	// nil, Username/Password are reused as one static credential.
@@ -221,6 +229,20 @@ func normalizeConfig(cfg Config) (Config, error) {
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = log.Default()
+	}
+	if cfg.Carrier == nil {
+		cfg.Carrier = NewTURNCarrier(TURNCarrierConfig{
+			Server:             cfg.TURNServer,
+			Username:           cfg.Username,
+			Password:           cfg.Password,
+			Realm:              cfg.Realm,
+			Timeout:            cfg.TURNTimeout,
+			UseTLS:             cfg.UseTLS,
+			UseTCP:             cfg.UseTCP,
+			ServerName:         cfg.TURNServerName,
+			CredentialProvider: cfg.CredentialProvider,
+			SocketControl:      cfg.SocketControl,
+		})
 	}
 	if cfg.Certificate.Certificate == nil {
 		cert, err := media.GenerateSelfSignedCertificate()
@@ -528,13 +550,6 @@ func (s *Shim) rotationAge() time.Duration {
 
 func (s *Shim) connectStream(index, generation int) (*stream, error) {
 	streamCtx, cancel := context.WithCancel(s.ctx)
-	credentialCtx, stopCredential := context.WithTimeout(streamCtx, s.cfg.TURNTimeout)
-	credential, err := s.credentials(credentialCtx)
-	stopCredential()
-	if err != nil {
-		cancel()
-		return nil, err
-	}
 	stream := &stream{
 		id:               index,
 		generation:       generation,
@@ -549,14 +564,12 @@ func (s *Shim) connectStream(index, generation int) (*stream, error) {
 		downstreamEvents: make(chan downstreamDataEvent, 4096),
 	}
 
-	base, turnClient, relay, err := s.allocateTURN(credential)
+	link, err := s.cfg.Carrier.OpenLink(streamCtx, CarrierOpenRequest{Terminator: s.cfg.ServerAddr, Slot: index, Generation: generation})
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	stream.base = base
-	stream.turnClient = turnClient
-	stream.relay = relay
+	stream.link = link
 
 	if err := stream.handshakeMedia(); err != nil {
 		stream.Close()
@@ -576,23 +589,6 @@ func (s *Shim) connectStream(index, generation int) (*stream, error) {
 
 	stream.startLoop(stream.heartbeatLoop)
 	return stream, nil
-}
-
-func (s *Shim) credentials(ctx context.Context) (Credential, error) {
-	if s.cfg.CredentialProvider == nil {
-		if s.cfg.Username == "" || s.cfg.Password == "" {
-			return Credential{}, errors.New("static TURN credential is incomplete")
-		}
-		return Credential{Username: s.cfg.Username, Password: s.cfg.Password}, nil
-	}
-	credential, err := s.cfg.CredentialProvider.Credentials(ctx)
-	if err != nil {
-		return Credential{}, fmt.Errorf("obtain TURN credential: %w", err)
-	}
-	if credential.Username == "" || credential.Password == "" {
-		return Credential{}, errors.New("credential provider returned an incomplete TURN credential")
-	}
-	return credential, nil
 }
 
 func describeTURNError(err error) string {
@@ -621,67 +617,6 @@ func describeTURNError(err error) string {
 	}
 }
 
-func (s *Shim) allocateTURN(credential Credential) (net.PacketConn, *turn.Client, net.PacketConn, error) {
-	tctx, cancel := context.WithTimeout(s.ctx, s.cfg.TURNTimeout)
-	defer cancel()
-
-	base, err := openTURNBaseConn(s.ctx, s.cfg.TURNServer, s.cfg.UseTLS, s.cfg.UseTCP, s.cfg.TURNServerName, s.cfg.SocketControl)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	client, err := turn.NewClient(&turn.ClientConfig{
-		STUNServerAddr: s.cfg.TURNServer,
-		TURNServerAddr: s.cfg.TURNServer,
-		Username:       credential.Username,
-		Password:       credential.Password,
-		Realm:          s.cfg.Realm,
-		Conn:           base,
-		// The prototype carries IPv4 UDP peers only. Pinning the family
-		// avoids a dual-stack Windows socket being inferred as an IPv6
-		// allocation request, which a minimal IPv4 relay cannot satisfy.
-		RequestedAddressFamily: turn.RequestedAddressFamilyIPv4,
-	})
-	if err != nil {
-		_ = base.Close()
-		return nil, nil, nil, err
-	}
-	if err := client.Listen(); err != nil {
-		client.Close()
-		_ = base.Close()
-		return nil, nil, nil, err
-	}
-	relay, err := client.AllocateWithContext(tctx)
-	if err != nil {
-		client.Close()
-		_ = base.Close()
-		return nil, nil, nil, err
-	}
-	return base, client, relay, nil
-}
-
-func openTURNBaseConn(ctx context.Context, server string, useTLS, useTCP bool, serverName string, control func(network, address string, c syscall.RawConn) error) (net.PacketConn, error) {
-	netDialer := &net.Dialer{Timeout: defaultDialTimeout, Control: control}
-	if useTLS {
-		dialer := &tls.Dialer{
-			NetDialer: netDialer,
-			Config:    &tls.Config{MinVersion: tls.VersionTLS12, ServerName: serverName},
-		}
-		conn, err := dialer.DialContext(ctx, "tcp", server)
-		if err != nil {
-			return nil, fmt.Errorf("dial tls turn: %w", err)
-		}
-		return turn.NewSTUNConn(conn), nil
-	}
-	if useTCP {
-		conn, err := netDialer.DialContext(ctx, "tcp", server)
-		if err != nil {
-			return nil, fmt.Errorf("dial tcp turn: %w", err)
-		}
-		return turn.NewSTUNConn(conn), nil
-	}
-	return (&net.ListenConfig{Control: control}).ListenPacket(ctx, "udp", ":0")
-}
-
 type probeEcho struct {
 	seq        uint64
 	sentAt     time.Time
@@ -702,9 +637,7 @@ type stream struct {
 	shim       *Shim
 	serverAddr *net.UDPAddr
 
-	base       net.PacketConn
-	turnClient *turn.Client
-	relay      net.PacketConn
+	link       CarrierLink
 	mux        *media.Mux
 	dtlsConn   *dtls.Conn
 	endpoint   *media.Endpoint
@@ -731,10 +664,10 @@ type stream struct {
 }
 
 func (s *stream) relayAddr() string {
-	if s.relay == nil || s.relay.LocalAddr() == nil {
+	if s.link == nil {
 		return "unknown"
 	}
-	return s.relay.LocalAddr().String()
+	return s.link.Describe()
 }
 
 // pion's UDP allocation creates the permission and lazily performs
@@ -745,7 +678,7 @@ func (s *stream) handshakeMedia() error {
 	if _, err := rand.Read(s.sessionID[:]); err != nil {
 		return err
 	}
-	s.mux = media.NewMux(s.relay, s.serverAddr)
+	s.mux = media.NewMux(s.link, s.serverAddr)
 	s.mux.Start()
 
 	handshakeDone := make(chan error, 1)
@@ -1014,14 +947,8 @@ func (s *stream) closeResources() {
 	if s.dtlsConn != nil {
 		_ = s.dtlsConn.Close()
 	}
-	if s.relay != nil {
-		_ = s.relay.Close()
-	}
-	if s.turnClient != nil {
-		s.turnClient.Close()
-	}
-	if s.base != nil {
-		_ = s.base.Close()
+	if s.link != nil {
+		_ = s.link.Close()
 	}
 }
 
