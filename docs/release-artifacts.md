@@ -86,3 +86,20 @@ Recommended publishing scheme on the host:
 `sha256sum` and the exact byte size are computed at upload time on the exact
 bytes being served. The APK files themselves live outside any git repository
 (see the landing runbook in the `mind` repository for the serving layout).
+
+## Release push notification
+
+After the versioned APKs and `latest.json` are live on both machine hosts,
+publish the release hint exactly once from the client repository checkout:
+
+```sh
+scripts/publish_release_push.sh <version> <versionCode>
+```
+
+The helper invokes the internal `plexus-push` endpoint on the production host
+and expects HTTP `202`. The push is only a data-only wake-up hint for the
+`full` flavor topic: it carries public version metadata, never artifact URLs,
+device identities or install instructions. Devices still use the normal
+manifest, byte-size and SHA-256 verification path before installation.
+Do not run it before the manifest is live; a push that arrives before the
+download channel is consistent only wastes the one-per-version notification.
