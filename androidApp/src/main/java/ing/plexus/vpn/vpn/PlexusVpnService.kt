@@ -29,6 +29,7 @@ import ing.plexus.vpn.core.control.ConnectOrchestrator
 import ing.plexus.vpn.core.control.ConnectPlan
 import ing.plexus.vpn.core.control.ConnectProgress
 import ing.plexus.vpn.core.control.ConnectRunResult
+import ing.plexus.vpn.core.control.ConnectionPhase
 import ing.plexus.vpn.core.control.ConnectionStateMachine
 import ing.plexus.vpn.core.control.EndpointHealthRepository
 import ing.plexus.vpn.core.control.EngineStartRequest
@@ -121,6 +122,19 @@ class PlexusVpnService : VpnService() {
         return START_NOT_STICKY
     }
 
+    override fun onRevoke() {
+        mainHandler.post {
+            generation++
+            connectJob?.cancel()
+            connectedEndpoint = null
+            closeTunnel()
+            publishStoppedIfTunnelInFlight()
+            TunnelStateBus.publishSessionStatsBaseline(null)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        }
+        super.onRevoke()
+    }
+
     override fun onDestroy() {
         mainHandler.removeCallbacks(splitTunnelRestartRunnable)
         splitTunnelSettingsListener?.let(settingsStore::unregisterSplitTunnelChangeListener)
@@ -128,6 +142,7 @@ class PlexusVpnService : VpnService() {
         connectJob?.cancel()
         serviceScope.cancel()
         closeTunnel()
+        publishStoppedIfTunnelInFlight()
         TunnelStateBus.publishSessionStatsBaseline(null)
         TunnelStateBus.hardLockdownEnabled = null
         socketProtector = null
@@ -697,6 +712,22 @@ class PlexusVpnService : VpnService() {
     private fun closeInterfaceLocked() {
         runCatching { tunnel?.close() }
         tunnel = null
+    }
+
+    private fun publishStoppedIfTunnelInFlight() {
+        val inFlight = when (stateMachine.snapshot.phase) {
+            ConnectionPhase.Selecting,
+            ConnectionPhase.Connecting,
+            ConnectionPhase.Connected,
+            ConnectionPhase.Degraded,
+            ConnectionPhase.Reconnecting,
+            -> true
+            else -> false
+        }
+        if (!inFlight) return
+        connectedEndpoint = null
+        stateMachine.stopped(endpointId, stateMachine.snapshot.endpointTitle)
+        publishState()
     }
 
     private fun publishState() {
