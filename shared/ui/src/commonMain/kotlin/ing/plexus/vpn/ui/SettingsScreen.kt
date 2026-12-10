@@ -75,6 +75,14 @@ fun SettingsScreen(
     onDomainBypassChange: (Boolean) -> Unit,
     countryPresetAvailable: Boolean,
     domainBypassAtoms: List<String>,
+    domainBypassEditable: Boolean,
+    domainBypassSaving: Boolean,
+    domainBypassSaveError: Boolean,
+    domainBypassSaveSuccess: Boolean,
+    domainPresetChecked: Boolean,
+    domainPresetOverwriteNeeded: Boolean,
+    onDomainBypassSave: (String) -> Unit,
+    onDomainPresetOverwrite: () -> Unit,
     onKillSwitchEnabledChange: (Boolean) -> Unit,
     onOpenSystemVpnSettings: () -> Unit,
     onNightSaverEnabledChange: (Boolean) -> Unit,
@@ -136,6 +144,14 @@ fun SettingsScreen(
             onDomainBypassChange = onDomainBypassChange,
             countryPresetAvailable = countryPresetAvailable,
             domainBypassAtoms = domainBypassAtoms,
+            domainBypassEditable = domainBypassEditable,
+            domainBypassSaving = domainBypassSaving,
+            domainBypassSaveError = domainBypassSaveError,
+            domainBypassSaveSuccess = domainBypassSaveSuccess,
+            domainPresetChecked = domainPresetChecked,
+            domainPresetOverwriteNeeded = domainPresetOverwriteNeeded,
+            onDomainBypassSave = onDomainBypassSave,
+            onDomainPresetOverwrite = onDomainPresetOverwrite,
             modifier = modifier,
         )
         SettingsPage.KillSwitch -> KillSwitchSettingsScreen(
@@ -654,8 +670,17 @@ private fun SplitTunnelingSettingsScreen(
     onDomainBypassChange: (Boolean) -> Unit,
     countryPresetAvailable: Boolean,
     domainBypassAtoms: List<String>,
+    domainBypassEditable: Boolean,
+    domainBypassSaving: Boolean,
+    domainBypassSaveError: Boolean,
+    domainBypassSaveSuccess: Boolean,
+    domainPresetChecked: Boolean,
+    domainPresetOverwriteNeeded: Boolean,
+    onDomainBypassSave: (String) -> Unit,
+    onDomainPresetOverwrite: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var showPresetOverwriteWarning by remember { mutableStateOf(false) }
     SettingsScaffold(
         title = strings.splitTunnelTitle,
         backContentDescription = strings.back,
@@ -690,8 +715,14 @@ private fun SplitTunnelingSettingsScreen(
                     )
                     CountryPresetRow(
                         label = strings.countryPresetDomainsDescription,
-                        checked = state.domainBypassEnabled,
-                        onCheckedChange = onDomainBypassChange,
+                        checked = domainPresetChecked,
+                        onCheckedChange = { enabled ->
+                            if (enabled && domainPresetOverwriteNeeded) {
+                                showPresetOverwriteWarning = true
+                            } else {
+                                onDomainBypassChange(enabled)
+                            }
+                        },
                     )
                     SettingsCaption(text = strings.countryPresetPrivacyNote)
                 }
@@ -702,7 +733,38 @@ private fun SplitTunnelingSettingsScreen(
                     syntaxNote = strings.countryPresetRulesSyntax,
                     emptyText = strings.countryPresetRulesEmpty,
                     atoms = domainBypassAtoms,
+                    editable = domainBypassEditable,
+                    saving = domainBypassSaving,
+                    saveError = domainBypassSaveError,
+                    saveSuccess = domainBypassSaveSuccess,
+                    signInHint = strings.countryPresetEditSignIn,
+                    saveSuccessText = strings.countryPresetSaveSuccess,
+                    saveErrorText = strings.countryPresetSaveError,
+                    saveText = strings.save,
+                    cancelText = strings.cancel,
+                    placeholderText = strings.countryPresetRulesPlaceholder,
+                    onSave = onDomainBypassSave,
                 )
+                if (showPresetOverwriteWarning) {
+                    AlertDialog(
+                        onDismissRequest = { showPresetOverwriteWarning = false },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                showPresetOverwriteWarning = false
+                                onDomainPresetOverwrite()
+                            }) {
+                                Text(text = strings.countryPresetOverwriteConfirm)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showPresetOverwriteWarning = false }) {
+                                Text(text = strings.cancel)
+                            }
+                        },
+                        title = { Text(text = strings.countryPresetOverwriteTitle) },
+                        text = { Text(text = strings.countryPresetOverwriteText) },
+                    )
+                }
             }
         }
         if (capabilities.perAppSplitTunneling && state.splitTunnelEnabled) {
@@ -1230,13 +1292,28 @@ private fun DomainBypassRulesRow(
     syntaxNote: String,
     emptyText: String,
     atoms: List<String>,
+    editable: Boolean,
+    saving: Boolean,
+    saveError: Boolean,
+    saveSuccess: Boolean,
+    signInHint: String,
+    saveSuccessText: String,
+    saveErrorText: String,
+    saveText: String,
+    cancelText: String,
+    placeholderText: String,
+    onSave: (String) -> Unit,
 ) {
     val colors = plexusSemanticColors()
     var open by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { open = true },
+            .clickable {
+                draft = atoms.joinToString("\n")
+                open = true
+            },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -1257,9 +1334,27 @@ private fun DomainBypassRulesRow(
         AlertDialog(
             onDismissRequest = { open = false },
             confirmButton = {
-                TextButton(onClick = { open = false }) {
-                    Text(text = "OK")
+                if (editable) {
+                    TextButton(
+                        enabled = !saving,
+                        onClick = { onSave(draft) },
+                    ) {
+                        Text(text = saveText)
+                    }
+                } else {
+                    TextButton(onClick = { open = false }) {
+                        Text(text = "OK")
+                    }
                 }
+            },
+            dismissButton = if (editable) {
+                {
+                    TextButton(onClick = { open = false }) {
+                        Text(text = cancelText)
+                    }
+                }
+            } else {
+                null
             },
             title = { Text(text = dialogTitle) },
             text = {
@@ -1269,15 +1364,45 @@ private fun DomainBypassRulesRow(
                         .verticalScroll(rememberScrollState()),
                 ) {
                     Text(
-                        text = if (atoms.isEmpty()) emptyText else atoms.joinToString("\n"),
-                        fontSize = PlexusTypography.BodySmall.fontSize,
-                        lineHeight = PlexusTypography.BodySmall.lineHeight,
+                        text = syntaxNote,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                        color = colors.textMuted,
+                        fontSize = PlexusTypography.Caption.fontSize,
+                        lineHeight = PlexusTypography.Caption.lineHeight,
                     )
-                    if (atoms.isNotEmpty()) {
+                    if (editable) {
+                        OutlinedTextField(
+                            value = draft,
+                            onValueChange = { draft = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            minLines = 6,
+                            placeholder = { Text(text = placeholderText) },
+                        )
+                    } else {
                         Text(
-                            text = syntaxNote,
-                            modifier = Modifier.padding(top = 12.dp),
+                            text = if (atoms.isEmpty()) emptyText else atoms.joinToString("\n"),
+                            fontSize = PlexusTypography.BodySmall.fontSize,
+                            lineHeight = PlexusTypography.BodySmall.lineHeight,
+                        )
+                        Text(
+                            text = signInHint,
                             color = colors.textMuted,
+                            fontSize = PlexusTypography.Caption.fontSize,
+                            lineHeight = PlexusTypography.Caption.lineHeight,
+                        )
+                    }
+                    if (saveError) {
+                        Text(
+                            text = saveErrorText,
+                            color = colors.warning,
+                            fontSize = PlexusTypography.Caption.fontSize,
+                            lineHeight = PlexusTypography.Caption.lineHeight,
+                        )
+                    }
+                    if (saveSuccess) {
+                        Text(
+                            text = saveSuccessText,
+                            color = colors.accentPrimary,
                             fontSize = PlexusTypography.Caption.fontSize,
                             lineHeight = PlexusTypography.Caption.lineHeight,
                         )
