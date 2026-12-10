@@ -1,15 +1,19 @@
 # vkturnharvest
 
-Standalone, pluggable Android WebView harvester for VK WorkSpace TURN
-credentials. The module is intentionally **not wired into the Plexus VPN app**.
-It exists so the automated HTTP-only harvest chain has a browser-shaped fallback
-ready to integrate if VK starts challenging the plain API replay.
+Standalone Android VK WorkSpace TURN credential harvesters. The module is
+intentionally **not wired into the Plexus VPN app**. It provides an HTTP-only
+harvester, a browser-shaped WebView harvester, a fallback composite and a small
+in-memory cache so a future transport owner can choose one integration point.
 
 ## Public API
 
 ```kotlin
-val harvester: VkTurnHarvester = WebViewVkTurnHarvester()
-val outcome = harvester.harvest(context, timeoutMs = 30_000)
+val harvester: VkTurnHarvester = FallbackVkTurnHarvester(
+    primary = HttpVkTurnHarvester(),
+    fallback = WebViewVkTurnHarvester(),
+)
+val cache = VkTurnCredentialCache(harvester)
+val outcome = cache.credential(context, timeoutMs = 30_000)
 when (outcome) {
     is HarvestOutcome.Success -> {
         val credential = outcome.credential
@@ -22,11 +26,39 @@ when (outcome) {
 }
 ```
 
-`harvest()` is a coroutine and may be called from any dispatcher. WebView work
-is marshalled to the main thread internally. Calls are process-wide serialized
-because all instances share the isolated WebView data directory.
+## HTTP harvester
 
-## How it works
+`HttpVkTurnHarvester` replays the documented five-request chain directly over
+HTTPS: guest authorization, WIM session start, okcalls authorization,
+anonymous login and conversation creation. It uses strict platform TLS, does
+not follow redirects, accepts only `calls.okcdn.ru` or a subdomain of
+`okcdn.ru` as the API server returned by okcalls, and sends no request to a
+rejected API server. `UrlConnectionHarvestTransport` exposes its connection
+factory so the VPN service can later pass `Network::openConnection` and keep
+harvests outside the tunnel.
+
+## Fallback policy
+
+`FallbackVkTurnHarvester` is intended to wire the HTTP harvester as primary
+and the WebView harvester as fallback. Only `AntiBot` and `ChainBroken`
+outcomes invoke the fallback, using the remaining time budget. `Network` and
+`Timeout` outcomes are returned directly because browser automation does not
+repair dead connectivity.
+
+## Credential cache
+
+`VkTurnCredentialCache` serializes concurrent harvests, reuses unexpired
+credentials for a bounded refresh window, backs off after failures (longer
+after anti-bot challenges) and can invalidate a credential after a TURN
+allocation failure. Credentials remain in memory only and are never persisted.
+`toShimCredentialJson()` converts a credential to the small JSON shape used by
+the local TURN shim interface.
+
+## How the WebView harvester works
+
+WebView work is marshalled to the main thread internally. Calls are
+process-wide serialized because all instances share the isolated WebView data
+directory.
 
 1. Creates an offscreen 1x1 WebView with JavaScript and DOM storage enabled.
 2. Isolates WebView data on API 28+ with the process-wide data-directory suffix

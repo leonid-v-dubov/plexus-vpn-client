@@ -25,9 +25,6 @@ sealed interface HarvestOutcome {
 }
 
 interface VkTurnHarvester {
-    /**
-     * Runs one WebView-driven harvest. The implementation owns the WebView it
-     * creates and destroys it before returning, independently of the outcome.
-     */
+    /** Runs one credential harvest attempt. */
     suspend fun harvest(context: Context, timeoutMs: Long = 30_000): HarvestOutcome
 }
