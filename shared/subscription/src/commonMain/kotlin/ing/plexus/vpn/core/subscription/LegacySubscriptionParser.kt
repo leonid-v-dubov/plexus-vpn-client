@@ -160,7 +160,16 @@ object LegacySubscriptionParser {
             routeClass = routeClass(fragment, protocol, query["plexus-route"]),
             routeId = query["plexus-route"]?.lowercase(),
             routePriority = query["plexus-prio"]?.trim()?.toIntOrNull(),
+            entryCountry = parseEntryCountry(query["plexus-geo"]),
         )
+    }
+
+    /** The entry-country marker must be a lowercase ISO alpha-2 code;
+     *  malformed or absent values degrade to null so the selection policy
+     *  falls back to its legacy relay heuristics exactly. */
+    private fun parseEntryCountry(raw: String?): String? {
+        val value = raw?.trim()?.lowercase() ?: return null
+        return if (value.length == 2 && value.all { it in 'a'..'z' }) value else null
     }
 
     private fun routeClass(fragment: String, protocol: TransportProtocol, routeHint: String?): EndpointRouteClass {

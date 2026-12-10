@@ -548,6 +548,68 @@ class EndpointSelectionPolicyTest {
         assertEquals(direct.id, foreign.first().endpoint.id)
     }
 
+    @Test
+    fun explicitEntryCountryDeprioritizesTheRelayOnForeignNetworks() {
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, title = "Finland", entryCountry = "ru")
+        val reserve = endpoint(
+            "reserve",
+            EndpointRouteClass.XhttpFallback,
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+        )
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(relay, reserve),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "wifi:hotel;cc=de",
+        )
+
+        assertEquals(listOf(reserve.id, relay.id), ranked.map { it.endpoint.id },
+            "a russian-entry relay is a non-local detour for a german network")
+    }
+
+    @Test
+    fun explicitEntryCountryKeepsTheRelayLocalOnMatchingNetworks() {
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, title = "Finland", entryCountry = "ru")
+        val reserve = endpoint(
+            "reserve",
+            EndpointRouteClass.XhttpFallback,
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+        )
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(reserve, relay),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "wifi:home;cc=ru",
+        )
+
+        assertEquals(listOf(relay.id, reserve.id), ranked.map { it.endpoint.id })
+    }
+
+    @Test
+    fun explicitEntryCountryFallsBackToFrontingOnUnknownCountryNetworks() {
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, title = "Finland", entryCountry = "ru")
+        val reserve = endpoint(
+            "reserve",
+            EndpointRouteClass.XhttpFallback,
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+        )
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(reserve, relay),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "wifi:unlabeled",
+        )
+
+        assertEquals(listOf(relay.id, reserve.id), ranked.map { it.endpoint.id },
+            "an unreported network country keeps the russian-fronting assumption")
+    }
+
     private fun relayVariants(groupTag: String, server: String, count: Int, routePriority: Int? = null): List<Endpoint> =
         (1..count).map { index ->
             endpoint(
@@ -628,6 +690,7 @@ class EndpointSelectionPolicyTest {
         port: Int = 443,
         routeId: String? = null,
         routePriority: Int? = null,
+        entryCountry: String? = null,
     ) = Endpoint(
         id = id,
         title = title,
@@ -638,5 +701,6 @@ class EndpointSelectionPolicyTest {
         routeClass = routeClass,
         routeId = routeId,
         routePriority = routePriority,
+        entryCountry = entryCountry,
     )
 }

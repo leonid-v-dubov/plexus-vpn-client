@@ -146,6 +146,26 @@ class LegacySubscriptionParserTest {
     }
 
     @Test
+    fun entryCountryMarkerIsPreservedNormalizedLowercase() {
+        val base = realityLink.substringBefore('?') + "?" + realityLink.substringAfter('?').substringBefore('#')
+        val success = assertIs<SubscriptionParseResult.Success>(
+            LegacySubscriptionParser.parseEndpoints(base + "&plexus-geo=RU#Plexus%20Finland"),
+        )
+        assertEquals("ru", success.endpoints.single().entryCountry)
+    }
+
+    @Test
+    fun malformedEntryCountryMarkersAreIgnored() {
+        val base = realityLink.substringBefore('?') + "?" + realityLink.substringAfter('?').substringBefore('#')
+        for (raw in listOf("russia", "r1", "rus", "", "12")) {
+            val success = assertIs<SubscriptionParseResult.Success>(
+                LegacySubscriptionParser.parseEndpoints(base + "&plexus-geo=$raw#Plexus%20Finland"),
+            )
+            assertNull(success.endpoints.single().entryCountry, "entry country must be absent for '$raw'")
+        }
+    }
+
+    @Test
     fun malformedServerPriorityHintsAreIgnored() {
         val base = realityLink.substringBefore('?') + "?" + realityLink.substringAfter('?').substringBefore('#')
         for (raw in listOf("garbage", "1.5", "99999999999999999999", "")) {

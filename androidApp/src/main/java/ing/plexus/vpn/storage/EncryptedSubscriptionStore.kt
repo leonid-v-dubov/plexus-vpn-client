@@ -143,6 +143,7 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore {
                     put("routeClass", endpoint.routeClass.name)
                     putNullable("routeId", endpoint.routeId)
                     put("routePriority", endpoint.routePriority ?: JSONObject.NULL)
+                    putNullable("entryCountry", endpoint.entryCountry)
                 })
             }
         })
@@ -178,6 +179,7 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore {
                     .getOrDefault(EndpointRouteClass.Unknown),
                 routeId = item.optNullableString("routeId"),
                 routePriority = item.optNullableInt("routePriority"),
+                entryCountry = item.optNullableString("entryCountry"),
             )
         }
         return SubscriptionSnapshot(
