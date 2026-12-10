@@ -101,6 +101,7 @@ import ing.plexus.vpn.ui.SubscriptionMetaItem
 import ing.plexus.vpn.ui.SubscriptionQuotaUiState
 import ing.plexus.vpn.ui.SubscriptionSettingsUiState
 import ing.plexus.vpn.ui.VpnSettingsUiState
+import ing.plexus.vpn.vpn.NightSaverController
 import ing.plexus.vpn.vpn.PendingTunnelStart
 import ing.plexus.vpn.vpn.PlexusVpnService
 import ing.plexus.vpn.vpn.TunnelErrorCodes
@@ -131,6 +132,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var repository: LegacySubscriptionRepository
     private lateinit var authClient: VpnAuthClient
     private lateinit var settingsStore: VpnSettingsStore
+    private lateinit var nightSaverController: NightSaverController
     private lateinit var healthStore: JsonlEndpointHealthStore
     private lateinit var healthRepository: EndpointHealthRepository
     private lateinit var networkIdentityProvider: AndroidNetworkIdentityProvider
@@ -253,6 +255,7 @@ class MainActivity : ComponentActivity() {
             window.isNavigationBarContrastEnforced = false
         }
         settingsStore = VpnSettingsStore(applicationContext)
+        nightSaverController = NightSaverController(applicationContext, settingsStore)
         diagnosticLog = DiagnosticLog(applicationContext)
         healthStore = JsonlEndpointHealthStore(applicationContext)
         healthRepository = EndpointHealthRepository(
@@ -285,7 +288,6 @@ class MainActivity : ComponentActivity() {
         snapshot = TunnelStateBus.lastSnapshot ?: ConnectionSnapshot()
         sessionStatsBaseline = TunnelStateBus.sessionStatsBaseline
         updateSessionStats()
-        startEndpointPingLoop()
         maybeScheduleProviderBaseline()
         TunnelStateBus.sessionStatsListener = { baseline ->
             mainHandler.post {
@@ -513,6 +515,11 @@ class MainActivity : ComponentActivity() {
                 subscription?.bypassV2,
             )
             val domainBypassAtomsDisplay = domainBypassAtomsNow.map(::displayableBypassAtom)
+            val nightSaverHomeSummary = stringResource(
+                R.string.night_saver_home_summary,
+                formatClockMinute(settingsState.nightSaverStartMinute),
+                formatClockMinute(settingsState.nightSaverEndMinute),
+            )
             val settingsStrings = SettingsScreenStrings(
                 title = stringResource(R.string.settings),
                 back = stringResource(R.string.back),
@@ -561,6 +568,23 @@ class MainActivity : ComponentActivity() {
                 hardKillSwitchDisabled = stringResource(R.string.hard_kill_switch_disabled),
                 hardKillSwitchUnknown = stringResource(R.string.hard_kill_switch_unknown),
                 openSystemVpnSettings = stringResource(R.string.open_system_vpn_settings),
+                nightSaverTitle = stringResource(R.string.night_saver_title),
+                nightSaverHomeSummary = nightSaverHomeSummary,
+                enableNightSaver = stringResource(R.string.enable_night_saver),
+                nightSaverDescription = stringResource(R.string.night_saver_description),
+                nightSaverScheduleTitle = stringResource(R.string.night_saver_schedule_title),
+                nightSaverStartLabel = stringResource(R.string.night_saver_start_label),
+                nightSaverEndLabel = stringResource(R.string.night_saver_end_label),
+                nightSaverTimeDialogTitle = stringResource(R.string.night_saver_time_dialog_title),
+                nightSaverHourLabel = stringResource(R.string.night_saver_hour_label),
+                nightSaverMinuteLabel = stringResource(R.string.night_saver_minute_label),
+                nightSaverCollapsedWarning = stringResource(R.string.night_saver_collapsed_warning),
+                nightSaverTrafficLimitTitle = stringResource(R.string.night_saver_traffic_limit_title),
+                nightSaverTrafficLimitDescription = stringResource(R.string.night_saver_traffic_limit_description),
+                nightSaverAppsTitle = stringResource(R.string.night_saver_apps_title),
+                nightSaverAppsDescription = stringResource(R.string.night_saver_apps_description),
+                nightSaverSystemNote = stringResource(R.string.night_saver_system_note),
+                save = stringResource(R.string.save),
                 subscriptionTitle = stringResource(R.string.settings_subscription),
                 changeSubscription = stringResource(R.string.manage_subscription),
                 addSubscription = stringResource(R.string.import_subscription),
@@ -762,6 +786,10 @@ class MainActivity : ComponentActivity() {
                         domainBypassAtoms = domainBypassAtomsDisplay,
                         onKillSwitchEnabledChange = ::setKillSwitchEnabled,
                         onOpenSystemVpnSettings = ::openSystemVpnSettings,
+                        onNightSaverEnabledChange = ::setNightSaverEnabled,
+                        onNightSaverWindowChange = ::setNightSaverWindow,
+                        onNightSaverTrafficLimitEnabledChange = ::setNightSaverTrafficLimitEnabled,
+                        onNightSaverAppToggle = ::setNightSaverAppAllowed,
                         onDiagnosticsVerboseEnabledChange = ::setDiagnosticsVerboseEnabled,
                         onExportDiagnostics = ::exportDiagnosticsLog,
                         feedbackState = feedbackState.copy(authenticated = authSignedIn),
@@ -934,8 +962,13 @@ class MainActivity : ComponentActivity() {
             }
             }
         }
-        refreshSubscriptionIfDue()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        startEndpointPingLoop()
         startSubscriptionRefreshLoop()
+        resumeAppUpdateObservation()
     }
 
     override fun onResume() {
@@ -953,6 +986,17 @@ class MainActivity : ComponentActivity() {
         activityResumed = false
         mainHandler.removeCallbacks(sessionStatsTickRunnable)
         super.onPause()
+    }
+
+    override fun onStop() {
+        endpointPingJob?.cancel()
+        endpointPingJob = null
+        subscriptionRefreshLoopJob?.cancel()
+        subscriptionRefreshLoopJob = null
+        appUpdatePollJob?.cancel()
+        appUpdatePollJob = null
+        cancelProviderBaselineMeasurement()
+        super.onStop()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -1365,15 +1409,11 @@ class MainActivity : ComponentActivity() {
         return providerBaselineMbps.takeIf { providerBaselineNetworkKey == networkKey }
     }
 
-    /** Measures a small direct-network baseline only while the tunnel is down.
-     *  The probe is rate-limited per physical network, skipped on roaming and
-     *  discarded if a VPN appears before it completes. Starting our tunnel
-     *  cancels it so the measurement tail cannot be attributed incorrectly. */
     /** Foreground entry-RTT refresh. Probes are skipped while the tunnel is
      *  reconnecting or a speedtest is loading the path: those samples would
      *  measure queueing rather than the idle latency users compare rows by. */
     private fun startEndpointPingLoop() {
-        if (endpointPingJob != null) return
+        if (endpointPingJob?.isActive == true) return
         endpointPingJob = scope.launch {
             while (isActive) {
                 val current = subscription
@@ -1401,6 +1441,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Measures a small direct-network baseline only while the tunnel is down.
+     *  The probe is rate-limited per physical network, skipped on roaming and
+     *  discarded if a VPN appears before it completes. Starting our tunnel or
+     *  leaving the foreground cancels it so the measurement tail cannot be
+     *  attributed incorrectly or continue as unattended background traffic. */
     private fun maybeScheduleProviderBaseline() {
         val networkKey = networkIdentityProvider.currentNetworkKey()
         val now = System.currentTimeMillis()
@@ -1574,6 +1619,35 @@ class MainActivity : ComponentActivity() {
     private fun setKillSwitchEnabled(enabled: Boolean) {
         settingsStore.setKillSwitchEnabled(enabled)
         settingsState = settingsState.copy(killSwitchEnabled = enabled)
+    }
+
+    private fun setNightSaverEnabled(enabled: Boolean) {
+        settingsStore.setNightSaverEnabled(enabled)
+        settingsState = settingsState.copy(nightSaverEnabled = enabled)
+    }
+
+    private fun setNightSaverWindow(startMinute: Int, endMinute: Int) {
+        settingsStore.setNightSaverWindow(startMinute, endMinute)
+        settingsState = settingsState.copy(
+            nightSaverStartMinute = startMinute.coerceIn(0, 24 * 60 - 1),
+            nightSaverEndMinute = endMinute.coerceIn(0, 24 * 60 - 1),
+        )
+    }
+
+    private fun setNightSaverTrafficLimitEnabled(enabled: Boolean) {
+        settingsStore.setNightSaverTrafficLimitEnabled(enabled)
+        settingsState = settingsState.copy(nightSaverTrafficLimitEnabled = enabled)
+    }
+
+    private fun setNightSaverAppAllowed(packageName: String, allowed: Boolean) {
+        settingsStore.setNightSaverAllowedApp(packageName, allowed)
+        settingsState = settingsState.copy(
+            nightSaverAllowedApps = if (allowed) {
+                settingsState.nightSaverAllowedApps + packageName
+            } else {
+                settingsState.nightSaverAllowedApps - packageName
+            },
+        )
     }
 
     private fun openAccountDeletion() {
@@ -1901,6 +1975,17 @@ class MainActivity : ComponentActivity() {
             downloadBaseUrl = stored.downloadBaseUrl,
         )
 
+    private fun resumeAppUpdateObservation() {
+        if (!appUpdatesEnabled || appUpdatePollJob?.isActive == true) return
+        scope.launch {
+            val stored = withContext(Dispatchers.IO) { updateController.storedDownload() }
+            if (stored != null && stored.versionCode > BuildConfig.VERSION_CODE) {
+                if (currentAppUpdate == null) currentAppUpdate = updateFromStored(stored)
+                observeStoredUpdate(stored)
+            }
+        }
+    }
+
     private fun observeStoredUpdate(stored: AppUpdateController.StoredDownload) {
         appUpdatePollJob?.cancel()
         appUpdatePollJob = scope.launch {
@@ -2132,7 +2217,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startSubscriptionRefreshLoop() {
-        if (subscriptionRefreshLoopJob != null) return
+        if (subscriptionRefreshLoopJob?.isActive == true) return
         subscriptionRefreshLoopJob = scope.launch {
             while (isActive) {
                 delay(SubscriptionRefreshCheckIntervalMs)
@@ -2160,7 +2245,11 @@ class MainActivity : ComponentActivity() {
         if (subscription == null || refreshingSubscription) return
         refreshingSubscription = true
         scope.launch {
-            var backoffMs = 60_000L
+            var backoffMs = if (nightSaverController.activeNow()) {
+                NightTunnelFailureRefreshMinBackoffMs
+            } else {
+                TunnelFailureRefreshMinBackoffMs
+            }
             while (isActive && subscription != null && snapshot.phase == ConnectionPhase.Error) {
                 val result = withContext(Dispatchers.IO) { repository.refresh() }
                 if (result.success) {
@@ -2176,7 +2265,12 @@ class MainActivity : ComponentActivity() {
                     subscription = null
                     break
                 }
-                delay(backoffMs)
+                val sleepMs = if (nightSaverController.activeNow()) {
+                    backoffMs.coerceAtLeast(NightTunnelFailureRefreshMinBackoffMs)
+                } else {
+                    backoffMs
+                }
+                delay(sleepMs)
                 backoffMs = (backoffMs * 2).coerceAtMost(30 * 60_000L)
             }
             refreshingSubscription = false
@@ -2402,6 +2496,11 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private fun formatClockMinute(minuteOfDay: Int): String {
+        val normalized = minuteOfDay.coerceIn(0, 24 * 60 - 1)
+        return String.format(Locale.getDefault(), "%02d:%02d", normalized / 60, normalized % 60)
+    }
+
     private fun formatDuration(totalSeconds: Long): String {
         val hours = totalSeconds / 3_600L
         val minutes = (totalSeconds % 3_600L) / 60L
@@ -2436,6 +2535,8 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val StateSettingsVisible = "settings_visible"
         private const val EndpointPingRefreshMs = 30_000L
+        private const val TunnelFailureRefreshMinBackoffMs = 60_000L
+        private const val NightTunnelFailureRefreshMinBackoffMs = 300_000L
         private const val SessionStatsTickIntervalMs = 1_000L
         private const val StateSettingsPage = "settings_page"
         private const val StateSubscriptionEditorVisible = "subscription_editor_visible"

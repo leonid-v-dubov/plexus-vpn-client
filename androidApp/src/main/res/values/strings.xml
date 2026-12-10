@@ -274,4 +274,21 @@
     <string name="feedback_screenshots_description">Attach up to 5 screenshots. They are sent only with this feedback message.</string>
     <string name="feedback_add_screenshots">Add screenshots</string>
     <string name="feedback_remove_screenshot">Remove screenshot</string>
+    <string name="night_saver_title">Night battery saver</string>
+    <string name="night_saver_home_summary">%1$s–%2$s while locked</string>
+    <string name="enable_night_saver">Enable night mode</string>
+    <string name="night_saver_description">Inside the selected window, when the screen is off or the device is locked, update checks pause, tunnel probes run less often and background traffic can be limited.</string>
+    <string name="night_saver_schedule_title">Night window</string>
+    <string name="night_saver_start_label">Start</string>
+    <string name="night_saver_end_label">End</string>
+    <string name="night_saver_time_dialog_title">Edit time</string>
+    <string name="night_saver_hour_label">Hour</string>
+    <string name="night_saver_minute_label">Minute</string>
+    <string name="night_saver_collapsed_warning">Start and end are the same, so night mode will not activate.</string>
+    <string name="night_saver_traffic_limit_title">Limit background traffic</string>
+    <string name="night_saver_traffic_limit_description">During night mode, apps shown outside the allowed list cannot pass traffic through the tunnel. Split tunneling is temporarily overridden so the restriction can work.</string>
+    <string name="night_saver_apps_title">Allowed apps</string>
+    <string name="night_saver_apps_description">Messengers are preselected. Checked apps keep network access in night mode.</string>
+    <string name="night_saver_system_note">Push delivery and core Android connectivity stay allowed; otherwise messenger notifications could not wake the device. Apps and components that Android does not expose in this list are not restricted.</string>
+    <string name="save">Save</string>
 </resources>

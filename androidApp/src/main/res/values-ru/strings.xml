@@ -278,4 +278,21 @@
     <string name="feedback_screenshots_description">Можно приложить до 5 скриншотов. Они отправляются только вместе с этим отзывом.</string>
     <string name="feedback_add_screenshots">Добавить скриншоты</string>
     <string name="feedback_remove_screenshot">Убрать скриншот</string>
+    <string name="night_saver_title">Ночная экономия батареи</string>
+    <string name="night_saver_home_summary">%1$s–%2$s при блокировке</string>
+    <string name="enable_night_saver">Включить ночной режим</string>
+    <string name="night_saver_description">В выбранном окне, когда экран выключен или устройство заблокировано, проверки обновлений приостанавливаются, проверки туннеля выполняются реже, а фоновый трафик можно ограничить.</string>
+    <string name="night_saver_schedule_title">Ночное окно</string>
+    <string name="night_saver_start_label">Начало</string>
+    <string name="night_saver_end_label">Конец</string>
+    <string name="night_saver_time_dialog_title">Изменить время</string>
+    <string name="night_saver_hour_label">Час</string>
+    <string name="night_saver_minute_label">Минуты</string>
+    <string name="night_saver_collapsed_warning">Время начала и конца совпадает, поэтому ночной режим не активируется.</string>
+    <string name="night_saver_traffic_limit_title">Ограничивать фоновый трафик</string>
+    <string name="night_saver_traffic_limit_description">В ночном режиме показанные приложения вне разрешённого списка не смогут передавать трафик через туннель. Раздельное туннелирование временно переопределяется, чтобы ограничение работало.</string>
+    <string name="night_saver_apps_title">Разрешённые приложения</string>
+    <string name="night_saver_apps_description">Мессенджеры выбраны по умолчанию. Отмеченные приложения сохраняют доступ к сети в ночном режиме.</string>
+    <string name="night_saver_system_note">Push-доставка и базовые сетевые функции Android остаются разрешёнными, иначе уведомления мессенджеров не смогут будить устройство. Приложения и компоненты, которые Android не показывает в этом списке, не ограничиваются.</string>
+    <string name="save">Сохранить</string>
 </resources>

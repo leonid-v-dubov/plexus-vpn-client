@@ -3,8 +3,10 @@ package ing.plexus.vpn.vpn
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
@@ -15,6 +17,7 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
+import androidx.core.content.ContextCompat
 import ing.plexus.vpn.diagnostics.DiagnosticLog
 import ing.plexus.vpn.update.AppUpdateController
 import ing.plexus.vpn.update.AppUpdateNotifier
@@ -74,6 +77,7 @@ class PlexusVpnService : VpnService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var updateCheckJob: kotlinx.coroutines.Job? = null
     private lateinit var settingsStore: VpnSettingsStore
+    private lateinit var nightSaverController: NightSaverController
     private lateinit var healthRepository: EndpointHealthRepository
     private lateinit var networkIdentityProvider: AndroidNetworkIdentityProvider
     private lateinit var installationIdentityStore: InstallationIdentityStore
@@ -81,6 +85,14 @@ class PlexusVpnService : VpnService() {
     private val primaryTransportProber = PrimaryTransportProber()
     private var connectJob: Job? = null
     private var splitTunnelSettingsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    private var nightSaverSettingsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    @Volatile private var appliedNightSaverActive = false
+    @Volatile private var cachedNightBlockedProcessUids: Set<Int>? = null
+    private val nightSaverEnvironmentReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            scheduleRestartIfNightSaverStateChanged()
+        }
+    }
     private val splitTunnelRestartRunnable = Runnable {
         if (tunnel != null) {
             forceInterfaceRebuild = true
@@ -104,6 +116,7 @@ class PlexusVpnService : VpnService() {
         super.onCreate()
         socketProtector = { socket -> protect(socket) }
         settingsStore = VpnSettingsStore(applicationContext)
+        nightSaverController = NightSaverController(applicationContext, settingsStore)
         healthRepository = EndpointHealthRepository(
             JsonlEndpointHealthStore(applicationContext),
             nowEpochSeconds = { System.currentTimeMillis() / 1000L },
@@ -111,6 +124,17 @@ class PlexusVpnService : VpnService() {
         networkIdentityProvider = AndroidNetworkIdentityProvider(applicationContext)
         installationIdentityStore = InstallationIdentityStore(applicationContext)
         splitTunnelSettingsListener = settingsStore.registerSplitTunnelChangeListener(::scheduleSplitTunnelRestart)
+        nightSaverSettingsListener = settingsStore.registerNightSaverChangeListener(::scheduleNightSaverSettingsRestart)
+        ContextCompat.registerReceiver(
+            this,
+            nightSaverEnvironmentReceiver,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_USER_PRESENT)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -124,6 +148,8 @@ class PlexusVpnService : VpnService() {
     override fun onDestroy() {
         mainHandler.removeCallbacks(splitTunnelRestartRunnable)
         splitTunnelSettingsListener?.let(settingsStore::unregisterSplitTunnelChangeListener)
+        nightSaverSettingsListener?.let(settingsStore::unregisterPreferenceChangeListener)
+        runCatching { unregisterReceiver(nightSaverEnvironmentReceiver) }
         generation++
         connectJob?.cancel()
         serviceScope.cancel()
@@ -292,7 +318,8 @@ class PlexusVpnService : VpnService() {
             val since = reserveSinceMs ?: return null
             val now = SystemClock.elapsedRealtime()
             if (now - since < ReserveMinimumDwellMs || now < recoverySuppressedUntilMs) return null
-            if (now - lastRecoveryProbeAtMs < RecoveryProbeIntervalMs) return null
+            val probeIntervalMs = if (nightSaverController.activeNow()) NightRecoveryProbeIntervalMs else RecoveryProbeIntervalMs
+            if (now - lastRecoveryProbeAtMs < probeIntervalMs) return null
             lastRecoveryProbeAtMs = now
             val primaries = TransportFailoverPolicy.recoveryPrimaries(request.endpoints, endpoint)
                 .take(RecoveryProbeEndpointLimit)
@@ -384,20 +411,29 @@ class PlexusVpnService : VpnService() {
             // per day. The interval stretches once the tunnel proves stable and
             // contracts back on any failure, keeping failure detection fast at
             // the cost of steady-state probe volume.
-            val intervalMs = if (consecutiveSuccesses >= MonitorSteadyAfterSuccesses) {
+            val nightSaverActive = nightSaverController.activeNow()
+            val intervalMs = if (nightSaverActive) {
+                if (consecutiveSuccesses >= MonitorSteadyAfterSuccesses) NightMonitorSteadyIntervalMs else NightMonitorIntervalMs
+            } else if (consecutiveSuccesses >= MonitorSteadyAfterSuccesses) {
                 MonitorSteadyIntervalMs
             } else {
                 MonitorIntervalMs
             }
-            delay(intervalMs)
+            val boundaryMs = nightSaverController.millisUntilScheduleBoundary()
+            delay(if (boundaryMs == null) intervalMs else minOf(intervalMs, boundaryMs))
             if (startGeneration != generation) return
+            val nightSaverNow = nightSaverController.activeNow()
+            if (nightSaverNow != appliedNightSaverActive) {
+                scheduleSplitTunnelRestart()
+                return
+            }
             // The monitor loop is the one reliably alive context on
             // long-running tunnels, and the machine hosts are reachable
             // exactly while the tunnel is up. The shared rate limiter in the
             // controller paces the actual network fetches, so attempting the
             // check every iteration is close to free; fire-and-forget on the
             // service scope so update detection never delays health probing.
-            if (BuildConfig.FLAVOR == "full") {
+            if (!nightSaverNow && BuildConfig.FLAVOR == "full") {
                 val controller = AppUpdateController(applicationContext)
                 val notifier = AppUpdateNotifier(applicationContext)
                 val supportedAbis = android.os.Build.SUPPORTED_ABIS.toList()
@@ -631,8 +667,36 @@ class PlexusVpnService : VpnService() {
 
     private fun applySplitTunneling(builder: Builder) {
         if (!settingsStore.splitTunnelEnabled()) return
+        // While the night restriction is active the tunnel must capture the
+        // disallowed apps before xray can blackhole them. Split-tunnel
+        // exclusions therefore apply again only after the normal daytime
+        // policy is restored.
+        if (nightSaverController.activeNow() && settingsStore.nightSaverTrafficLimitEnabled()) return
         settingsStore.splitTunnelExclusions().forEach { packageName ->
             runCatching { builder.addDisallowedApplication(packageName) }
+        }
+    }
+
+    private fun scheduleNightSaverSettingsRestart() {
+        cachedNightBlockedProcessUids = null
+        if (tunnel == null) return
+        if (appliedNightSaverActive || nightSaverController.activeNow()) scheduleSplitTunnelRestart()
+    }
+
+    private fun scheduleRestartIfNightSaverStateChanged() {
+        if (tunnel == null) return
+        if (nightSaverController.activeNow() != appliedNightSaverActive) scheduleSplitTunnelRestart()
+    }
+
+    private fun currentNightBlockedProcessUids(): Set<Int> {
+        val active = nightSaverController.activeNow()
+        appliedNightSaverActive = active
+        if (!active) {
+            cachedNightBlockedProcessUids = null
+            return emptySet()
+        }
+        return cachedNightBlockedProcessUids ?: nightSaverController.blockedProcessUids().also {
+            cachedNightBlockedProcessUids = it
         }
     }
 
@@ -756,7 +820,11 @@ class PlexusVpnService : VpnService() {
             val reusedBlackhole = settingsStore.killSwitchEnabled() && tunnel != null
             val first = runCatching {
                 val established = establishInterface()
-                val compiled = XrayConfigCompiler.androidTunConfig(clientConfig, established.fd)
+                val compiled = XrayConfigCompiler.androidTunConfig(
+                    clientConfig,
+                    established.fd,
+                    blockedProcessUids = currentNightBlockedProcessUids(),
+                )
                 engine.start(EngineStartRequest(compiled) { fd -> protect(fd) })
             }
             if (first.isSuccess) return StageResult(true)
@@ -765,7 +833,11 @@ class PlexusVpnService : VpnService() {
             closeTunnel()
             val second = runCatching {
                 val established = establishInterface()
-                val compiled = XrayConfigCompiler.androidTunConfig(clientConfig, established.fd)
+                val compiled = XrayConfigCompiler.androidTunConfig(
+                    clientConfig,
+                    established.fd,
+                    blockedProcessUids = currentNightBlockedProcessUids(),
+                )
                 engine.start(EngineStartRequest(compiled) { fd -> protect(fd) })
             }
             return if (second.isSuccess) {
@@ -864,12 +936,15 @@ class PlexusVpnService : VpnService() {
         private const val SplitTunnelRestartDebounceMs = 750L
         private const val MonitorIntervalMs = 15_000L
         private const val MonitorSteadyIntervalMs = 60_000L
+        private const val NightMonitorIntervalMs = 120_000L
+        private const val NightMonitorSteadyIntervalMs = 300_000L
         private const val MonitorSteadyAfterSuccesses = 4
         private const val MonitorProbeTimeoutMs = 5_000L
         private const val PassiveTrafficThresholdBytes = 32_768L
         private const val TunnelIpv4Address = "10.0.0.2"
         private const val ReserveMinimumDwellMs = 120_000L
         private const val RecoveryProbeIntervalMs = 60_000L
+        private const val NightRecoveryProbeIntervalMs = 600_000L
         private const val RecoveryProbeTimeoutMs = 6_000L
         private const val RecoveryProbeEndpointLimit = 3
         private const val RequiredRecoverySuccesses = 3
