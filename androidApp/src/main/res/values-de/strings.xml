@@ -285,7 +285,7 @@
     <string name="night_saver_hour_label">Stunde</string>
     <string name="night_saver_minute_label">Minute</string>
     <string name="night_saver_collapsed_warning">Beginn und Ende sind gleich, daher wird der Nachtmodus nicht aktiviert.</string>
-    <string name="night_saver_traffic_limit_title">Hintergrundverkehr begrenzen</string>
+    <string name="night_saver_traffic_limit_title">Hintergrundverkehr begrenzen (experimentell)</string>
     <string name="night_saver_traffic_limit_description">Im Nachtmodus können angezeigte Apps außerhalb der erlaubten Liste keinen Verkehr durch den Tunnel senden. Split-Tunneling wird dafür vorübergehend außer Kraft gesetzt.</string>
     <string name="night_saver_apps_title">Erlaubte Apps</string>
     <string name="night_saver_apps_description">Messenger sind vorausgewählt. Markierte Apps behalten im Nachtmodus Netzwerkzugriff.</string>

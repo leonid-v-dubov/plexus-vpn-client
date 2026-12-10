@@ -289,7 +289,7 @@
     <string name="night_saver_hour_label">Час</string>
     <string name="night_saver_minute_label">Минуты</string>
     <string name="night_saver_collapsed_warning">Время начала и конца совпадает, поэтому ночной режим не активируется.</string>
-    <string name="night_saver_traffic_limit_title">Ограничивать фоновый трафик</string>
+    <string name="night_saver_traffic_limit_title">Ограничивать фоновый трафик (экспериментально)</string>
     <string name="night_saver_traffic_limit_description">В ночном режиме показанные приложения вне разрешённого списка не смогут передавать трафик через туннель. Раздельное туннелирование временно переопределяется, чтобы ограничение работало.</string>
     <string name="night_saver_apps_title">Разрешённые приложения</string>
     <string name="night_saver_apps_description">Мессенджеры выбраны по умолчанию. Отмеченные приложения сохраняют доступ к сети в ночном режиме.</string>

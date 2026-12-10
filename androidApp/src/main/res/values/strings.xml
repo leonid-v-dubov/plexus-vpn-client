@@ -285,7 +285,7 @@
     <string name="night_saver_hour_label">Hour</string>
     <string name="night_saver_minute_label">Minute</string>
     <string name="night_saver_collapsed_warning">Start and end are the same, so night mode will not activate.</string>
-    <string name="night_saver_traffic_limit_title">Limit background traffic</string>
+    <string name="night_saver_traffic_limit_title">Limit background traffic (experimental)</string>
     <string name="night_saver_traffic_limit_description">During night mode, apps shown outside the allowed list cannot pass traffic through the tunnel. Split tunneling is temporarily overridden so the restriction can work.</string>
     <string name="night_saver_apps_title">Allowed apps</string>
     <string name="night_saver_apps_description">Messengers are preselected. Checked apps keep network access in night mode.</string>
