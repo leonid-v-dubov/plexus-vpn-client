@@ -38,3 +38,20 @@ Without the property the official `libXray.aar` is used.
 an in-memory TUN through it, ICMP-ping a target. Configs are JSON files kept
 outside the repository; the AWG endpoint placeholder `__SHIM_ENDPOINT__` is
 replaced with the live shim port.
+
+## Mobile API
+
+- `turnvkmobile.Start(configJSON, SocketProtector, CredentialSource, EventListener)`
+  starts the shim on `127.0.0.1:<LocalPort()>`. Every socket that leaves the
+  device (TURN base connection over UDP, TCP or TLS) is handed to
+  `SocketProtector.protect(fd)` before use; a refusal aborts that attempt.
+  `CredentialSource.credentials()` returns harvest JSON
+  (`{"username","credential"}`) for every allocation and rotation.
+  `EventListener.onEvent(kind, slot, generation, established, total)` gets
+  `established` / `died` / `rotated` / `rotation_failed`. Any callback may
+  be null; `startShim(json)` is the callback-free self-test variant.
+- `awgmobile.startTunnel(tunFd, configJSON, SocketProtector)` runs AWG on a
+  detached VpnService descriptor. The protector may be null only for a
+  loopback endpoint (the shim). `rebind()` recreates and re-protects the UDP
+  sockets after a network change; `stats()` returns
+  `{"rx_bytes","tx_bytes","last_handshake_sec"}` and never key material.

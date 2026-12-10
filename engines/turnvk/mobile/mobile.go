@@ -1,8 +1,10 @@
 // Package turnvkmobile is the gomobile-facing surface of the vkturn shim.
 //
-// Spike scope: a static credential and a JSON config passed in memory. Socket
-// protection, credential-provider callbacks and event delivery are added by
-// the mobile API surface work; nothing here logs credential material.
+// The app supplies three callbacks: SocketProtector keeps every socket that
+// leaves the device outside the VPN interface, CredentialSource hands out
+// fresh TURN credentials for each allocation (harvest lives in the app), and
+// EventListener receives lifecycle metadata. Configuration and credentials
+// travel in memory as JSON; nothing here logs credential material.
 package turnvkmobile
 
 import (
@@ -15,12 +17,32 @@ import (
 	"net"
 	"os"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/leonid-v-dubov/plexus-vpn-client/engines/turnvk/internal/client"
 )
 
-// ShimConfig is the JSON shape accepted by StartShim.
+// SocketProtector excludes a socket from the VPN interface, typically via
+// VpnService.protect(fd). It must return false when protection failed.
+type SocketProtector interface {
+	Protect(fd int) bool
+}
+
+// CredentialSource returns a TURN credential as JSON, either the harvest
+// shape {"username","credential"} or {"user","pass"}. It is called for every
+// new allocation, including rotations, and may block while re-harvesting.
+type CredentialSource interface {
+	Credentials() (string, error)
+}
+
+// EventListener receives stream lifecycle metadata. Kind is one of
+// "established", "died", "rotated", "rotation_failed".
+type EventListener interface {
+	OnEvent(kind string, slot int, generation int, established int, total int)
+}
+
+// ShimConfig is the JSON shape accepted by Start.
 type ShimConfig struct {
 	TURNServer string `json:"turn"`
 	Username   string `json:"user"`
@@ -30,6 +52,7 @@ type ShimConfig struct {
 	Streams    int    `json:"streams"`
 	UseTLS     bool   `json:"turn_tls"`
 	UseTCP     bool   `json:"turn_tcp"`
+	TURNSNI    string `json:"turn_sni"`
 	// DebugLog routes engine lifecycle logs (relay addresses, pool health;
 	// never credentials) to stderr, which gomobile forwards to logcat.
 	DebugLog bool `json:"debug_log"`
@@ -38,46 +61,147 @@ type ShimConfig struct {
 // Shim is a running local UDP shim bound to 127.0.0.1.
 type Shim struct {
 	shim *client.Shim
+	done chan struct{}
 }
 
-// StartShim starts a shim from a JSON ShimConfig and returns once the local
-// listener is bound; streams are established asynchronously.
+// StartShim starts a shim without callbacks (static credential, unprotected
+// sockets). It is meant for self-tests run while no VPN is active.
 func StartShim(configJSON string) (*Shim, error) {
+	return Start(configJSON, nil, nil, nil)
+}
+
+// Start starts a shim and returns once the local listener is bound; streams
+// are established asynchronously. Any callback may be nil.
+func Start(configJSON string, protector SocketProtector, credentials CredentialSource, events EventListener) (*Shim, error) {
 	var cfg ShimConfig
 	if err := json.Unmarshal([]byte(configJSON), &cfg); err != nil {
 		return nil, fmt.Errorf("parse shim config: %w", err)
 	}
-	if cfg.TURNServer == "" || cfg.Username == "" || cfg.Password == "" || cfg.Secret == "" || cfg.Peer == "" {
-		return nil, errors.New("shim config requires turn, user, pass, secret and peer")
+	if cfg.TURNServer == "" || cfg.Secret == "" || cfg.Peer == "" {
+		return nil, errors.New("shim config requires turn, secret and peer")
+	}
+	if credentials == nil && (cfg.Username == "" || cfg.Password == "") {
+		return nil, errors.New("shim config requires user and pass without a credential source")
 	}
 	serverAddr, err := net.ResolveUDPAddr("udp", cfg.Peer)
 	if err != nil {
 		return nil, fmt.Errorf("resolve peer: %w", err)
 	}
+	if cfg.Streams <= 0 {
+		cfg.Streams = 2
+	}
 	logger := log.New(io.Discard, "", 0)
 	if cfg.DebugLog {
 		logger = log.New(os.Stderr, "turnvk ", log.Lmicroseconds)
 	}
-	if cfg.Streams <= 0 {
-		cfg.Streams = 2
+	clientCfg := client.Config{
+		TURNServer:     strings.TrimPrefix(cfg.TURNServer, "turn:"),
+		Username:       cfg.Username,
+		Password:       cfg.Password,
+		Secret:         cfg.Secret,
+		ServerAddr:     serverAddr,
+		ListenAddr:     &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)},
+		StreamCount:    cfg.Streams,
+		UseTLS:         cfg.UseTLS,
+		UseTCP:         cfg.UseTCP,
+		TURNServerName: cfg.TURNSNI,
+		TURNTimeout:    15 * time.Second,
+		Logger:         logger,
 	}
-	shim, err := client.StartShim(context.Background(), client.Config{
-		TURNServer:  strings.TrimPrefix(cfg.TURNServer, "turn:"),
-		Username:    cfg.Username,
-		Password:    cfg.Password,
-		Secret:      cfg.Secret,
-		ServerAddr:  serverAddr,
-		ListenAddr:  &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)},
-		StreamCount: cfg.Streams,
-		UseTLS:      cfg.UseTLS,
-		UseTCP:      cfg.UseTCP,
-		TURNTimeout: 15 * time.Second,
-		Logger:      logger,
-	})
+	if protector != nil {
+		clientCfg.SocketControl = protectControl(protector)
+	}
+	if credentials != nil {
+		clientCfg.CredentialProvider = credentialAdapter{source: credentials}
+	}
+	var eventCh chan client.ShimEvent
+	if events != nil {
+		eventCh = make(chan client.ShimEvent, 32)
+		clientCfg.Events = eventCh
+	}
+	shim, err := client.StartShim(context.Background(), clientCfg)
 	if err != nil {
 		return nil, err
 	}
-	return &Shim{shim: shim}, nil
+	s := &Shim{shim: shim, done: make(chan struct{})}
+	if events != nil {
+		go s.forwardEvents(eventCh, events)
+	} else {
+		close(s.done)
+	}
+	return s, nil
+}
+
+func protectControl(protector SocketProtector) func(network, address string, c syscall.RawConn) error {
+	return func(network, address string, c syscall.RawConn) error {
+		protected := false
+		if err := c.Control(func(fd uintptr) { protected = protector.Protect(int(fd)) }); err != nil {
+			return err
+		}
+		if !protected {
+			return fmt.Errorf("socket protection refused for %s", network)
+		}
+		return nil
+	}
+}
+
+type credentialAdapter struct {
+	source CredentialSource
+}
+
+func (a credentialAdapter) Credentials(context.Context) (client.Credential, error) {
+	raw, err := a.source.Credentials()
+	if err != nil {
+		return client.Credential{}, err
+	}
+	return parseCredential(raw)
+}
+
+func parseCredential(raw string) (client.Credential, error) {
+	var c struct {
+		Username   string `json:"username"`
+		Credential string `json:"credential"`
+		User       string `json:"user"`
+		Pass       string `json:"pass"`
+	}
+	if err := json.Unmarshal([]byte(raw), &c); err != nil {
+		return client.Credential{}, fmt.Errorf("parse credential: %w", err)
+	}
+	cred := client.Credential{Username: c.Username, Password: c.Credential}
+	if cred.Username == "" {
+		cred = client.Credential{Username: c.User, Password: c.Pass}
+	}
+	if cred.Username == "" || cred.Password == "" {
+		return client.Credential{}, errors.New("credential requires username and password")
+	}
+	return cred, nil
+}
+
+func (s *Shim) forwardEvents(ch <-chan client.ShimEvent, listener EventListener) {
+	defer close(s.done)
+	for {
+		select {
+		case ev := <-ch:
+			health := s.shim.PoolHealth()
+			listener.OnEvent(eventKind(ev.Type), ev.Slot, ev.Generation, health.Established, health.Total)
+		case <-s.shim.Done():
+			return
+		}
+	}
+}
+
+func eventKind(t client.ShimEventType) string {
+	switch t {
+	case client.ShimEventStreamEstablished:
+		return "established"
+	case client.ShimEventStreamDied:
+		return "died"
+	case client.ShimEventRotationCutover:
+		return "rotated"
+	case client.ShimEventRotationFailed:
+		return "rotation_failed"
+	}
+	return "unknown"
 }
 
 // LocalPort is the 127.0.0.1 UDP port the tunnel endpoint should target.
@@ -108,8 +232,9 @@ func (s *Shim) WaitEstablished(timeoutMs int) bool {
 	return s.Established() > 0
 }
 
-// Stop closes the shim and waits for its goroutines.
+// Stop closes the shim and waits for its goroutines, including event delivery.
 func (s *Shim) Stop() {
 	s.shim.Close()
 	s.shim.Wait()
+	<-s.done
 }

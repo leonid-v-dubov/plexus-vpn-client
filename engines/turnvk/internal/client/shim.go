@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"sync"
+	"syscall"
 	"sync/atomic"
 	"time"
 
@@ -75,6 +76,12 @@ type Config struct {
 	// Events optionally receives lifecycle/rotation notifications. Events are
 	// metadata only and are dropped rather than blocking the media path.
 	Events chan<- ShimEvent
+
+	// SocketControl, when set, runs on every socket that leaves the device
+	// (the TURN control/media base connection) before it is used. Mobile
+	// callers protect the socket from the VPN interface here; an error aborts
+	// the connection attempt instead of risking a routing loop.
+	SocketControl func(network, address string, c syscall.RawConn) error
 
 	Certificate tls.Certificate
 	Logger      *log.Logger
@@ -618,7 +625,7 @@ func (s *Shim) allocateTURN(credential Credential) (net.PacketConn, *turn.Client
 	tctx, cancel := context.WithTimeout(s.ctx, s.cfg.TURNTimeout)
 	defer cancel()
 
-	base, err := openTURNBaseConn(s.ctx, s.cfg.TURNServer, s.cfg.UseTLS, s.cfg.UseTCP, s.cfg.TURNServerName)
+	base, err := openTURNBaseConn(s.ctx, s.cfg.TURNServer, s.cfg.UseTLS, s.cfg.UseTCP, s.cfg.TURNServerName, s.cfg.SocketControl)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -652,10 +659,11 @@ func (s *Shim) allocateTURN(credential Credential) (net.PacketConn, *turn.Client
 	return base, client, relay, nil
 }
 
-func openTURNBaseConn(ctx context.Context, server string, useTLS, useTCP bool, serverName string) (net.PacketConn, error) {
+func openTURNBaseConn(ctx context.Context, server string, useTLS, useTCP bool, serverName string, control func(network, address string, c syscall.RawConn) error) (net.PacketConn, error) {
+	netDialer := &net.Dialer{Timeout: defaultDialTimeout, Control: control}
 	if useTLS {
 		dialer := &tls.Dialer{
-			NetDialer: &net.Dialer{Timeout: defaultDialTimeout},
+			NetDialer: netDialer,
 			Config:    &tls.Config{MinVersion: tls.VersionTLS12, ServerName: serverName},
 		}
 		conn, err := dialer.DialContext(ctx, "tcp", server)
@@ -665,17 +673,13 @@ func openTURNBaseConn(ctx context.Context, server string, useTLS, useTCP bool, s
 		return turn.NewSTUNConn(conn), nil
 	}
 	if useTCP {
-		conn, err := (&net.Dialer{Timeout: defaultDialTimeout}).DialContext(ctx, "tcp", server)
+		conn, err := netDialer.DialContext(ctx, "tcp", server)
 		if err != nil {
 			return nil, fmt.Errorf("dial tcp turn: %w", err)
 		}
 		return turn.NewSTUNConn(conn), nil
 	}
-	conn, err := net.ListenUDP("udp", nil)
-	if err != nil {
-		return nil, err
-	}
-	return conn, nil
+	return (&net.ListenConfig{Control: control}).ListenPacket(ctx, "udp", ":0")
 }
 
 type probeEcho struct {
