@@ -430,12 +430,23 @@ class MainActivity : ComponentActivity() {
             } else {
                 monthlyQuotaText
             }
+            val quotaProgress = if (usedBytes != null && totalBytes != null && totalBytes > 0L) {
+                (usedBytes.toDouble() / totalBytes.toDouble()).toFloat().coerceIn(0f, 1f)
+            } else if (usedBytes != null && totalBytes == null) {
+                0f
+            } else {
+                null
+            }
+            val quotaExpiresText = currentSubscription?.quota?.expiresAtEpochSeconds?.let { expiresAt ->
+                stringResource(R.string.quota_valid_until, formatDateEpochSeconds(expiresAt))
+            }
             val strings = ConnectScreenStrings(
                 appName = stringResource(R.string.app_name),
                 settings = stringResource(R.string.settings),
                 close = stringResource(R.string.close),
                 connect = stringResource(R.string.connect),
                 connecting = stringResource(R.string.connecting),
+                connectingTo = stringResource(R.string.connecting_to),
                 connected = stringResource(R.string.connected),
                 degraded = stringResource(R.string.degraded),
                 stop = stringResource(R.string.stop),
@@ -641,12 +652,6 @@ class MainActivity : ComponentActivity() {
                 enabled = stringResource(R.string.enabled),
                 disabled = stringResource(R.string.disabled),
             )
-            val endpointCount = currentSubscription?.endpoints?.size ?: 0
-            val endpointCountText = resources.getQuantityString(
-                R.plurals.endpoint_count,
-                endpointCount,
-                endpointCount,
-            )
             val subscriptionTitleText = currentSubscription?.profileTitle
                 ?: currentSubscription?.let { fallbackProfileTitle }
             val subscriptionSettingsState = SubscriptionSettingsUiState(
@@ -655,9 +660,8 @@ class MainActivity : ComponentActivity() {
                 summary = if (currentSubscription == null) {
                     stringResource(R.string.no_subscription)
                 } else {
-                    listOfNotNull(subscriptionTitleText, endpointCountText).joinToString(" · ")
+                    ""
                 },
-                endpointCountText = endpointCountText.takeIf { currentSubscription != null },
                 quota = if (currentSubscription == null || usedBytes == null) {
                     null
                 } else {
@@ -828,6 +832,8 @@ class MainActivity : ComponentActivity() {
                         refreshingSubscription = refreshingSubscription,
                         profileTitle = currentSubscription?.profileTitle ?: currentSubscription?.let { fallbackProfileTitle },
                         quotaText = quotaText,
+                        quotaProgress = quotaProgress,
+                        quotaExpiresText = quotaExpiresText,
                         refreshNotice = refreshReason?.let { String.format(refreshFailedTemplate, it) },
                         connectGlyph = connectGlyph,
                         activeFeatureText = activeFeatureText,
@@ -2554,6 +2560,10 @@ class MainActivity : ComponentActivity() {
 
     private fun formatEpochSeconds(epochSeconds: Long): String =
         DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT, Locale.getDefault())
+            .format(Date(epochSeconds * 1000L))
+
+    private fun formatDateEpochSeconds(epochSeconds: Long): String =
+        DateFormat.getDateInstance(DateFormat.SHORT, Locale.getDefault())
             .format(Date(epochSeconds * 1000L))
 
     private fun formatBytes(bytes: Long): String {

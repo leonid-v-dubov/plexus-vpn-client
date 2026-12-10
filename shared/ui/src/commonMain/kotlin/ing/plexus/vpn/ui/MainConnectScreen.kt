@@ -56,6 +56,8 @@ fun MainConnectScreen(
     refreshingSubscription: Boolean,
     profileTitle: String?,
     quotaText: String,
+    quotaProgress: Float?,
+    quotaExpiresText: String?,
     refreshNotice: String?,
     connectGlyph: Painter,
     activeFeatureText: String?,
@@ -93,15 +95,17 @@ fun MainConnectScreen(
         ConnectionPhase.Connecting, ConnectionPhase.Reconnecting, ConnectionPhase.Selecting -> strings.connecting
         else -> strings.connect
     }
-    val status = when (snapshot.phase) {
+    val heroStatus = when (snapshot.phase) {
         ConnectionPhase.Connected -> strings.connected
         ConnectionPhase.Degraded -> strings.degraded
-        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting, ConnectionPhase.Selecting -> strings.connecting
+        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting, ConnectionPhase.Selecting -> strings.connectingTo
         ConnectionPhase.Error -> strings.connectionFailed
         else -> strings.disconnected
     }
-    val showConnectionStatus = snapshot.phase != ConnectionPhase.Connected
-    val showButtonLabel = showConnectionStatus && buttonLabel != strings.connect
+    val heroDetail = when (snapshot.phase) {
+        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting, ConnectionPhase.Selecting -> ""
+        else -> snapshot.detail.orEmpty()
+    }
     val connectEnabled = selectedEndpoint != null && selectedEndpoint.protocol != TransportProtocol.Unsupported
     var speedTestTarget by remember { mutableStateOf<String?>(null) }
     Box(
@@ -148,25 +152,15 @@ fun MainConnectScreen(
             ConnectButton(
                 phase = snapshot.phase,
                 label = buttonLabel,
-                accessibilityLabel = "$status. $buttonLabel",
+                accessibilityLabel = "$heroStatus. $buttonLabel",
                 glyph = connectGlyph,
                 onClick = onConnectClick,
                 enabled = connectEnabled,
-                showLabel = showButtonLabel,
+                showLabel = false,
                 modifier = Modifier.padding(top = 22.dp),
             )
-            if (showConnectionStatus) {
-                Text(
-                    text = status,
-                    modifier = Modifier.padding(top = 8.dp),
-                    color = colors.textPrimary,
-                    fontSize = PlexusTypography.Headline.fontSize,
-                    lineHeight = PlexusTypography.Headline.lineHeight,
-                    fontWeight = PlexusTypography.Headline.fontWeight,
-                )
-            }
             Row(
-                modifier = Modifier.padding(top = if (showConnectionStatus) 4.dp else 10.dp),
+                modifier = Modifier.padding(top = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
@@ -176,14 +170,16 @@ fun MainConnectScreen(
                     }
                 }
                 Text(
-                    text = shownEndpoint?.title ?: strings.noSubscription,
+                    text = if (shownEndpoint != null) heroStatus else strings.noSubscription,
                     color = colors.textMuted,
                     fontSize = PlexusTypography.BodySmall.fontSize,
                     lineHeight = PlexusTypography.BodySmall.lineHeight,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Text(
-                text = snapshot.detail.orEmpty(),
+                text = heroDetail,
                 modifier = Modifier
                     .padding(top = 4.dp)
                     .heightIn(min = 18.dp),
@@ -193,39 +189,37 @@ fun MainConnectScreen(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (!activeFeatureText.isNullOrBlank()) {
-                Surface(
-                    modifier = Modifier.padding(top = 10.dp),
-                    shape = RoundedCornerShape(PlexusRadius.Pill),
-                    color = colors.surfaceRaised,
-                    border = BorderStroke(1.dp, colors.accentBrand.copy(alpha = 0.55f)),
-                ) {
-                    Text(
-                        text = activeFeatureText,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        color = colors.textMuted,
-                        fontSize = PlexusTypography.Caption.fontSize,
-                        lineHeight = PlexusTypography.Caption.lineHeight,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 2,
-                    )
+            Box(
+                modifier = Modifier
+                    .height(33.dp)
+                    .padding(top = 10.dp),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                if (!activeFeatureText.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(PlexusRadius.Pill),
+                        color = colors.surfaceRaised,
+                        border = BorderStroke(1.dp, colors.accentBrand.copy(alpha = 0.55f)),
+                    ) {
+                        Text(
+                            text = activeFeatureText,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            color = colors.textMuted,
+                            fontSize = PlexusTypography.Caption.fontSize,
+                            lineHeight = PlexusTypography.Caption.lineHeight,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
 
-            if (appUpdateState != null) {
-                AppUpdateCard(
-                    state = appUpdateState,
-                    strings = appUpdateStrings,
-                    onPrimaryClick = onAppUpdatePrimaryClick,
-                    onCancelClick = onAppUpdateCancelClick,
-                    modifier = Modifier.padding(top = 20.dp),
-                )
-            }
 
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = if (appUpdateState == null) 20.dp else 12.dp, bottom = 24.dp),
+                    .padding(top = 20.dp, bottom = 24.dp),
                 shape = RoundedCornerShape(PlexusRadius.Card),
                 color = colors.surface,
                 border = BorderStroke(1.dp, colors.border),
@@ -301,12 +295,57 @@ fun MainConnectScreen(
                         }
                     }
                     if (hasSubscription) {
-                        Text(
-                            text = listOfNotNull(profileTitle, quotaText).joinToString(" · "),
-                            color = colors.textMuted,
-                            fontSize = PlexusTypography.Caption.fontSize,
-                            lineHeight = PlexusTypography.Caption.lineHeight,
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            profileTitle?.let { title ->
+                                Text(
+                                    text = title,
+                                    color = colors.textMuted,
+                                    fontSize = PlexusTypography.Caption.fontSize,
+                                    lineHeight = PlexusTypography.Caption.lineHeight,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = quotaText,
+                                    modifier = Modifier.weight(1f),
+                                    color = colors.textMuted,
+                                    fontSize = PlexusTypography.Caption.fontSize,
+                                    lineHeight = PlexusTypography.Caption.lineHeight,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                quotaExpiresText?.let { expires ->
+                                    Text(
+                                        text = expires,
+                                        color = colors.textMuted,
+                                        fontSize = PlexusTypography.Caption.fontSize,
+                                        lineHeight = PlexusTypography.Caption.lineHeight,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                            quotaProgress?.let { progress ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(5.dp)
+                                        .background(colors.border, RoundedCornerShape(3.dp)),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(progress.coerceIn(0f, 1f))
+                                            .height(5.dp)
+                                            .background(colors.accentPrimary, RoundedCornerShape(3.dp)),
+                                    )
+                                }
+                            }
+                        }
                     }
                     if (!refreshNotice.isNullOrBlank()) {
                         Text(
@@ -318,6 +357,16 @@ fun MainConnectScreen(
                     }
                 }
             }
+            if (appUpdateState != null) {
+                AppUpdateCard(
+                    state = appUpdateState,
+                    strings = appUpdateStrings,
+                    onPrimaryClick = onAppUpdatePrimaryClick,
+                    onCancelClick = onAppUpdateCancelClick,
+                    modifier = Modifier.padding(bottom = 24.dp),
+                )
+            }
+
             if (!errorMessage.isNullOrBlank()) {
                 Surface(
                     modifier = Modifier

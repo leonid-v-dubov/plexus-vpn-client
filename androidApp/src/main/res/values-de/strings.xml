@@ -5,6 +5,7 @@
     <string name="close">Schließen</string>
     <string name="connect">Verbinden</string>
     <string name="connecting">Verbindung wird hergestellt…</string>
+    <string name="connecting_to">Verbinde...</string>
     <string name="connected">Verbunden</string>
     <string name="stop">Trennen</string>
     <string name="disconnected">Nicht geschützt</string>
@@ -22,6 +23,7 @@
     <string name="quota_unavailable">Kontingentinformationen sind nicht verfügbar.</string>
     <string name="quota_used">%1$s von %2$s verbraucht</string>
     <string name="quota_used_no_total">%1$s verbraucht</string>
+    <string name="quota_valid_until">gültig bis %1$s</string>
     <string name="quota_used_value">%1$s von %2$s</string>
     <string name="subscription_traffic_used">Verbrauchter Traffic</string>
     <string name="subscription_updated_label">Aktualisiert</string>
@@ -52,10 +54,6 @@
     <string name="subscription_last_updated">Zuletzt aktualisiert: %1$s</string>
     <string name="subscription_auto_refresh_hours">Automatische Aktualisierung: alle %1$d Std.</string>
     <string name="subscription_auto_refresh_note">Wird geprüft, solange die App geöffnet ist, und wenn sie in den Vordergrund zurückkehrt; der Abonnementserver kann das Intervall verlängern.</string>
-    <plurals name="endpoint_count">
-        <item quantity="one">%1$d Endpunkt</item>
-        <item quantity="other">%1$d Endpunkte</item>
-    </plurals>
     <string name="error_invalid_url">Geben Sie einen gültigen Plexus-Abonnementlink ein, der mit https:// beginnt.</string>
     <string name="error_subscription_not_found">Dieses Abonnement wurde nicht gefunden oder ist nicht mehr aktiv.</string>
     <string name="error_subscription_rejected">Der Abonnementserver hat den Zugriff abgelehnt.</string>
@@ -277,18 +275,18 @@
     <string name="night_saver_title">Nächlicher Batteriesparmodus</string>
     <string name="night_saver_home_summary">%1$s–%2$s bei Sperrung</string>
     <string name="enable_night_saver">Nachtmodus aktivieren</string>
-    <string name="night_saver_description">Im gewählten Zeitfenster, bei ausgeschaltetem Bildschirm oder gesperrtem Gerät, werden Update-Prüfungen pausiert, Tunnel-Probes seltener ausgeführt und Hintergrundverkehr kann begrenzt werden.</string>
-    <string name="night_saver_schedule_title">Nachtfenster</string>
+    <string name="night_saver_description">Während des festgelegten Zeitraums pausiert die App bei ausgeschaltetem Bildschirm oder gesperrtem Gerät die Update-Prüfung und überprüft den VPN-Tunnel seltener. Der Hintergrunddatenverkehr kann zusätzlich eingeschränkt werden.</string>
+    <string name="night_saver_schedule_title">Zeitplan</string>
     <string name="night_saver_start_label">Beginn</string>
     <string name="night_saver_end_label">Ende</string>
     <string name="night_saver_time_dialog_title">Zeit bearbeiten</string>
     <string name="night_saver_hour_label">Stunde</string>
     <string name="night_saver_minute_label">Minute</string>
     <string name="night_saver_collapsed_warning">Beginn und Ende sind gleich, daher wird der Nachtmodus nicht aktiviert.</string>
-    <string name="night_saver_traffic_limit_title">Hintergrundverkehr begrenzen (experimentell)</string>
-    <string name="night_saver_traffic_limit_description">Im Nachtmodus können angezeigte Apps außerhalb der erlaubten Liste keinen Verkehr durch den Tunnel senden. Split-Tunneling wird dafür vorübergehend außer Kraft gesetzt.</string>
+    <string name="night_saver_traffic_limit_title">Hintergrunddatenverkehr begrenzen (experimentell)</string>
+    <string name="night_saver_traffic_limit_description">Im Nachtmodus können nur die unten aufgeführten Apps Daten über den VPN-Tunnel übertragen. Die Einstellungen für Split Tunneling werden während dieser Zeit vorübergehend außer Kraft gesetzt.</string>
     <string name="night_saver_apps_title">Erlaubte Apps</string>
-    <string name="night_saver_apps_description">Messenger sind vorausgewählt. Markierte Apps behalten im Nachtmodus Netzwerkzugriff.</string>
+    <string name="night_saver_apps_description">Messenger sind standardmäßig ausgewählt. Ausgewählte Apps können den VPN-Tunnel auch im Nachtmodus nutzen.</string>
     <string name="night_saver_system_note">Push-Zustellung und zentrale Android-Netzwerkfunktionen bleiben erlaubt; sonst könnten Messenger-Benachrichtigungen das Gerät nicht aufwecken. Apps und Komponenten, die Android nicht in dieser Liste anzeigt, werden nicht eingeschränkt.</string>
     <string name="save">Speichern</string>
 </resources>

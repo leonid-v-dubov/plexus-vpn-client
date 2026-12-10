@@ -210,23 +210,6 @@ private fun SubscriptionOverviewCard(
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                         )
-                        state.endpointCountText?.let { endpointCount ->
-                            Surface(
-                                shape = RoundedCornerShape(PlexusRadius.Pill),
-                                color = colors.warning.copy(alpha = 0.14f),
-                                border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.35f)),
-                            ) {
-                                Text(
-                                    text = endpointCount,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                                    color = colors.warning,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = PlexusTypography.Caption.fontSize,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
                     }
                     ActiveSubscriptionBadge(text = strings.subscriptionActivePill)
                 }

@@ -1,0 +1,66 @@
+package ing.plexus.vpn.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.dp
+
+/** Battery glyph for the night-saver row; material-icons-core has no battery. */
+@Composable
+fun NightSaverGlyph(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(20.dp)) {
+        val unit = size.minDimension / 20f
+        val stroke = Stroke(width = unit * 1.7f, cap = StrokeCap.Round)
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(unit * 2.2f, unit * 5.2f),
+            size = Size(unit * 13.2f, unit * 9.6f),
+            cornerRadius = CornerRadius(unit * 2.1f, unit * 2.1f),
+            style = stroke,
+        )
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(unit * 16.1f, unit * 8f),
+            size = Size(unit * 2.1f, unit * 4f),
+            cornerRadius = CornerRadius(unit * 0.8f, unit * 0.8f),
+        )
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(unit * 4.5f, unit * 7.5f),
+            size = Size(unit * 6.1f, unit * 5f),
+            cornerRadius = CornerRadius(unit * 1f, unit * 1f),
+        )
+    }
+}
+
+/** Document-with-lines glyph for the local diagnostics journal. */
+@Composable
+fun DiagnosticsLogGlyph(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(20.dp)) {
+        val unit = size.minDimension / 20f
+        val stroke = Stroke(width = unit * 1.55f, cap = StrokeCap.Round)
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(unit * 4.3f, unit * 2.4f),
+            size = Size(unit * 11.4f, unit * 15.2f),
+            cornerRadius = CornerRadius(unit * 1.7f, unit * 1.7f),
+            style = stroke,
+        )
+        listOf(6.3f, 9.7f, 13.1f).forEachIndexed { index, y ->
+            drawLine(
+                color = tint,
+                start = Offset(unit * 6.8f, unit * y),
+                end = Offset(unit * (13.2f - if (index == 2) 2.1f else 0f), unit * y),
+                strokeWidth = unit * 1.45f,
+                cap = StrokeCap.Round,
+            )
+        }
+    }
+}
