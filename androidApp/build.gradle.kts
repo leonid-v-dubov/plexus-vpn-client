@@ -60,6 +60,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Spike builds install beside the production app instead of colliding
+            // with its release signature.
+            applicationIdSuffix = ".gocore"
+        }
         release {
             isMinifyEnabled = false
             isShrinkResources = false
@@ -139,5 +144,5 @@ dependencies {
     implementation(project(":platform-drivers"))
     implementation(project(":engines:xray"))
     testImplementation("junit:junit:4.13.2")
-    implementation(files("../engines/xray/libs/libXray.aar"))
+    implementation(files(providers.gradleProperty("plexus.gocoreAar").orNull ?: "../engines/xray/libs/libXray.aar"))
 }
