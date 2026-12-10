@@ -93,10 +93,13 @@
     <string name="country_preset_description">Exclude key apps of the country you are in from VPN traffic</string>
     <string name="country_preset_domains_description">Exclude websites and services of the country you are in from VPN traffic</string>
     <string name="country_preset_privacy_note">Bypassed traffic goes directly, outside the VPN, and stays visible to your internet provider.</string>
-    <string name="country_preset_view_rules">Show active bypass rules</string>
+    <string name="country_preset_view_rules">Bypass rules</string>
     <string name="country_preset_rules_title">Traffic bypassing the VPN</string>
     <string name="country_preset_rules_syntax">A wildcard entry covers the domain itself and all its subdomains.</string>
     <string name="country_preset_rules_empty">Nothing is bypassed right now — all traffic goes through the VPN.</string>
+    <string name="country_preset_edit_sign_in">Sign in with the account that owns this subscription to edit the rules.</string>
+    <string name="country_preset_save_success">Saved. The subscription will refresh now.</string>
+    <string name="country_preset_save_error">Could not save the rules. Check the entries and your account permission.</string>
     <string name="split_tunnel_unsupported">Per-app split tunneling is not available on this platform.</string>
     <string name="split_tunnel_search">Search apps</string>
     <string name="split_tunnel_no_apps">No apps match.</string>

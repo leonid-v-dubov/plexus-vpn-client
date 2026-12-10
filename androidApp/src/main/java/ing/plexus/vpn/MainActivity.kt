@@ -173,6 +173,9 @@ class MainActivity : ComponentActivity() {
     private var settingsPage by mutableStateOf(SettingsPage.Home)
     private var settingsState by mutableStateOf(VpnSettingsUiState())
     private var feedbackState by mutableStateOf(FeedbackUiState())
+    private var domainBypassSaving by mutableStateOf(false)
+    private var domainBypassSaveError by mutableStateOf(false)
+    private var domainBypassSaveSuccess by mutableStateOf(false)
     private var showVpnDisclosure by mutableStateOf(false)
     private var appUpdateDialogVisible by mutableStateOf(false)
     private var networkCountryIso by mutableStateOf<String?>(null)
@@ -571,6 +574,9 @@ class MainActivity : ComponentActivity() {
                 countryPresetRulesTitle = stringResource(R.string.country_preset_rules_title),
                 countryPresetRulesSyntax = stringResource(R.string.country_preset_rules_syntax),
                 countryPresetRulesEmpty = stringResource(R.string.country_preset_rules_empty),
+                countryPresetEditSignIn = stringResource(R.string.country_preset_edit_sign_in),
+                countryPresetSaveSuccess = stringResource(R.string.country_preset_save_success),
+                countryPresetSaveError = stringResource(R.string.country_preset_save_error),
                 killSwitchTitle = stringResource(R.string.kill_switch_title),
                 enableKillSwitch = stringResource(R.string.enable_kill_switch),
                 killSwitchDescription = stringResource(R.string.kill_switch_description),
@@ -791,6 +797,11 @@ class MainActivity : ComponentActivity() {
                         onDomainBypassChange = ::setDomainBypassEnabled,
                         countryPresetAvailable = countryPresetAvailableNow,
                         domainBypassAtoms = domainBypassAtomsDisplay,
+                        domainBypassEditable = authSignedIn,
+                        domainBypassSaving = domainBypassSaving,
+                        domainBypassSaveError = domainBypassSaveError,
+                        domainBypassSaveSuccess = domainBypassSaveSuccess,
+                        onDomainBypassSave = ::saveDomainBypassRules,
                         onKillSwitchEnabledChange = ::setKillSwitchEnabled,
                         onOpenSystemVpnSettings = ::openSystemVpnSettings,
                         onNightSaverEnabledChange = ::setNightSaverEnabled,
@@ -2251,6 +2262,32 @@ class MainActivity : ComponentActivity() {
         } else {
             getString(R.string.update_downloading_progress_unknown, formatBytes(downloadedBytes))
         }
+
+    /** Saves the server-owned manual bypass list through the account API, then refreshes
+     * the subscription so the encrypted snapshot and any active tunnel pick up the change. */
+    private fun saveDomainBypassRules(raw: String) {
+        if (!authSignedIn || domainBypassSaving) return
+        domainBypassSaving = true
+        domainBypassSaveError = false
+        domainBypassSaveSuccess = false
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                val configs = authClient.vpnConfigs()?.filter { it.proto == "vless" }.orEmpty()
+                val expectedLabel = subscription?.profileTitle
+                    ?.removePrefix("Plexus · ")
+                    ?.takeIf { it.isNotBlank() }
+                val peer = configs.firstOrNull { it.label == expectedLabel }
+                    ?: configs.singleOrNull()
+                peer != null && authClient.updateBypass(peer.id, raw)
+            }
+            domainBypassSaving = false
+            domainBypassSaveError = !saved
+            domainBypassSaveSuccess = saved
+            if (saved) {
+                refreshSubscription()
+            }
+        }
+    }
 
     private fun importSubscription(url: String) {
         if (importingSubscription) return

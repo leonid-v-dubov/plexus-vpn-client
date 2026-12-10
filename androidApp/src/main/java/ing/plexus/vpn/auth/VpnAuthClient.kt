@@ -1,5 +1,6 @@
 package ing.plexus.vpn.auth
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -67,6 +68,8 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
         data object PasswordPolicy : RegisterResult
         data object Failed : RegisterResult
     }
+
+    data class VpnConfig(val id: Long, val proto: String, val label: String, val bypassDomains: String?)
 
     sealed interface FeedbackResult {
         data object Success : FeedbackResult
@@ -147,6 +150,38 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
             return ProvisionResult.Unauthorized
         }
         return ProvisionResult.Failed
+    }
+
+
+    /** Owner-visible VPN peers. Used by the Android bypass editor; credentials never
+     * leave the account API and only ids/labels/rules enter UI state. */
+    fun vpnConfigs(): List<VpnConfig>? {
+        ensureBearer()
+        val body = request("GET", "/vpn/configs", null, csrf = false) ?: return null
+        return runCatching {
+            val array = JSONArray(body)
+            buildList {
+                for (index in 0 until array.length()) {
+                    val item = array.getJSONObject(index)
+                    add(VpnConfig(
+                        id = item.getLong("id"),
+                        proto = item.optString("proto"),
+                        label = item.optString("label"),
+                        bypassDomains = item.optString("bypassDomains").ifBlank { null },
+                    ))
+                }
+            }
+        }.getOrNull()
+    }
+
+    /** Saves the server-owned manual bypass list. Empty input deliberately clears it;
+     * normalization and validation stay server-side. */
+    fun updateBypass(id: Long, domains: String): Boolean {
+        ensureBearer()
+        csrf()
+        val body = JSONObject().put("bypassDomains", domains).toString()
+        val response = requestDetailed("PATCH", "/vpn/configs/$id", body, csrf = true) ?: return false
+        return response.code in 200..299
     }
 
     /** Sends user-initiated feedback through the VPN-namespaced core row. The
