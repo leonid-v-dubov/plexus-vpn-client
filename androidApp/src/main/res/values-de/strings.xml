@@ -5,7 +5,7 @@
     <string name="close">Schließen</string>
     <string name="connect">Verbinden</string>
     <string name="connecting">Verbindung wird hergestellt…</string>
-    <string name="connecting_to">Verbindung zu</string>
+    <string name="connecting_to">Verbinde...</string>
     <string name="connected">Verbunden</string>
     <string name="stop">Trennen</string>
     <string name="disconnected">Nicht geschützt</string>
