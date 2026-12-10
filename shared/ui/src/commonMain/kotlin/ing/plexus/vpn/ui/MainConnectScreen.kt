@@ -162,6 +162,11 @@ fun MainConnectScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
+                shownEndpoint?.let { endpoint ->
+                    endpointCountryForTitle(endpoint.title)?.let { country ->
+                        EndpointFlag(country = country)
+                    }
+                }
                 Text(
                     text = if (shownEndpoint != null) heroStatus else strings.noSubscription,
                     color = colors.textMuted,
@@ -170,11 +175,6 @@ fun MainConnectScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                shownEndpoint?.let { endpoint ->
-                    endpointCountryForTitle(endpoint.title)?.let { country ->
-                        EndpointFlag(country = country)
-                    }
-                }
             }
             Text(
                 text = heroDetail,
