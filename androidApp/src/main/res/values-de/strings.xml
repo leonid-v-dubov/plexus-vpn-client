@@ -95,7 +95,7 @@
     <string name="country_preset_privacy_note">Ausgenommener Verkehr läuft direkt, am VPN vorbei, und bleibt für Ihren Internetanbieter sichtbar.</string>
     <string name="country_preset_view_rules">Umgehungsregeln</string>
     <string name="country_preset_rules_title">Datenverkehr am VPN vorbei</string>
-    <string name="country_preset_rules_syntax">Beispiele: *.ru, avito.com. Ein Platzhalter-Eintrag deckt die Domain selbst und alle ihre Subdomains ab.</string>
+    <string name="country_preset_rules_syntax">Beispiele: *.ru, avito.com. Beide Formen decken die Domain selbst und alle ihre Subdomains ab.</string>
     <string name="country_preset_rules_empty">Derzeit wird nichts umgangen — der gesamte Verkehr läuft durch das VPN.</string>
     <string name="country_preset_edit_sign_in">Melde dich mit dem Konto an, dem dieses Abo gehört, um die Regeln zu bearbeiten.</string>
     <string name="country_preset_save_success">Gespeichert. Das Abo wird jetzt aktualisiert.</string>

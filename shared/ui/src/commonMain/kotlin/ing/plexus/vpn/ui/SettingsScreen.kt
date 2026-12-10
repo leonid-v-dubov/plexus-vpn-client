@@ -1363,6 +1363,13 @@ private fun DomainBypassRulesRow(
                         .heightIn(max = 360.dp)
                         .verticalScroll(rememberScrollState()),
                 ) {
+                    Text(
+                        text = syntaxNote,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                        color = colors.textMuted,
+                        fontSize = PlexusTypography.Caption.fontSize,
+                        lineHeight = PlexusTypography.Caption.lineHeight,
+                    )
                     if (editable) {
                         OutlinedTextField(
                             value = draft,
@@ -1400,13 +1407,6 @@ private fun DomainBypassRulesRow(
                             lineHeight = PlexusTypography.Caption.lineHeight,
                         )
                     }
-                    Text(
-                        text = syntaxNote,
-                        modifier = Modifier.padding(top = 12.dp),
-                        color = colors.textMuted,
-                        fontSize = PlexusTypography.Caption.fontSize,
-                        lineHeight = PlexusTypography.Caption.lineHeight,
-                    )
                 }
             },
         )

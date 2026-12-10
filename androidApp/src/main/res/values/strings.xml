@@ -95,7 +95,7 @@
     <string name="country_preset_privacy_note">Bypassed traffic goes directly, outside the VPN, and stays visible to your internet provider.</string>
     <string name="country_preset_view_rules">Bypass rules</string>
     <string name="country_preset_rules_title">Traffic bypassing the VPN</string>
-    <string name="country_preset_rules_syntax">Examples: *.ru, avito.com. A wildcard entry covers the domain itself and all its subdomains.</string>
+    <string name="country_preset_rules_syntax">Examples: *.ru, avito.com. Both forms cover the domain itself and all its subdomains.</string>
     <string name="country_preset_rules_empty">Nothing is bypassed right now — all traffic goes through the VPN.</string>
     <string name="country_preset_edit_sign_in">Sign in with the account that owns this subscription to edit the rules.</string>
     <string name="country_preset_save_success">Saved. The subscription will refresh now.</string>
