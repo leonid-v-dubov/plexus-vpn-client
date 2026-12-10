@@ -1,0 +1,68 @@
+{
+  "project_info": {
+    "project_number": "323097528319",
+    "project_id": "plexus-510406",
+    "storage_bucket": "plexus-510406.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:323097528319:android:3bf8e98ba5a0324b8e89ca",
+        "android_client_info": {
+          "package_name": "de.leonidu.plexus"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "323097528319-1m0qocl60g5le2vpsaqpqld98lnaccom.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCgwQQkjaX__V3ptNAGWTQwlGyV6cTwrMs"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "323097528319-1m0qocl60g5le2vpsaqpqld98lnaccom.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:323097528319:android:23e9a7ad346b61928e89ca",
+        "android_client_info": {
+          "package_name": "ing.plexus.vpn"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "323097528319-1m0qocl60g5le2vpsaqpqld98lnaccom.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCgwQQkjaX__V3ptNAGWTQwlGyV6cTwrMs"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "323097528319-1m0qocl60g5le2vpsaqpqld98lnaccom.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
