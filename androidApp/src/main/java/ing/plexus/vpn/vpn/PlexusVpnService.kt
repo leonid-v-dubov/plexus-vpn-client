@@ -91,7 +91,7 @@ class PlexusVpnService : VpnService() {
     private val tunnelLock = Any()
     private var tunnel: ParcelFileDescriptor? = null
     private var endpointId: String? = null
-    private var generation = 0
+    @Volatile private var generation = 0
     private var activeRequest: PendingTunnelStart? = null
     private var activeNetworkKey = "unknown"
     private var lastMonitorTrafficBytes = -1L
@@ -123,7 +123,9 @@ class PlexusVpnService : VpnService() {
     }
 
     override fun onRevoke() {
+        val revokeGeneration = generation
         mainHandler.post {
+            if (revokeGeneration != generation) return@post
             generation++
             connectJob?.cancel()
             connectedEndpoint = null
