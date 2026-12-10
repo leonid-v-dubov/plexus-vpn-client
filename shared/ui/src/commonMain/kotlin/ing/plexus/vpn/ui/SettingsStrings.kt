@@ -118,6 +118,7 @@ data class SettingsScreenStrings(
     val feedbackErrorNetwork: String,
     val feedbackErrorRateLimited: String,
     val feedbackSignInRequired: String,
+    val feedbackSignInAction: String,
     val enabled: String,
     val disabled: String,
 )

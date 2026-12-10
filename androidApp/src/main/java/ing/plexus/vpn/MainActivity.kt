@@ -155,6 +155,7 @@ class MainActivity : ComponentActivity() {
     private var authSignedIn by mutableStateOf(false)
     private var authBusy by mutableStateOf(false)
     private var signInRequested by mutableStateOf(false)
+    private var signInProvisionsProfile = true
     private var provisioningSubscription by mutableStateOf(false)
     private var provisionSettingsError by mutableStateOf(false)
     private var authFailed by mutableStateOf(false)
@@ -189,6 +190,7 @@ class MainActivity : ComponentActivity() {
     private var providerBaselineNetworkKey: String? = null
     private var providerBaselineJob: kotlinx.coroutines.Job? = null
     private var diagnosticsExportInProgress = false
+    private var bearerMigrationInProgress = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private var sessionStatsBaseline by mutableStateOf<TunnelSessionStatsBaseline?>(null)
     private var sessionStats by mutableStateOf<SessionStatsUiState?>(null)
@@ -649,6 +651,7 @@ class MainActivity : ComponentActivity() {
                 feedbackErrorNetwork = stringResource(R.string.feedback_error_network),
                 feedbackErrorRateLimited = stringResource(R.string.feedback_error_rate_limited),
                 feedbackSignInRequired = stringResource(R.string.feedback_sign_in_required),
+                feedbackSignInAction = stringResource(R.string.sign_in_action),
                 enabled = stringResource(R.string.enabled),
                 disabled = stringResource(R.string.disabled),
             )
@@ -802,6 +805,7 @@ class MainActivity : ComponentActivity() {
                         onAddFeedbackScreenshots = ::pickFeedbackScreenshots,
                         onRemoveFeedbackScreenshot = ::removeFeedbackScreenshot,
                         onSendFeedback = ::sendFeedback,
+                        onFeedbackSignIn = ::requestSignInForFeedback,
                         subscriptionState = subscriptionSettingsState,
                         onSubscriptionEditorVisibilityChange = { visible ->
                             subscriptionEditorVisible = visible
@@ -986,6 +990,7 @@ class MainActivity : ComponentActivity() {
         maybeMaterializeCountryPreset()
         checkForAppUpdate()
         refreshSubscriptionIfDue()
+        ensureAuthBearer()
     }
 
     override fun onPause() {
@@ -1119,6 +1124,26 @@ class MainActivity : ComponentActivity() {
         authenticate { authClient.google(idToken) }
     }
 
+    private fun requestSignInForFeedback() {
+        signInProvisionsProfile = false
+        authFailed = false
+        authSessionExpired = false
+        signInRequested = true
+        loadAuthProviders()
+    }
+
+    private fun ensureAuthBearer() {
+        if (!authSignedIn || bearerMigrationInProgress) return
+        bearerMigrationInProgress = true
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { authClient.ensureBearer() }
+            } finally {
+                bearerMigrationInProgress = false
+            }
+        }
+    }
+
     private fun authenticate(action: () -> Boolean) {
         if (authBusy) return
         authBusy = true
@@ -1130,7 +1155,16 @@ class MainActivity : ComponentActivity() {
                 authSignedIn = true
                 signInRequested = false
                 authSessionExpired = false
-                bootstrapProvisionedSubscription()
+                if (signInProvisionsProfile || subscription == null) {
+                    bootstrapProvisionedSubscription()
+                } else {
+                    authBusy = false
+                    authFailed = false
+                }
+                signInProvisionsProfile = true
+                if (feedbackState.error == FeedbackSendError.SignInRequired) {
+                    feedbackState = feedbackState.copy(error = null)
+                }
             } else {
                 authBusy = false
                 authFailed = true
@@ -1199,6 +1233,7 @@ class MainActivity : ComponentActivity() {
      *  bootstraps the same profile. */
     private fun provisionSubscriptionFromSettings() {
         if (!authSignedIn) {
+            signInProvisionsProfile = true
             signInRequested = true
             return
         }
