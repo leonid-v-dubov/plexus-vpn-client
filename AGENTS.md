@@ -91,6 +91,20 @@ do not erode those boundaries inside this repository.
   group stage. Group weights are deliberately equal: overload steering is the
   server's demotion priority, and capacity weighting would need a dedicated
   subscription marker.
+- Relay locality inside one country uses the ping pool: foreground coverage
+  probing measures one TCP-connect RTT per physical relay group (never only
+  the currently preferred one, which would lock the pool onto the first hash
+  winner) at most once per hour per network, and the rendezvous input is
+  restricted to groups within `best + max(20ms, 30%)` of the nearest measured
+  group. Evidence is scoped per network exactly like health, uses the median
+  of the newest samples as flap protection instead of a consecutive-count
+  state machine, and expires after 24h. Groups without evidence stay eligible
+  (fail-open), and with no evidence at all the ordering is byte-identical to
+  the pre-pool behavior. The pool gates locality only: RTT never measures
+  relay quality (a congested upstream keeps a low handshake RTT), so connect
+  and throughput evidence still dominate in the score stages before the group
+  preference is compared. This is relay-entry selection inside one pinned
+  exit, not latency-based exit switching.
 - Client throughput feedback is passive evidence only: fixed 60-second
   TrafficStats windows count only when at least 6 MiB moved through the active
   tunnel, and explicit speedtest results are recorded once for the technical
@@ -99,7 +113,11 @@ do not erode those boundaries inside this repository.
   health (hashed Wi-Fi/operator identity plus country), compare only same-exit
   siblings on that network, and never contain server names, UUIDs or network
   names. A sample is poor only when it is materially below a demonstrated
-  sibling reference; uniformly slow networks do not demote everything. Three
+  sibling reference; the per-network provider baseline is the fallback
+  reference when no sibling was ever measured, because otherwise a hash-pinned
+  congested relay could never accumulate poor verdicts. Uniformly slow
+  networks still do not demote everything because their baseline is equally
+  slow. Three
   consecutive poor samples demote a path, three consecutive good samples
   restore it, and demotions always expire after three days so an unused path
   re-enters rotation for re-evaluation. Direct decoy variants sharing one

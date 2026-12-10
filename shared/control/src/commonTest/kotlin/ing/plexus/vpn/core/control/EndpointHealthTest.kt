@@ -167,4 +167,8 @@ class MemoryHealthStore(
         appendedThroughputEvents += line
         journalLines += EndpointHealthCodec.encodeThroughputEvent(line)
     }
+
+    override fun appendPingEvent(line: EndpointPingEventLine) {
+        journalLines += EndpointHealthCodec.encodePingEvent(line)
+    }
 }

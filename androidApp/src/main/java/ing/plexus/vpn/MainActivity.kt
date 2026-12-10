@@ -1312,6 +1312,7 @@ class MainActivity : ComponentActivity() {
             durationMs = measurement.elapsedMs,
             source = ThroughputSampleSource.ExplicitSpeedTest,
             siblingEndpointIds = siblingIds,
+            baselineReferenceMbps = currentProviderBaselineMbps(),
         )
         healthRecords = healthStore.load()
     }
@@ -1395,9 +1396,52 @@ class MainActivity : ComponentActivity() {
                             }
                         }.awaitAll()
                     }
+                    probeRelayCoverage(current.endpoints)
                 }
                 delay(EndpointPingRefreshMs)
             }
+        }
+    }
+
+    /** Relay ping-pool coverage. The display loop above probes only the visible
+     * rows, which collapse to one technical endpoint per exit — measuring only
+     * that preferred relay would lock the pool onto whatever the rendezvous
+     * hash picked first. Every physical relay group (entry host:port) therefore
+     * gets its own hourly measurement through one variant, because all decoy
+     * variants of a box share exactly that outer address. The cadence cap keeps
+     * this at a couple of TCP handshakes per hour per relay; groups whose
+     * evidence is missing or stale are probed on the next loop tick instead of
+     * waiting for the full hour. */
+    private suspend fun probeRelayCoverage(endpoints: List<Endpoint>) {
+        val networkKey = networkIdentityProvider.currentNetworkKey()
+        val nowEpochSeconds = System.currentTimeMillis() / 1000L
+        val records = healthStore.load()
+            .filter { it.networkKey == networkKey }
+            .associateBy { it.endpointId }
+        val relayGroups = endpoints
+            .filter { it.routeClass == EndpointRouteClass.MskRelay }
+            .groupBy { it.server.lowercase() + ":" + it.port }
+        val stale = relayGroups.values.mapNotNull { group ->
+            val newestSample = group
+                .flatMap { records[it.id]?.pingSamples ?: emptyList() }
+                .maxByOrNull { it.atEpochSeconds }
+            if (newestSample != null &&
+                nowEpochSeconds - newestSample.atEpochSeconds < RelayCoverageProbeSeconds
+            ) {
+                null
+            } else {
+                group.first()
+            }
+        }
+        if (stale.isEmpty()) return
+        coroutineScope {
+            stale.map { endpoint ->
+                async {
+                    endpointPingProber.probe(endpoint)?.let { rtt ->
+                        healthRepository.recordPingSample(endpoint.id, networkKey, rtt)
+                    }
+                }
+            }.awaitAll()
         }
     }
 
@@ -2436,6 +2480,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val StateSettingsVisible = "settings_visible"
         private const val EndpointPingRefreshMs = 30_000L
+        private const val RelayCoverageProbeSeconds = 3_600L
         private const val SessionStatsTickIntervalMs = 1_000L
         private const val StateSettingsPage = "settings_page"
         private const val StateSubscriptionEditorVisible = "subscription_editor_visible"
