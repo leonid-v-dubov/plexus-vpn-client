@@ -434,6 +434,7 @@ class MainActivity : ComponentActivity() {
                 close = stringResource(R.string.close),
                 connect = stringResource(R.string.connect),
                 connecting = stringResource(R.string.connecting),
+                connectingTo = stringResource(R.string.connecting_to),
                 connected = stringResource(R.string.connected),
                 degraded = stringResource(R.string.degraded),
                 stop = stringResource(R.string.stop),

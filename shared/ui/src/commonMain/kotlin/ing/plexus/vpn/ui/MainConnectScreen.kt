@@ -93,15 +93,17 @@ fun MainConnectScreen(
         ConnectionPhase.Connecting, ConnectionPhase.Reconnecting, ConnectionPhase.Selecting -> strings.connecting
         else -> strings.connect
     }
-    val status = when (snapshot.phase) {
+    val heroStatus = when (snapshot.phase) {
         ConnectionPhase.Connected -> strings.connected
         ConnectionPhase.Degraded -> strings.degraded
-        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting, ConnectionPhase.Selecting -> strings.connecting
+        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting, ConnectionPhase.Selecting -> strings.connectingTo
         ConnectionPhase.Error -> strings.connectionFailed
         else -> strings.disconnected
     }
-    val showConnectionStatus = snapshot.phase != ConnectionPhase.Connected
-    val showButtonLabel = showConnectionStatus && buttonLabel != strings.connect
+    val heroDetail = when (snapshot.phase) {
+        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting, ConnectionPhase.Selecting -> ""
+        else -> snapshot.detail.orEmpty()
+    }
     val connectEnabled = selectedEndpoint != null && selectedEndpoint.protocol != TransportProtocol.Unsupported
     var speedTestTarget by remember { mutableStateOf<String?>(null) }
     Box(
@@ -148,42 +150,34 @@ fun MainConnectScreen(
             ConnectButton(
                 phase = snapshot.phase,
                 label = buttonLabel,
-                accessibilityLabel = "$status. $buttonLabel",
+                accessibilityLabel = "$heroStatus. $buttonLabel",
                 glyph = connectGlyph,
                 onClick = onConnectClick,
                 enabled = connectEnabled,
-                showLabel = showButtonLabel,
+                showLabel = false,
                 modifier = Modifier.padding(top = 22.dp),
             )
-            if (showConnectionStatus) {
-                Text(
-                    text = status,
-                    modifier = Modifier.padding(top = 8.dp),
-                    color = colors.textPrimary,
-                    fontSize = PlexusTypography.Headline.fontSize,
-                    lineHeight = PlexusTypography.Headline.lineHeight,
-                    fontWeight = PlexusTypography.Headline.fontWeight,
-                )
-            }
             Row(
-                modifier = Modifier.padding(top = if (showConnectionStatus) 4.dp else 10.dp),
+                modifier = Modifier.padding(top = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
+                Text(
+                    text = if (shownEndpoint != null) heroStatus else strings.noSubscription,
+                    color = colors.textMuted,
+                    fontSize = PlexusTypography.BodySmall.fontSize,
+                    lineHeight = PlexusTypography.BodySmall.lineHeight,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 shownEndpoint?.let { endpoint ->
                     endpointCountryForTitle(endpoint.title)?.let { country ->
                         EndpointFlag(country = country)
                     }
                 }
-                Text(
-                    text = shownEndpoint?.title ?: strings.noSubscription,
-                    color = colors.textMuted,
-                    fontSize = PlexusTypography.BodySmall.fontSize,
-                    lineHeight = PlexusTypography.BodySmall.lineHeight,
-                )
             }
             Text(
-                text = snapshot.detail.orEmpty(),
+                text = heroDetail,
                 modifier = Modifier
                     .padding(top = 4.dp)
                     .heightIn(min = 18.dp),
@@ -193,22 +187,29 @@ fun MainConnectScreen(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (!activeFeatureText.isNullOrBlank()) {
-                Surface(
-                    modifier = Modifier.padding(top = 10.dp),
-                    shape = RoundedCornerShape(PlexusRadius.Pill),
-                    color = colors.surfaceRaised,
-                    border = BorderStroke(1.dp, colors.accentBrand.copy(alpha = 0.55f)),
-                ) {
-                    Text(
-                        text = activeFeatureText,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        color = colors.textMuted,
-                        fontSize = PlexusTypography.Caption.fontSize,
-                        lineHeight = PlexusTypography.Caption.lineHeight,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 2,
-                    )
+            Box(
+                modifier = Modifier
+                    .height(33.dp)
+                    .padding(top = 10.dp),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                if (!activeFeatureText.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(PlexusRadius.Pill),
+                        color = colors.surfaceRaised,
+                        border = BorderStroke(1.dp, colors.accentBrand.copy(alpha = 0.55f)),
+                    ) {
+                        Text(
+                            text = activeFeatureText,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            color = colors.textMuted,
+                            fontSize = PlexusTypography.Caption.fontSize,
+                            lineHeight = PlexusTypography.Caption.lineHeight,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
 

@@ -6,6 +6,7 @@ data class ConnectScreenStrings(
     val close: String,
     val connect: String,
     val connecting: String,
+    val connectingTo: String,
     val connected: String,
     val degraded: String,
     val stop: String,

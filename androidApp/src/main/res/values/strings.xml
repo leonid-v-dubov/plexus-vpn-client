@@ -5,6 +5,7 @@
     <string name="close">Close</string>
     <string name="connect">Connect</string>
     <string name="connecting">Connecting…</string>
+    <string name="connecting_to">Connecting to</string>
     <string name="connected">Connected</string>
     <string name="stop">Stop</string>
     <string name="disconnected">Not protected</string>

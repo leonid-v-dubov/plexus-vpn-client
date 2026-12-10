@@ -5,6 +5,7 @@
     <string name="close">Закрыть</string>
     <string name="connect">Подключить</string>
     <string name="connecting">Подключение…</string>
+    <string name="connecting_to">Подключение к</string>
     <string name="connected">Подключено</string>
     <string name="stop">Отключить</string>
     <string name="disconnected">Нет защиты</string>

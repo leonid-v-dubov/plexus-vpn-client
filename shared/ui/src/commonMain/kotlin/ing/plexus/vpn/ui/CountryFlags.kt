@@ -22,8 +22,17 @@ internal enum class EndpointCountry {
 internal fun endpointCountryForTitle(title: String): EndpointCountry? {
     val normalized = title.lowercase()
     return when {
-        "finland" in normalized || "helsinki" in normalized -> EndpointCountry.Finland
-        "moscow" in normalized || "russia" in normalized -> EndpointCountry.Russia
+        "finland" in normalized ||
+            "helsinki" in normalized ||
+            "finnland" in normalized ||
+            "финляндия" in normalized ||
+            "хельсинки" in normalized -> EndpointCountry.Finland
+        "moscow" in normalized ||
+            "russia" in normalized ||
+            "moskau" in normalized ||
+            "russland" in normalized ||
+            "москва" in normalized ||
+            "россия" in normalized -> EndpointCountry.Russia
         else -> null
     }
 }
