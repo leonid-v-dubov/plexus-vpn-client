@@ -9,6 +9,7 @@ import ing.plexus.vpn.core.control.EndpointHealthJournal
 import ing.plexus.vpn.core.control.EndpointHealthRecord
 import ing.plexus.vpn.core.control.EndpointHealthRepository
 import ing.plexus.vpn.core.control.EndpointHealthStore
+import ing.plexus.vpn.core.control.EndpointPingEventLine
 import ing.plexus.vpn.core.control.EndpointThroughputEventLine
 import ing.plexus.vpn.core.control.ThroughputEvidenceConfig
 import java.io.File
@@ -52,6 +53,18 @@ class JsonlEndpointHealthStore(
         synchronized(Lock) {
             try {
                 file.appendText(EndpointHealthCodec.encodeThroughputEvent(line) + "\n", Charsets.UTF_8)
+            } catch (error: Throwable) {
+                Log.w(LogTag, "health journal append failed: ${error.javaClass.simpleName}")
+                throw error
+            }
+            if (file.length() > CompactBytes) compactLocked()
+        }
+    }
+
+    override fun appendPingEvent(line: EndpointPingEventLine) {
+        synchronized(Lock) {
+            try {
+                file.appendText(EndpointHealthCodec.encodePingEvent(line) + "\n", Charsets.UTF_8)
             } catch (error: Throwable) {
                 Log.w(LogTag, "health journal append failed: ${error.javaClass.simpleName}")
                 throw error

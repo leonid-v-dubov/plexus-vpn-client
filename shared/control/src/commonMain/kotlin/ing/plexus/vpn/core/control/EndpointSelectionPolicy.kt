@@ -22,6 +22,21 @@ object EndpointSelectionPolicy {
         val hysteresisMargin: Int = 24,
         val throughputDemotionPenalty: Int = 72,
         val throughputEvidence: ThroughputEvidenceConfig = ThroughputEvidenceConfig(),
+        val pingEvidence: PingEvidenceConfig = PingEvidenceConfig(),
+    )
+
+    /** Relay ping-pool evidence. The pool gates locality only: entry RTT says
+     * which physical relays are near enough to be interchangeable, never which
+     * one is fast — congestion is throughput/connect evidence and dominates in
+     * the score stages before the group preference is ever compared. The
+     * margin combines an absolute floor with a relative share because a fixed
+     * percentage of small RTTs is noise while a fixed absolute gap cannot
+     * separate relays across a large country. */
+    data class PingEvidenceConfig(
+        val evidenceTtlSeconds: Long = 24L * 60L * 60L,
+        val referenceWindowSamples: Int = 3,
+        val marginAbsoluteMs: Long = 20L,
+        val marginRelative: Double = 0.30,
     )
 
     data class Assessment(
@@ -93,7 +108,10 @@ object EndpointSelectionPolicy {
             .filter { it.routeClass == EndpointRouteClass.Direct && throughputDemoted(it.id) }
             .map { it.server.lowercase() + ":" + it.port }
             .toSet()
-        val preferredRelayGroup = selectPreferredRelayGroup(endpoints, tiebreakSalt)
+        val pingPool = nowEpochSeconds?.let { now ->
+            relayPingPool(endpoints, healthById, now, config.pingEvidence)
+        }
+        val preferredRelayGroup = selectPreferredRelayGroup(endpoints, tiebreakSalt, pingPool)
         val scored = endpoints
             .filter { it.protocol != TransportProtocol.Unsupported }
             .map { endpoint ->
@@ -219,19 +237,80 @@ object EndpointSelectionPolicy {
      *  overload signal is the server demotion priority, and capacity-aware
      *  weighting needs a dedicated subscription marker rather than a hash
      *  input the server cannot influence. */
-    private fun selectPreferredRelayGroup(endpoints: List<Endpoint>, salt: String?): String? {
+    private fun selectPreferredRelayGroup(
+        endpoints: List<Endpoint>,
+        salt: String?,
+        pingPool: Set<String>? = null,
+    ): String? {
         if (salt == null) return null
         val relays = endpoints.filter {
             it.routeClass == EndpointRouteClass.MskRelay && it.protocol != TransportProtocol.Unsupported
         }
         if (relays.size < 2) return null
         val bestPriority = relays.maxOf { it.routePriority ?: 0 }
-        val groups = relays
+        var groups = relays
             .filter { (it.routePriority ?: 0) == bestPriority }
             .map(::relayGroupKey)
             .distinct()
         if (groups.size < 2) return null
+        // The size guard belongs before the pool filter: a pool narrowed to one
+        // nearby group must still pin that group, otherwise excluding the far
+        // relay would silently dissolve the preference into the per-link hash.
+        if (pingPool != null) {
+            val pooled = groups.filter { it in pingPool }
+            if (pooled.isNotEmpty()) groups = pooled
+        }
         return groups.maxByOrNull { tiebreakKey(it, salt) }
+    }
+
+    /** Physical relay groups close enough to the nearest one to be treated as
+     * interchangeable for locality. Groups without any ping evidence stay
+     * eligible (fail-open): missing measurements must not shrink the failover
+     * inventory, and the coverage prober fills them in within an hour while the
+     * app is open. Returns null when no group has evidence at all, which keeps
+     * the pre-pool rendezvous behavior byte-identical for fresh installations.
+     * The representative RTT is the median of the newest samples — smoothing
+     * IS the flap protection: a one-off queued probe cannot evict a group that
+     * a consecutive-count state machine would have to remember across calls. */
+    private fun relayPingPool(
+        endpoints: List<Endpoint>,
+        healthById: Map<String, EndpointHealthRecord>,
+        nowEpochSeconds: Long,
+        config: PingEvidenceConfig,
+    ): Set<String>? {
+        val relays = endpoints.filter {
+            it.routeClass == EndpointRouteClass.MskRelay && it.protocol != TransportProtocol.Unsupported
+        }
+        if (relays.size < 2) return null
+        val bestPriority = relays.maxOf { it.routePriority ?: 0 }
+        val tier = relays.filter { (it.routePriority ?: 0) == bestPriority }
+        val rttByGroup = mutableMapOf<String, Long>()
+        val allGroups = tier.map(::relayGroupKey).distinct()
+        for (group in allGroups) {
+            val samples = tier
+                .filter { relayGroupKey(it) == group }
+                .flatMap { healthById[it.id]?.pingSamples ?: emptyList() }
+                .filter { nowEpochSeconds - it.atEpochSeconds <= config.evidenceTtlSeconds }
+                .sortedBy { it.atEpochSeconds }
+                .takeLast(config.referenceWindowSamples)
+                .map { it.rttMs }
+                .filter { it > 0L }
+                .sorted()
+            if (samples.isEmpty()) continue
+            val middle = samples.size / 2
+            rttByGroup[group] = if (samples.size % 2 == 1) {
+                samples[middle]
+            } else {
+                (samples[middle - 1] + samples[middle]) / 2L
+            }
+        }
+        if (rttByGroup.isEmpty()) return null
+        val best = rttByGroup.values.min()
+        val margin = maxOf(config.marginAbsoluteMs, (best * config.marginRelative).toLong())
+        return allGroups.filter { group ->
+            val rtt = rttByGroup[group] ?: return@filter true
+            rtt <= best + margin
+        }.toSet()
     }
 
     private fun relayGroupKey(endpoint: Endpoint): String =
