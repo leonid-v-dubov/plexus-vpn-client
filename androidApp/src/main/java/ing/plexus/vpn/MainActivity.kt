@@ -432,6 +432,8 @@ class MainActivity : ComponentActivity() {
             }
             val quotaProgress = if (usedBytes != null && totalBytes != null && totalBytes > 0L) {
                 (usedBytes.toDouble() / totalBytes.toDouble()).toFloat().coerceIn(0f, 1f)
+            } else if (usedBytes != null && totalBytes == null) {
+                0f
             } else {
                 null
             }
