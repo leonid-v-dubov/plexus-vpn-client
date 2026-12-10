@@ -125,4 +125,20 @@ class XrayConfigCompilerTest {
         assertEquals("direct", androidRules[1].jsonObject.getValue("outboundTag").jsonPrimitive.content)
     }
 
+    @Test
+    fun insertsNightBlockedOwnerRuleAfterInvalidOwnerRule() {
+        val input = """{"inbounds":[{"protocol":"socks"}],"outbounds":[],"routing":{"rules":[{"type":"field","domain":["domain:example.test"],"outboundTag":"direct"}]}}"""
+        val root = Json.parseToJsonElement(
+            XrayConfigCompiler.androidTunConfig(input, 42, blockedProcessUids = setOf(10123, 10042)),
+        ).jsonObject
+        val rules = root.getValue("routing").jsonObject.getValue("rules").jsonArray
+        assertEquals("-1", rules[0].jsonObject.getValue("process").jsonArray.single().jsonPrimitive.content)
+        assertEquals(
+            listOf("10042", "10123"),
+            rules[1].jsonObject.getValue("process").jsonArray.map { it.jsonPrimitive.content },
+        )
+        assertEquals("block", rules[1].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("direct", rules[2].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+    }
+
 }

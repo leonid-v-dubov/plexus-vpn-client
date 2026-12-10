@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
@@ -53,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import ing.plexus.design.PlexusRadius
 import ing.plexus.design.PlexusTypography
@@ -74,6 +77,10 @@ fun SettingsScreen(
     domainBypassAtoms: List<String>,
     onKillSwitchEnabledChange: (Boolean) -> Unit,
     onOpenSystemVpnSettings: () -> Unit,
+    onNightSaverEnabledChange: (Boolean) -> Unit,
+    onNightSaverWindowChange: (Int, Int) -> Unit,
+    onNightSaverTrafficLimitEnabledChange: (Boolean) -> Unit,
+    onNightSaverAppToggle: (String, Boolean) -> Unit,
     onDiagnosticsVerboseEnabledChange: (Boolean) -> Unit,
     onExportDiagnostics: () -> Unit,
     feedbackState: FeedbackUiState,
@@ -106,6 +113,7 @@ fun SettingsScreen(
             onLanguageChange = onLanguageChange,
             onOpenSplitTunneling = { onPageChange(SettingsPage.SplitTunneling) },
             onOpenKillSwitch = { onPageChange(SettingsPage.KillSwitch) },
+            onOpenNightSaver = { onPageChange(SettingsPage.NightSaver) },
             onOpenSubscription = { onPageChange(SettingsPage.Subscription) },
             onOpenDiagnostics = { onPageChange(SettingsPage.Diagnostics) },
             onOpenFeedback = { onPageChange(SettingsPage.Feedback) },
@@ -136,6 +144,16 @@ fun SettingsScreen(
             onBack = { onPageChange(SettingsPage.Home) },
             onKillSwitchEnabledChange = onKillSwitchEnabledChange,
             onOpenSystemVpnSettings = onOpenSystemVpnSettings,
+            modifier = modifier,
+        )
+        SettingsPage.NightSaver -> NightSaverSettingsScreen(
+            strings = strings,
+            state = state,
+            onBack = { onPageChange(SettingsPage.Home) },
+            onNightSaverEnabledChange = onNightSaverEnabledChange,
+            onNightSaverWindowChange = onNightSaverWindowChange,
+            onNightSaverTrafficLimitEnabledChange = onNightSaverTrafficLimitEnabledChange,
+            onNightSaverAppToggle = onNightSaverAppToggle,
             modifier = modifier,
         )
         SettingsPage.Subscription -> SubscriptionSettingsRedesignScreen(
@@ -181,6 +199,7 @@ private fun SettingsHomeScreen(
     onLanguageChange: (PlexusLanguage) -> Unit,
     onOpenSplitTunneling: () -> Unit,
     onOpenKillSwitch: () -> Unit,
+    onOpenNightSaver: () -> Unit,
     onOpenSubscription: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onOpenFeedback: () -> Unit,
@@ -258,6 +277,13 @@ private fun SettingsHomeScreen(
                 summary = killSummary,
                 enabled = capabilities.softKillSwitch,
                 onClick = onOpenKillSwitch,
+            )
+            IconNavigationRow(
+                icon = { Icon(Icons.Default.Settings, contentDescription = null, tint = plexusSemanticColors().accentBrand, modifier = Modifier.size(20.dp)) },
+                title = strings.nightSaverTitle,
+                summary = if (state.nightSaverEnabled) strings.nightSaverHomeSummary else strings.disabled,
+                enabled = true,
+                onClick = onOpenNightSaver,
             )
         }
 
@@ -682,16 +708,216 @@ private fun SplitTunnelingSettingsScreen(
                 SettingsCaption(
                     text = strings.splitTunnelSelectedSummary,
                 )
-                SplitTunnelAppPicker(
-                    strings = strings,
+                SelectableAppPicker(
+                    searchLabel = strings.splitTunnelSearchLabel,
+                    noAppsText = strings.splitTunnelNoApps,
+                    onlySelectedLabel = strings.splitTunnelOnlySelected,
                     apps = state.splitTunnelApps,
-                    exclusions = state.splitTunnelExclusions,
+                    selectedPackages = state.splitTunnelExclusions,
                     onAppToggle = onSplitTunnelAppToggle,
                 )
             }
         }
     }
 }
+
+private enum class NightSaverTimeTarget {
+    Start,
+    End,
+}
+
+@Composable
+private fun NightSaverSettingsScreen(
+    strings: SettingsScreenStrings,
+    state: VpnSettingsUiState,
+    onBack: () -> Unit,
+    onNightSaverEnabledChange: (Boolean) -> Unit,
+    onNightSaverWindowChange: (Int, Int) -> Unit,
+    onNightSaverTrafficLimitEnabledChange: (Boolean) -> Unit,
+    onNightSaverAppToggle: (String, Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var editingTime by remember { mutableStateOf<NightSaverTimeTarget?>(null) }
+    SettingsScaffold(
+        title = strings.nightSaverTitle,
+        backContentDescription = strings.back,
+        onBack = onBack,
+        modifier = modifier,
+    ) {
+        SettingsSection(title = null) {
+            FeatureSwitchRow(
+                title = strings.enableNightSaver,
+                checked = state.nightSaverEnabled,
+                enabled = true,
+                onCheckedChange = onNightSaverEnabledChange,
+            )
+            SettingsCaption(text = strings.nightSaverDescription)
+        }
+        SettingsSection(title = strings.nightSaverScheduleTitle) {
+            NightSaverTimeRow(
+                label = strings.nightSaverStartLabel,
+                minuteOfDay = state.nightSaverStartMinute,
+                onClick = { editingTime = NightSaverTimeTarget.Start },
+            )
+            NightSaverTimeRow(
+                label = strings.nightSaverEndLabel,
+                minuteOfDay = state.nightSaverEndMinute,
+                onClick = { editingTime = NightSaverTimeTarget.End },
+            )
+            if (state.nightSaverStartMinute == state.nightSaverEndMinute) {
+                SettingsCaption(text = strings.nightSaverCollapsedWarning, emphasis = true)
+            }
+        }
+        SettingsSection(title = null) {
+            FeatureSwitchRow(
+                title = strings.nightSaverTrafficLimitTitle,
+                checked = state.nightSaverTrafficLimitEnabled,
+                enabled = state.nightSaverEnabled,
+                onCheckedChange = onNightSaverTrafficLimitEnabledChange,
+            )
+            SettingsCaption(text = strings.nightSaverTrafficLimitDescription)
+        }
+        if (state.nightSaverEnabled && state.nightSaverTrafficLimitEnabled) {
+            SettingsSection(title = strings.nightSaverAppsTitle) {
+                SettingsCaption(text = strings.nightSaverAppsDescription)
+                SelectableAppPicker(
+                    searchLabel = strings.splitTunnelSearchLabel,
+                    noAppsText = strings.splitTunnelNoApps,
+                    onlySelectedLabel = strings.splitTunnelOnlySelected,
+                    apps = state.splitTunnelApps,
+                    selectedPackages = state.nightSaverAllowedApps,
+                    onAppToggle = onNightSaverAppToggle,
+                )
+                SettingsCaption(text = strings.nightSaverSystemNote)
+            }
+        }
+    }
+    val editing = editingTime
+    if (editing != null) {
+        NightSaverTimeDialog(
+            title = strings.nightSaverTimeDialogTitle,
+            hourLabel = strings.nightSaverHourLabel,
+            minuteLabel = strings.nightSaverMinuteLabel,
+            save = strings.save,
+            cancel = strings.cancel,
+            initialMinute = if (editing == NightSaverTimeTarget.Start) state.nightSaverStartMinute else state.nightSaverEndMinute,
+            onDismiss = { editingTime = null },
+            onSave = { minute ->
+                if (editing == NightSaverTimeTarget.Start) {
+                    onNightSaverWindowChange(minute, state.nightSaverEndMinute)
+                } else {
+                    onNightSaverWindowChange(state.nightSaverStartMinute, minute)
+                }
+                editingTime = null
+            },
+        )
+    }
+}
+
+@Composable
+private fun NightSaverTimeRow(
+    label: String,
+    minuteOfDay: Int,
+    onClick: () -> Unit,
+) {
+    val colors = plexusSemanticColors()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(PlexusRadius.Control))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.weight(1f),
+            color = colors.textPrimary,
+            fontSize = PlexusTypography.BodySmall.fontSize,
+            lineHeight = PlexusTypography.BodySmall.lineHeight,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+            text = formatNightSaverMinute(minuteOfDay),
+            color = colors.accentBrand,
+            fontSize = PlexusTypography.BodySmall.fontSize,
+            lineHeight = PlexusTypography.BodySmall.lineHeight,
+            fontWeight = FontWeight.Bold,
+        )
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = colors.accentBrand,
+        )
+    }
+}
+
+@Composable
+private fun NightSaverTimeDialog(
+    title: String,
+    hourLabel: String,
+    minuteLabel: String,
+    save: String,
+    cancel: String,
+    initialMinute: Int,
+    onDismiss: () -> Unit,
+    onSave: (Int) -> Unit,
+) {
+    var hourText by remember(initialMinute) { mutableStateOf((initialMinute / 60).toString()) }
+    var minuteText by remember(initialMinute) { mutableStateOf(twoDigitNightSaverPart(initialMinute % 60)) }
+    val hour = hourText.toIntOrNull()
+    val minute = minuteText.toIntOrNull()
+    val validMinute = if (hour != null && minute != null && hour in 0..23 && minute in 0..59) {
+        hour * 60 + minute
+    } else {
+        null
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = hourText,
+                    onValueChange = { value -> hourText = value.filter(Char::isDigit).take(2) },
+                    modifier = Modifier.weight(1f),
+                    label = { Text(hourLabel) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+                OutlinedTextField(
+                    value = minuteText,
+                    onValueChange = { value -> minuteText = value.filter(Char::isDigit).take(2) },
+                    modifier = Modifier.weight(1f),
+                    label = { Text(minuteLabel) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = validMinute != null,
+                onClick = { validMinute?.let(onSave) },
+            ) {
+                Text(save)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(cancel)
+            }
+        },
+    )
+}
+
+private fun formatNightSaverMinute(minuteOfDay: Int): String {
+    val normalized = minuteOfDay.coerceIn(0, 24 * 60 - 1)
+    return twoDigitNightSaverPart(normalized / 60) + ":" + twoDigitNightSaverPart(normalized % 60)
+}
+
+private fun twoDigitNightSaverPart(value: Int): String = if (value < 10) "0$value" else value.toString()
 
 @Composable
 private fun KillSwitchSettingsScreen(
@@ -1098,10 +1324,12 @@ internal fun SettingsCaption(text: String, emphasis: Boolean = false) {
 }
 
 @Composable
-private fun SplitTunnelAppPicker(
-    strings: SettingsScreenStrings,
+private fun SelectableAppPicker(
+    searchLabel: String,
+    noAppsText: String,
+    onlySelectedLabel: String,
     apps: List<SplitTunnelAppChoice>,
-    exclusions: Set<String>,
+    selectedPackages: Set<String>,
     onAppToggle: (String, Boolean) -> Unit,
 ) {
     val colors = plexusSemanticColors()
@@ -1110,7 +1338,7 @@ private fun SplitTunnelAppPicker(
         value = query,
         onValueChange = { query = it },
         modifier = Modifier.fillMaxWidth(),
-        label = { Text(strings.splitTunnelSearchLabel) },
+        label = { Text(searchLabel) },
         singleLine = true,
     )
     var onlySelected by remember { mutableStateOf(false) }
@@ -1124,7 +1352,7 @@ private fun SplitTunnelAppPicker(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = strings.splitTunnelOnlySelected,
+            text = onlySelectedLabel,
             modifier = Modifier.weight(1f),
             color = colors.textPrimary,
             fontSize = PlexusTypography.BodySmall.fontSize,
@@ -1138,15 +1366,15 @@ private fun SplitTunnelAppPicker(
     }
     val matchingApps = apps.filter {
         (query.isBlank() || it.label.contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true))
-            && (!onlySelected || it.packageName in exclusions)
+            && (!onlySelected || it.packageName in selectedPackages)
     }
-    val visibleApps = orderSplitTunnelApps(matchingApps, exclusions)
+    val visibleApps = orderSplitTunnelApps(matchingApps, selectedPackages)
     if (visibleApps.isEmpty()) {
-        SettingsCaption(text = strings.splitTunnelNoApps)
+        SettingsCaption(text = noAppsText)
     } else {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             visibleApps.forEach { app ->
-                val excluded = app.packageName in exclusions
+                val excluded = app.packageName in selectedPackages
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

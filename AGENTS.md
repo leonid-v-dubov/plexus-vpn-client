@@ -8,7 +8,7 @@ do not erode those boundaries inside this repository.
 
 - `./gradlew :androidApp:assembleDebug` — Android debug APK
 - `./gradlew :shared:config:jvmTest :shared:control:jvmTest :shared:subscription:jvmTest` — shared JVM tests
-- `./gradlew :androidApp:lintDebug` — Android lint
+- `./gradlew :androidApp:lintFullDebug :androidApp:lintPlayDebug` — Android lint
 - `python scripts/check_module_boundaries.py` — frozen module boundary scan
 - `python scripts/check_design_drift.py` — consumed design artifact integrity check
 - `python scripts/check_zero_telemetry.py <dependency-report>` — zero-telemetry dependency scan
@@ -91,6 +91,20 @@ do not erode those boundaries inside this repository.
   group stage. Group weights are deliberately equal: overload steering is the
   server's demotion priority, and capacity weighting would need a dedicated
   subscription marker.
+- Relay locality inside one country uses the ping pool: foreground coverage
+  probing measures one TCP-connect RTT per physical relay group (never only
+  the currently preferred one, which would lock the pool onto the first hash
+  winner) at most once per hour per network, and the rendezvous input is
+  restricted to groups within `best + max(20ms, 30%)` of the nearest measured
+  group. Evidence is scoped per network exactly like health, uses the median
+  of the newest samples as flap protection instead of a consecutive-count
+  state machine, and expires after 24h. Groups without evidence stay eligible
+  (fail-open), and with no evidence at all the ordering is byte-identical to
+  the pre-pool behavior. The pool gates locality only: RTT never measures
+  relay quality (a congested upstream keeps a low handshake RTT), so connect
+  and throughput evidence still dominate in the score stages before the group
+  preference is compared. This is relay-entry selection inside one pinned
+  exit, not latency-based exit switching.
 - Client throughput feedback is passive evidence only: fixed 60-second
   TrafficStats windows count only when at least 6 MiB moved through the active
   tunnel, and explicit speedtest results are recorded once for the technical
@@ -99,7 +113,11 @@ do not erode those boundaries inside this repository.
   health (hashed Wi-Fi/operator identity plus country), compare only same-exit
   siblings on that network, and never contain server names, UUIDs or network
   names. A sample is poor only when it is materially below a demonstrated
-  sibling reference; uniformly slow networks do not demote everything. Three
+  sibling reference; the per-network provider baseline is the fallback
+  reference when no sibling was ever measured, because otherwise a hash-pinned
+  congested relay could never accumulate poor verdicts. Uniformly slow
+  networks still do not demote everything because their baseline is equally
+  slow. Three
   consecutive poor samples demote a path, three consecutive good samples
   restore it, and demotions always expire after three days so an unused path
   re-enters rotation for re-evaluation. Direct decoy variants sharing one
@@ -134,6 +152,41 @@ do not erode those boundaries inside this repository.
   available, and fail-closed blackholes ownerless `INVALID_UID` flows before all
   bypass/proxy rules. Do not reorder or weaken that rule without a replacement
   forced-bind mitigation.
+
+
+## Night battery saver
+
+- Night saver is a local client policy: a configurable local-time window
+  (default 00:00-06:00, wrap-around supported, collapsed start=end inactive)
+  plus a non-interactive device state (screen off or keyguard locked). While it
+  is active the full-flavor service-loop update checks pause, steady tunnel
+  probes stretch from 15/60s to 120/300s, reserve recovery probes stretch
+  from 60s to 600s, and passive throughput evidence collection resets instead
+  of smearing short bursts across the sparse monitor interval.
+- Optional night traffic restriction is enforced inside xray owner routing,
+  never through Android per-app exclusion: exclusion would bypass the tunnel
+  rather than stop traffic. The ownerless `INVALID_UID` blackhole stays first;
+  the night UID block rule follows it and precedes bypass/proxy rules. Split
+  tunnel exclusions are temporarily not applied while the restriction is
+  active, because otherwise excluded apps could evade it. Owner-based
+  routing requires `ConnectivityManager.getConnectionOwnerUid`, and minSdk 29
+  (Android 10) is the deliberate floor: older Android cannot attribute
+  connections to apps at all.
+- The editable allowlist defaults to messengers; the user identity remains in
+  control after the first toggle because the effective list is materialized.
+  Push infrastructure packages and the VPN app itself stay allowed, while UIDs
+  below `FIRST_APPLICATION_UID` are never blocked. Shared UIDs fail open when
+  any package in the shared UID is allowed. The blocked inventory deliberately
+  matches launcher-entry apps that can be shown in settings; do not add
+  `QUERY_ALL_PACKAGES` for this feature without a deliberate Play-policy
+  decision.
+- Android activity probes must stay foreground-bound: endpoint RTT rows,
+  relay-coverage probes, ordinary subscription-refresh ticks, update-download
+  polling and provider baseline measurements stop in `onStop`. The tunnel-failure subscription
+  refresh is the deliberate exception because total-failure recovery currently
+  lives in `MainActivity` and the service stops itself after a non-lockdown
+  failure; do not "fix" that lifecycle without moving recovery ownership into
+  the service.
 
 ## Session statistics
 
