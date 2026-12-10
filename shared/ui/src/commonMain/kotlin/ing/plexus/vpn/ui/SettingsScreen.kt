@@ -742,7 +742,6 @@ private fun SplitTunnelingSettingsScreen(
                     saveErrorText = strings.countryPresetSaveError,
                     saveText = strings.save,
                     cancelText = strings.cancel,
-                    placeholderText = strings.countryPresetRulesPlaceholder,
                     onSave = onDomainBypassSave,
                 )
                 if (showPresetOverwriteWarning) {
@@ -1301,7 +1300,6 @@ private fun DomainBypassRulesRow(
     saveErrorText: String,
     saveText: String,
     cancelText: String,
-    placeholderText: String,
     onSave: (String) -> Unit,
 ) {
     val colors = plexusSemanticColors()
@@ -1376,8 +1374,16 @@ private fun DomainBypassRulesRow(
                             onValueChange = { draft = it },
                             modifier = Modifier.fillMaxWidth(),
                             minLines = 6,
-                            placeholder = { Text(text = placeholderText) },
                         )
+                        if (draft.isBlank()) {
+                            Text(
+                                text = emptyText,
+                                modifier = Modifier.padding(top = 8.dp),
+                                color = colors.textMuted,
+                                fontSize = PlexusTypography.Caption.fontSize,
+                                lineHeight = PlexusTypography.Caption.lineHeight,
+                            )
+                        }
                     } else {
                         Text(
                             text = if (atoms.isEmpty()) emptyText else atoms.joinToString("\n"),

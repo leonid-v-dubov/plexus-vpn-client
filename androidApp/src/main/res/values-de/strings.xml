@@ -100,7 +100,6 @@
     <string name="country_preset_edit_sign_in">Melde dich mit dem Konto an, dem dieses Abo gehört, um die Regeln zu bearbeiten.</string>
     <string name="country_preset_save_success">Gespeichert. Das Abo wird jetzt aktualisiert.</string>
     <string name="country_preset_save_error">Regeln konnten nicht gespeichert werden. Prüfe die Einträge und die Kontoberechtigung.</string>
-    <string name="country_preset_rules_placeholder">*.ru&#10;avito.com</string>
     <string name="country_preset_overwrite_title">Eigene Regeln ersetzen?</string>
     <string name="country_preset_overwrite_text">Die aktuelle Liste unterscheidet sich vom Länder-Preset. Beim Aktivieren des Presets werden deine Anpassungen überschrieben.</string>
     <string name="country_preset_overwrite_confirm">Ersetzen</string>
