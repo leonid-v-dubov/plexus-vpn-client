@@ -626,7 +626,7 @@ class MainActivity : ComponentActivity() {
                 summary = if (currentSubscription == null) {
                     stringResource(R.string.no_subscription)
                 } else {
-                    subscriptionTitleText
+                    subscriptionTitleText ?: stringResource(R.string.subscription_title)
                 },
                 quota = if (currentSubscription == null || usedBytes == null) {
                     null
