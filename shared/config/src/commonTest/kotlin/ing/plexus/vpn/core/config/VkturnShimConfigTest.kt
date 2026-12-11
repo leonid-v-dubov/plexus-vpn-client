@@ -94,4 +94,47 @@ class VkturnShimConfigTest {
         assertEquals("true", root.getValue("turn_tls").jsonPrimitive.content)
         assertEquals("relay.example", root.getValue("turn_sni").jsonPrimitive.content)
     }
+    @Test
+    fun `directudp carrier omits turn fields and carries the carrier key`() {
+        val metadata = VkturnMetadata(
+            version = 1,
+            terminators = listOf(VkturnTerminator(id = "msk1", host = "203.0.113.7", port = 46001)),
+            secret = "secret-material",
+            streams = 2,
+        )
+        val json = Json.parseToJsonElement(
+            VkturnShimConfig.buildShimConfigJson(
+                metadata = metadata,
+                terminator = metadata.terminators.first(),
+                target = null,
+                carrier = VkturnShimConfig.VkturnCarrier.DirectUdp,
+            ),
+        ).jsonObject
+        assertEquals("directudp", json["carrier"]?.jsonPrimitive?.content)
+        assertEquals("203.0.113.7:46001", json["peer"]?.jsonPrimitive?.content)
+        assertTrue("turn" !in json)
+        assertTrue("turn_tls" !in json)
+    }
+
+    @Test
+    fun `turn carrier still requires a target`() {
+        val metadata = VkturnMetadata(
+            version = 1,
+            terminators = listOf(VkturnTerminator(id = "msk1", host = "203.0.113.7", port = 46001)),
+            secret = "secret-material",
+            streams = 2,
+        )
+        var threw = false
+        try {
+            VkturnShimConfig.buildShimConfigJson(
+                metadata = metadata,
+                terminator = metadata.terminators.first(),
+                target = null,
+            )
+        } catch (expected: IllegalArgumentException) {
+            threw = true
+        }
+        assertTrue(threw)
+    }
 }
+

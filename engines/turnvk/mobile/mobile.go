@@ -53,6 +53,10 @@ type ShimConfig struct {
 	UseTLS     bool   `json:"turn_tls"`
 	UseTCP     bool   `json:"turn_tcp"`
 	TURNSNI    string `json:"turn_sni"`
+	// Carrier selects the datagram carrier: empty/"turn" is the default TURN
+	// relay carrier, "directudp" reaches the terminator directly without any
+	// relay or credential. Anything else is a config error.
+	Carrier string `json:"carrier"`
 	// DebugLog routes engine lifecycle logs (relay addresses, pool health;
 	// never credentials) to stderr, which gomobile forwards to logcat.
 	DebugLog bool `json:"debug_log"`
@@ -77,10 +81,17 @@ func Start(configJSON string, protector SocketProtector, credentials CredentialS
 	if err := json.Unmarshal([]byte(configJSON), &cfg); err != nil {
 		return nil, fmt.Errorf("parse shim config: %w", err)
 	}
-	if cfg.TURNServer == "" || cfg.Secret == "" || cfg.Peer == "" {
-		return nil, errors.New("shim config requires turn, secret and peer")
+	directUDP := cfg.Carrier == "directudp"
+	if cfg.Carrier != "" && !directUDP && cfg.Carrier != "turn" {
+		return nil, fmt.Errorf("unknown carrier %q", cfg.Carrier)
 	}
-	if credentials == nil && (cfg.Username == "" || cfg.Password == "") {
+	if cfg.Secret == "" || cfg.Peer == "" {
+		return nil, errors.New("shim config requires secret and peer")
+	}
+	if !directUDP && cfg.TURNServer == "" {
+		return nil, errors.New("shim config requires turn for the turn carrier")
+	}
+	if !directUDP && credentials == nil && (cfg.Username == "" || cfg.Password == "") {
 		return nil, errors.New("shim config requires user and pass without a credential source")
 	}
 	serverAddr, err := net.ResolveUDPAddr("udp", cfg.Peer)
@@ -110,6 +121,9 @@ func Start(configJSON string, protector SocketProtector, credentials CredentialS
 	}
 	if protector != nil {
 		clientCfg.SocketControl = protectControl(protector)
+	}
+	if directUDP {
+		clientCfg.Carrier = client.NewDirectUDPCarrier(clientCfg.SocketControl)
 	}
 	if credentials != nil {
 		clientCfg.CredentialProvider = credentialAdapter{source: credentials}

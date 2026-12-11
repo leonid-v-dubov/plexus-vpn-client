@@ -11,6 +11,13 @@ import kotlinx.serialization.json.put
  * credential material exactly like the subscription document it rides in:
  * the emitted JSON lives in process memory only, never in logs or files. */
 object VkturnShimConfig {
+    /** Datagram carrier toward the terminator. [Turn] rides the harvested
+     * TURN relay allocation; [DirectUdp] reaches the terminator without any
+     * relay or credential — cheap and fast-failing, but dead wherever plain
+     * UDP to the terminator host is filtered, so it sorts as the first cheap
+     * attempt inside the same-exit vkturn class. */
+    enum class VkturnCarrier { Turn, DirectUdp }
+
     /** One reachable TURN endpoint picked from a harvested credential's url
      * list. Plain UDP `turn:` entries are preferred because the transport's
      * wire shape is call-shaped UDP; TCP and TLS entries remain fallbacks. */
@@ -31,18 +38,23 @@ object VkturnShimConfig {
     fun buildShimConfigJson(
         metadata: VkturnMetadata,
         terminator: VkturnTerminator,
-        target: TurnTarget,
+        target: TurnTarget?,
         debugLog: Boolean = false,
+        carrier: VkturnCarrier = VkturnCarrier.Turn,
     ): String = buildJsonObject {
-        put("turn", JsonPrimitive(target.server))
+        require(carrier != VkturnCarrier.Turn || target != null) { "turn carrier requires a target" }
+        if (target != null) {
+            put("turn", JsonPrimitive(target.server))
+            if (target.useTls) {
+                put("turn_tls", JsonPrimitive(true))
+                target.sni?.let { put("turn_sni", JsonPrimitive(it)) }
+            }
+            if (target.useTcp) put("turn_tcp", JsonPrimitive(true))
+        }
         put("secret", JsonPrimitive(metadata.secret))
         put("peer", JsonPrimitive(terminator.host + ":" + terminator.port))
         put("streams", JsonPrimitive(metadata.streams))
-        if (target.useTls) {
-            put("turn_tls", JsonPrimitive(true))
-            target.sni?.let { put("turn_sni", JsonPrimitive(it)) }
-        }
-        if (target.useTcp) put("turn_tcp", JsonPrimitive(true))
+        if (carrier == VkturnCarrier.DirectUdp) put("carrier", JsonPrimitive("directudp"))
         if (debugLog) put("debug_log", JsonPrimitive(true))
     }.toString()
 
