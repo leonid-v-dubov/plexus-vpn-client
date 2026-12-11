@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -59,7 +60,7 @@ fun MainConnectScreen(
     hasSubscription: Boolean,
     refreshingSubscription: Boolean,
     profileTitle: String?,
-    quotaText: String,
+    quotaText: String?,
     quotaProgress: Float?,
     quotaExpiresText: String?,
     refreshNotice: String?,
@@ -134,6 +135,7 @@ fun MainConnectScreen(
                 .safeDrawingPadding()
                 .widthIn(max = 480.dp)
                 .fillMaxWidth()
+                .fillMaxHeight()
                 .padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -365,6 +367,8 @@ fun MainConnectScreen(
                     }
                 }
             }
+            Spacer(modifier = Modifier.weight(1f))
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -433,7 +437,7 @@ fun MainConnectScreen(
                     onClick = onTrafficClick,
                     modifier = Modifier.padding(bottom = 16.dp),
                     profileTitle = profileTitle.takeIf { hasSubscription },
-                    quotaText = quotaText.takeIf { hasSubscription },
+                    quotaText = quotaText?.takeIf { hasSubscription },
                     quotaProgress = quotaProgress.takeIf { hasSubscription },
                     quotaExpiresText = quotaExpiresText.takeIf { hasSubscription },
                 )

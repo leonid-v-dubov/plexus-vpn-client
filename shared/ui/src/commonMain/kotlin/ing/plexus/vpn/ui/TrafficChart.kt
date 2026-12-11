@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,6 +34,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
@@ -450,59 +453,31 @@ fun TrafficMiniCard(
                     modifier = Modifier.size(18.dp),
                 )
             }
-            if (profileTitle != null || quotaText != null) {
-                Column(
-                    modifier = Modifier.padding(top = 5.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+            if (profileTitle != null || quotaExpiresText != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     profileTitle?.let {
                         Text(
                             text = it,
+                            modifier = Modifier.weight(1f),
                             color = colors.textMuted,
                             fontSize = PlexusTypography.Caption.fontSize,
                             lineHeight = PlexusTypography.Caption.lineHeight,
                             maxLines = 1,
                         )
                     }
-                    quotaText?.let { quota ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = quota,
-                                modifier = Modifier.weight(1f),
-                                color = colors.textMuted,
-                                fontSize = PlexusTypography.Caption.fontSize,
-                                lineHeight = PlexusTypography.Caption.lineHeight,
-                                maxLines = 1,
-                            )
-                            quotaExpiresText?.let { expires ->
-                                Text(
-                                    text = expires,
-                                    color = colors.textMuted,
-                                    fontSize = PlexusTypography.Caption.fontSize,
-                                    lineHeight = PlexusTypography.Caption.lineHeight,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
-                    quotaProgress?.let { progress ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(4.dp)
-                                .background(colors.border, RoundedCornerShape(2.dp)),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(progress.coerceIn(0f, 1f))
-                                    .height(4.dp)
-                                    .background(colors.accentPrimary, RoundedCornerShape(2.dp)),
-                            )
-                        }
+                    quotaExpiresText?.let { expires ->
+                        Text(
+                            text = expires,
+                            color = colors.textMuted,
+                            fontSize = PlexusTypography.Caption.fontSize,
+                            lineHeight = PlexusTypography.Caption.lineHeight,
+                            maxLines = 1,
+                        )
                     }
                 }
             }
@@ -537,14 +512,50 @@ fun TrafficMiniCard(
                         lineHeight = PlexusTypography.Caption.lineHeight,
                     )
                 }
-                Row(
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!empty) {
+                    TrafficLegendEntry(color = colors.accentPrimary, label = proxyLabel, value = proxyText)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    TrafficLegendEntry(color = colors.warning, label = bypassLabel, value = bypassText)
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                quotaText?.let { quota ->
+                    Text(
+                        text = quota,
+                        color = colors.textPrimary,
+                        fontSize = PlexusTypography.Caption.fontSize,
+                        lineHeight = PlexusTypography.Caption.lineHeight,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+            }
+            quotaProgress?.let { progress ->
+                val fraction = progress.coerceIn(0f, 1f)
+                val barColor = if (fraction < 0.5f) {
+                    lerp(colors.success, colors.warning, fraction * 2f)
+                } else {
+                    lerp(colors.warning, colors.error, (fraction - 0.5f) * 2f)
+                }
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(top = 7.dp)
+                        .height(4.dp)
+                        .background(colors.border, RoundedCornerShape(PlexusRadius.Pill)),
                 ) {
-                    TrafficLegendEntry(color = colors.accentPrimary, label = proxyLabel, value = proxyText)
-                    TrafficLegendEntry(color = colors.warning, label = bypassLabel, value = bypassText)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(fraction)
+                            .height(4.dp)
+                            .background(barColor, RoundedCornerShape(PlexusRadius.Pill)),
+                    )
                 }
             }
         }

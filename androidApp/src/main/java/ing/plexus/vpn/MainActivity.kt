@@ -459,32 +459,30 @@ class MainActivity : ComponentActivity() {
             val usedBytes = currentSubscription?.quota?.usedBytes
             val totalBytes = currentSubscription?.quota?.totalBytes
             val monthlyQuotaText = when {
-                usedBytes != null && totalBytes != null -> stringResource(
-                    R.string.quota_used,
-                    formatBytes(usedBytes),
-                    formatBytes(totalBytes),
-                )
-                usedBytes != null -> stringResource(R.string.quota_used_no_total, formatBytes(usedBytes))
-                else -> stringResource(R.string.quota_unavailable)
+                usedBytes != null && totalBytes != null ->
+                    formatBytes(usedBytes) + "/" + formatBytes(totalBytes)
+                usedBytes != null -> formatBytes(usedBytes)
+                else -> null
             }
             val dailyUsedBytes = currentSubscription?.quota?.dailyUsedBytes
             val dailyTotalBytes = currentSubscription?.quota?.dailyTotalBytes
             val quotaText = if (dailyUsedBytes != null && dailyTotalBytes != null) {
-                monthlyQuotaText + " · " + stringResource(
-                    R.string.quota_daily_used,
-                    formatBytes(dailyUsedBytes),
-                    formatBytes(dailyTotalBytes),
-                )
+                val dailyText = formatBytes(dailyUsedBytes) + "/" + formatBytes(dailyTotalBytes)
+                listOfNotNull(monthlyQuotaText, dailyText).joinToString(" · ")
             } else {
                 monthlyQuotaText
             }
-            val quotaProgress = if (usedBytes != null && totalBytes != null && totalBytes > 0L) {
+            val monthlyFraction = if (usedBytes != null && totalBytes != null && totalBytes > 0L) {
                 (usedBytes.toDouble() / totalBytes.toDouble()).toFloat().coerceIn(0f, 1f)
-            } else if (usedBytes != null && totalBytes == null) {
-                0f
             } else {
                 null
             }
+            val dailyFraction = if (dailyUsedBytes != null && dailyTotalBytes != null && dailyTotalBytes > 0L) {
+                (dailyUsedBytes.toDouble() / dailyTotalBytes.toDouble()).toFloat().coerceIn(0f, 1f)
+            } else {
+                null
+            }
+            val quotaProgress = listOfNotNull(monthlyFraction, dailyFraction).maxOrNull()
             val quotaExpiresText = currentSubscription?.quota?.expiresAtEpochSeconds?.let { expiresAt ->
                 stringResource(R.string.quota_valid_until, formatDateEpochSeconds(expiresAt))
             }
