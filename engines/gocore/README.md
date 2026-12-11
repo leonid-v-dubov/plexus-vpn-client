@@ -7,7 +7,14 @@ to the official `XTLS/libXray` artifact, so `engines/xray` is unchanged.
 
 ## Pins
 
-- libXray `v1.261109.0` = tag `v26.11.9`, commit `5a0f7d8d` (xray-core `676eaf66`)
+- libXray `v1.261109.0` = tag `v26.11.9`, commit `5a0f7d8d` (xray-core `676eaf66`),
+  but xray-core itself is `replace`d with pristine `v26.11.9` plus
+  `engines/xray/patches/tls-sniff-multirecord.patch` — the same TLS ClientHello
+  reassembly fix the rebuilt official artifact carries, so fragmented
+  post-quantum ClientHellos sniff correctly in the combined runtime too.
+  Run `python provision-xray.py` once before building or testing this module;
+  it downloads the pristine tree, applies the patch and fetches the upstream
+  PR verification tests into the gitignored `build/xray-patched`.
 - amneziawg-go `v1.0.4` — v1.0.3 drops obfuscated replies after a single
   IPC apply; v1.0.4 is verified against the production AWG server
 - golang.org/x/mobile as pinned by libXray (`gomobile`/`gobind` installed
@@ -25,6 +32,9 @@ to the official `XTLS/libXray` artifact, so `engines/xray` is unchanged.
   netstack powers only the loopback socks5 mode (`startSocks`).
 
 ## Build
+
+Provision the patched xray-core tree first (idempotent, one-time per
+checkout): `python provision-xray.py`. Then:
 
 ```sh
 GOTOOLCHAIN=local gomobile bind -target android/arm64,android/amd64 -androidapi 26 -trimpath \
