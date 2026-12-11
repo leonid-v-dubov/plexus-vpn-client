@@ -4,7 +4,7 @@ xray-core is the generation-1 universal engine for the current Plexus production
 
 ## Binary provenance
 
-`libs/libXray.aar` is the official `XTLS/libXray` Android artifact from release `v26.11.9`, extracted from `libxray-android.zip` and pinned by SHA-256 in `libs/UPSTREAM.json`.
+`libs/libXray.aar` is currently a local rebuild of the `XTLS/libXray` `v26.11.9` wrapper against pristine xray-core `v26.11.9` plus the TLS ClientHello reassembly patch in `patches/` — the upstream release cannot sniff post-quantum ClientHellos split across TCP reads (XTLS/Xray-core#7286/#7540), which silently broke domain bypass routing for Chrome traffic. Provenance, hashes and reproduction steps are pinned in `libs/UPSTREAM.json` and `patches/BUILD.md`; return to the official artifact once an upstream release contains both fixes.
 
 - libXray wrapper license: MIT (`licenses/LIBXRAY-MIT.txt`)
 - xray-core license: MPL-2.0
