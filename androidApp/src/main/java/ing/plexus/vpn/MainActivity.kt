@@ -2923,8 +2923,8 @@ class MainActivity : ComponentActivity() {
         val span = endSec - startSec
         return when {
             span < 86_400L -> formatTrafficTime(startSec, "HH:mm")
-            span <= 3L * 86_400L -> formatTrafficTime(startSec, "d MMM")
-            else -> formatTrafficTime(startSec, "MMM yy")
+            span < 28L * 86_400L -> formatTrafficTime(startSec, "dd.MM")
+            else -> formatTrafficTime(startSec, "MM.yyyy")
         }
     }
 
@@ -2932,13 +2932,13 @@ class MainActivity : ComponentActivity() {
         val span = endSec - startSec
         return when {
             span < 86_400L -> {
-                val day = formatTrafficTime(startSec, "d MMM")
+                val day = formatTrafficTime(startSec, "dd.MM")
                 val from = formatTrafficTime(startSec, "HH:mm")
                 val to = formatTrafficTime(endSec, "HH:mm")
                 "$day, $from–$to"
             }
-            span <= 3L * 86_400L -> formatTrafficTime(startSec, "d MMM")
-            else -> formatTrafficTime(startSec, "LLLL yyyy")
+            span < 28L * 86_400L -> formatTrafficTime(startSec, "dd.MM")
+            else -> formatTrafficTime(startSec, "MM.yyyy")
         }
     }
 
