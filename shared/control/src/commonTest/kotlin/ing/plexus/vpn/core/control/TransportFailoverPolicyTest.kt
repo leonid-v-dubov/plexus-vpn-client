@@ -55,6 +55,27 @@ class TransportFailoverPolicyTest {
     }
 
     @Test
+    fun recoveryPrimariesCoverEveryPrimaryInARealisticSameExitFleet() {
+        val finlandPrimaries = listOf(
+            endpoint("direct", "Finland", TransportProtocol.VlessReality, EndpointRouteClass.Direct),
+            endpoint("direct-alt", "Finland", TransportProtocol.VlessReality, EndpointRouteClass.Direct),
+            endpoint("relay-a", "Finland", TransportProtocol.VlessReality, EndpointRouteClass.MskRelay),
+            endpoint("relay-a-alt", "Finland", TransportProtocol.VlessReality, EndpointRouteClass.MskRelay),
+            endpoint("relay-b", "Finland", TransportProtocol.VlessReality, EndpointRouteClass.MskRelay),
+            endpoint("relay-b-alt", "Finland", TransportProtocol.VlessReality, EndpointRouteClass.MskRelay),
+        )
+        val finlandReserve = endpoint("finland-xhttp", "Finland", TransportProtocol.VlessXhttp, EndpointRouteClass.XhttpFallback)
+        val otherExit = endpoint("moscow", "Moscow", TransportProtocol.VlessReality, EndpointRouteClass.MskRelay)
+
+        val primaries = TransportFailoverPolicy.recoveryPrimaries(
+            endpoints = finlandPrimaries + finlandReserve + otherExit,
+            activeEndpoint = finlandReserve,
+        )
+
+        assertEquals(finlandPrimaries.map { it.id }.toSet(), primaries.map { it.id }.toSet())
+    }
+
+    @Test
     fun sameExitTransportsCollapseIntoOneLogicalRow() {
         val relay = endpoint("relay", "Finland", TransportProtocol.VlessReality, EndpointRouteClass.MskRelay)
         val direct = endpoint("direct", "Finland", TransportProtocol.VlessReality, EndpointRouteClass.Direct)
