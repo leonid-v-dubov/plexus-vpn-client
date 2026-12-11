@@ -978,6 +978,21 @@ class MainActivity : ComponentActivity() {
                         connectGlyph = connectGlyph,
                         activeFeatureText = activeFeatureText,
                         sessionStats = sessionStats,
+                        trafficAxisStartLabel = trafficNowSec.let { nowSec ->
+                            java.time.Instant.ofEpochSecond(nowSec - 24L * 3600L)
+                                .atZone(java.time.ZoneId.systemDefault())
+                                .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+                        },
+                        trafficAxisMidLabel = trafficNowSec.let { nowSec ->
+                            java.time.Instant.ofEpochSecond(nowSec - 12L * 3600L)
+                                .atZone(java.time.ZoneId.systemDefault())
+                                .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+                        },
+                        trafficAxisEndLabel = trafficNowSec.let { nowSec ->
+                            java.time.Instant.ofEpochSecond(nowSec)
+                                .atZone(java.time.ZoneId.systemDefault())
+                                .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+                        },
                         trafficMini = run {
                             val nowSec = trafficNowSec
                             val startSec = nowSec - 24L * 3600L

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -428,6 +429,9 @@ fun TrafficMiniCard(
     quotaText: String? = null,
     quotaProgress: Float? = null,
     quotaExpiresText: String? = null,
+    axisStartLabel: String = "-24 h",
+    axisMidLabel: String = "-12 h",
+    axisEndLabel: String = "0",
 ) {
     val colors = plexusSemanticColors()
     val empty = bars.all { it.proxyBytes + it.bypassBytes == 0L }
@@ -507,20 +511,20 @@ fun TrafficMiniCard(
             if (!empty) {
                 Row(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "-24 h",
+                        text = axisStartLabel,
                         modifier = Modifier.weight(1f),
                         color = colors.textMuted,
                         fontSize = PlexusTypography.Caption.fontSize,
                         lineHeight = PlexusTypography.Caption.lineHeight,
                     )
                     Text(
-                        text = "-12 h",
+                        text = axisMidLabel,
                         color = colors.textMuted,
                         fontSize = PlexusTypography.Caption.fontSize,
                         lineHeight = PlexusTypography.Caption.lineHeight,
                     )
                     Text(
-                        text = "0",
+                        text = axisEndLabel,
                         modifier = Modifier.weight(1f),
                         color = colors.textMuted,
                         fontSize = PlexusTypography.Caption.fontSize,
@@ -570,7 +574,7 @@ fun TrafficMiniCard(
                     ) {
                         Box(
                             modifier = Modifier
-                                .width(fullWidth)
+                                .requiredWidth(fullWidth)
                                 .height(4.dp)
                                 .background(
                                     Brush.horizontalGradient(
