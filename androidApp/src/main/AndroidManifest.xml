@@ -67,7 +67,7 @@
 
         <provider
             android:name=".diagnostics.DiagnosticsFileProvider"
-            android:authorities="ing.plexus.vpn.diagnostics.provider"
+            android:authorities="${applicationId}.diagnostics.provider"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data

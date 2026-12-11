@@ -4,6 +4,8 @@ import ing.plexus.vpn.core.domain.BypassCatalogV2
 import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.core.domain.EndpointRouteClass
 import ing.plexus.vpn.core.domain.TransportProtocol
+import ing.plexus.vpn.core.domain.VkturnMetadata
+import ing.plexus.vpn.core.domain.VkturnTerminator
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -18,6 +20,13 @@ object LegacySubscriptionParser {
     private val bypassAtomPattern = Regex("(domain:|geosite:|geoip:|full:|keyword:)?[a-z0-9*_.-]+")
     private const val BypassMetadataPrefix = "#plexus-bypass:"
     private const val BypassV2MetadataPrefix = "#plexus-bypass-v2:"
+    private const val VkturnMetadataPrefix = "#plexus-vkturn:"
+    private val vkturnTermIdPattern = Regex("[a-z0-9-]+")
+    private val vkturnIpv4Pattern = Regex("""(\d{1,3}\.){3}\d{1,3}""")
+    private val vkturnHostnamePattern = Regex(
+        "([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(\\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*",
+    )
+    private val vkturnSecretPattern = Regex("[A-Za-z0-9+/]+={0,2}")
 
     fun isJsonProfileBody(body: String): Boolean = body.trimStart().startsWith("[")
 
@@ -42,13 +51,21 @@ object LegacySubscriptionParser {
         val bypassV2 = lines.firstOrNull { it.startsWith(BypassV2MetadataPrefix) }
             ?.substringAfter(BypassV2MetadataPrefix)
             ?.let(::parseBypassV2)
+        val vkturn = lines.firstOrNull { it.startsWith(VkturnMetadataPrefix) }
+            ?.substringAfter(VkturnMetadataPrefix)
+            ?.let(::parseVkturnMetadata)
         val endpoints = mutableListOf<Endpoint>()
         for (link in links) {
             val endpoint = parseVlessLink(link)
                 ?: return SubscriptionParseResult.Failure(SubscriptionParseError.InvalidEndpoint)
             endpoints += endpoint
         }
-        return SubscriptionParseResult.Success(endpoints.distinctBy { it.id }, bypassDomains, bypassV2)
+        return SubscriptionParseResult.Success(
+            endpoints.distinctBy { it.id },
+            bypassDomains,
+            bypassV2,
+            vkturn,
+        )
     }
 
     /** The server owns validation; the client still drops malformed atoms
@@ -85,6 +102,57 @@ object LegacySubscriptionParser {
             }
         }
         return BypassCatalogV2(catalog, custom)
+    }
+
+    /** The `#plexus-vkturn` line is pipe-separated `k=v` pairs:
+     * `v=1|term=<id>:<host>:<port>[,<id2>:<host2>:<port2>]|secret=<base64>|streams=<n>`.
+     * Validation is fail-closed like the rest of the transport surface: the
+     * metadata is credential material the client only partially understands,
+     * so ANY malformed required element discards the whole line and the parse
+     * itself still succeeds. Unknown keys are ignored for forward
+     * compatibility; a duplicated key keeps its first occurrence. */
+    internal fun parseVkturnMetadata(raw: String): VkturnMetadata? {
+        val fields = linkedMapOf<String, String>()
+        for (pair in raw.trim().split('|')) {
+            val key = pair.substringBefore('=').trim()
+            val value = pair.substringAfter('=', "").trim()
+            if (key.isNotEmpty() && key !in fields) fields[key] = value
+        }
+        if (fields["v"]?.toIntOrNull() != 1) return null
+        val terminators = fields["term"]
+            ?.takeIf { it.isNotEmpty() }
+            ?.split(',')
+            ?.map { entry ->
+                val parts = entry.trim().split(':')
+                if (parts.size != 3) return null
+                val port = parts[2].toIntOrNull() ?: return null
+                if (!vkturnTermIdPattern.matches(parts[0])) return null
+                if (!isVkturnTerminatorHost(parts[1])) return null
+                if (port !in 1..65535) return null
+                VkturnTerminator(parts[0], parts[1], port)
+            }
+            ?.takeIf { it.isNotEmpty() }
+            ?: return null
+        val secret = fields["secret"]
+            ?.takeIf { vkturnSecretPattern.matches(it) }
+            ?.takeIf { decodedLength(it) >= 16 }
+            ?: return null
+        val streams = fields["streams"]?.toIntOrNull()?.takeIf { it in 1..8 } ?: return null
+        return VkturnMetadata(version = 1, terminators = terminators, secret = secret, streams = streams)
+    }
+
+    private fun isVkturnTerminatorHost(host: String): Boolean {
+        if (host.isEmpty() || host.length > 253) return false
+        if (vkturnIpv4Pattern.matches(host)) {
+            return host.split('.').all { it.toInt() <= 255 }
+        }
+        return vkturnHostnamePattern.matches(host)
+    }
+
+    @OptIn(ExperimentalEncodingApi::class)
+    private fun decodedLength(base64Value: String): Int {
+        val padded = base64Value + "=".repeat((4 - base64Value.length % 4) % 4)
+        return runCatching { Base64.decode(padded).size }.getOrDefault(0)
     }
 
     private fun parseVlessLink(link: String): Endpoint? {
@@ -297,6 +365,7 @@ sealed interface SubscriptionParseResult {
         val endpoints: List<Endpoint>,
         val bypassDomains: List<String> = emptyList(),
         val bypassV2: BypassCatalogV2? = null,
+        val vkturn: VkturnMetadata? = null,
     ) : SubscriptionParseResult
     data class Failure(val error: SubscriptionParseError) : SubscriptionParseResult
 }

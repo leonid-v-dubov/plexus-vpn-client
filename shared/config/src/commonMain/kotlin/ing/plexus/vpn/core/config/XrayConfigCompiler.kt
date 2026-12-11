@@ -29,8 +29,45 @@ object XrayConfigCompiler {
             TransportProtocol.VlessXhttp -> xhttpOutbound(endpoint)
             else -> throw IllegalArgumentException("unsupported endpoint protocol")
         }
+        return clientConfigJson(endpoint.title, proxy, routingRules(bypassDomains))
+    }
+
+    /** The vkturn unified-path variant: identical tun inbound, routing and
+     * bypass treatment as [clientConfig], but the default (non-bypass) outbound
+     * is an auth-less socks5 hop to the loopback port of the in-process
+     * amneziawg netstack daemon instead of vless. The port only exists once the
+     * daemon is up, so this is compiled at connect-attempt time.
+     * [suppressBypass] drops the direct routing rules entirely: whitelist-mode
+     * evidence that nothing RU passes direct anymore means bypass traffic must
+     * ride the tunnel too or it is blackholed. */
+    fun vkturnClientConfig(
+        endpoint: Endpoint,
+        socksPort: Int,
+        bypassDomains: List<String> = emptyList(),
+        suppressBypass: Boolean = false,
+    ): String {
+        if (socksPort !in 1..65535) {
+            throw IllegalArgumentException("socks port out of range")
+        }
+        val proxy = buildJsonObject {
+            put("protocol", "socks")
+            put("tag", "proxy")
+            put("settings", buildJsonObject {
+                putJsonArray("servers") {
+                    add(buildJsonObject {
+                        put("address", "127.0.0.1")
+                        put("port", socksPort)
+                    })
+                }
+            })
+        }
+        val rules = routingRules(if (suppressBypass) emptyList() else bypassDomains)
+        return clientConfigJson(endpoint.title, proxy, rules)
+    }
+
+    private fun clientConfigJson(remarks: String, proxy: JsonObject, rules: JsonArray): String {
         val config = buildJsonObject {
-            put("remarks", endpoint.title)
+            put("remarks", remarks)
             put("log", buildJsonObject {
                 put("loglevel", "warning")
             })
@@ -58,7 +95,7 @@ object XrayConfigCompiler {
             }
             put("routing", buildJsonObject {
                 put("domainStrategy", "IPIfNonMatch")
-                put("rules", routingRules(bypassDomains))
+                put("rules", rules)
             })
         }
         return json.encodeToString(JsonObject.serializer(), config)

@@ -2,6 +2,7 @@ package ing.plexus.vpn
 
 import android.app.Application
 import android.content.Context
+import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 
 class PlexusVpnApp : Application() {
@@ -18,6 +19,8 @@ object ReleasePushSubscription {
 
     fun subscribe(context: Context) {
         if (BuildConfig.FLAVOR != "full") return
+        // Side-by-side debug packages have no Firebase client configuration.
+        if (FirebaseApp.getApps(context).isEmpty()) return
         FirebaseMessaging.getInstance().subscribeToTopic(ReleaseTopic)
     }
 }

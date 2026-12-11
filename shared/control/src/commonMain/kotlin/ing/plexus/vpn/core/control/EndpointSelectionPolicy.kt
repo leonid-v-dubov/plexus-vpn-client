@@ -185,7 +185,14 @@ object EndpointSelectionPolicy {
         val directSlots = scored.count { it.endpoint.routeClass == EndpointRouteClass.Direct }
         val additionalDirectSlots = (directSlots - 1).coerceAtLeast(0)
         guaranteeReserveSeat(scored, additionalDirectSlots)
-        return scored.take(config.baseCandidates + additionalDirectSlots)
+        val window = scored.take(config.baseCandidates + additionalDirectSlots).toMutableList()
+        // A reserve transport that scores below the whole window is still the
+        // documented last-resort fallback and must stay reachable: appending it
+        // preserves "tried last" ordering without displacing scored candidates.
+        scored.drop(window.size)
+            .filter { TransportFailoverPolicy.isReserveTransport(it.endpoint) && !it.assessment.hardDown }
+            .forEach { window += it }
+        return window
     }
 
     /** A reserve transport must be reachable within the candidate window even

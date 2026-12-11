@@ -19,7 +19,9 @@ object TransportFailoverPolicy {
     )
 
     fun isReserveTransport(endpoint: Endpoint): Boolean =
-        endpoint.protocol == TransportProtocol.VlessXhttp || endpoint.routeClass == EndpointRouteClass.XhttpFallback
+        endpoint.protocol == TransportProtocol.VlessXhttp ||
+            endpoint.protocol == TransportProtocol.AmneziaWg ||
+            endpoint.routeClass == EndpointRouteClass.XhttpFallback
 
     fun isPrimaryTransport(endpoint: Endpoint): Boolean =
         endpoint.protocol != TransportProtocol.Unsupported && !isReserveTransport(endpoint)
@@ -63,8 +65,36 @@ object TransportFailoverPolicy {
 
     fun recoveryPrimaries(endpoints: List<Endpoint>, activeEndpoint: Endpoint): List<Endpoint> {
         if (!isReserveTransport(activeEndpoint)) return emptyList()
-        return plan(endpoints, activeEndpoint.id, activeEndpoint.id).primaryEndpoints
+        // Anchor on the active endpoint's exit key rather than on the plan's
+        // preferred/current lookup: a reserve transport is failover machinery
+        // and need not itself be present in the endpoint list.
+        return endpoints.filter { isPrimaryTransport(it) && sameExit(it, activeEndpoint) }
     }
+
+    /** Whether an endpoint id belongs to a synthetic vkturn fallback
+     * candidate. The ui needs this to surface the censorship-fallback notice:
+     * vkturn endpoints never appear in the subscription document, so a plain
+     * id lookup against the stored snapshot misses them. */
+    fun isVkturnCandidateId(endpointId: String?): Boolean =
+        endpointId != null && endpointId.endsWith(":vkturn")
+
+    /** Synthetic vkturn fallback candidates: one per distinct exit in the
+     * candidate list, sharing that exit's title so [sameExit] keeps them inside
+     * the same-exit failover universe. The `<exit>:vkturn` id is stable across
+     * refreshes so health and throughput evidence accumulate on one identity.
+     * These endpoints carry no server material — the vkturn connect path pulls
+     * its parameters from the encrypted device-peer store at attempt time. */
+    fun vkturnCandidates(endpoints: List<Endpoint>): List<Endpoint> =
+        endpoints
+            .filter { it.protocol != TransportProtocol.Unsupported }
+            .distinctBy(::exitKey)
+            .map { exitRepresentative ->
+                Endpoint(
+                    id = exitKey(exitRepresentative) + ":vkturn",
+                    title = exitRepresentative.title,
+                    protocol = TransportProtocol.AmneziaWg,
+                )
+            }
 
     /** User-visible rows are logical exits, not transport mechanics. A direct
      * path, several country relays and the xhttp reserve of the same exit collapse

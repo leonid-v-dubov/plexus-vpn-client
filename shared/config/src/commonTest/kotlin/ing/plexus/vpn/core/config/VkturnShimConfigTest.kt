@@ -1,0 +1,97 @@
+package ing.plexus.vpn.core.config
+
+import ing.plexus.vpn.core.domain.VkturnMetadata
+import ing.plexus.vpn.core.domain.VkturnTerminator
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class VkturnShimConfigTest {
+    @Test
+    fun `prefers plain udp turn urls`() {
+        val target = VkturnShimConfig.selectTurnTarget(
+            listOf(
+                "turn:10.0.0.1:19302?transport=tcp",
+                "turn:10.0.0.2:19302",
+            ),
+        )
+        assertEquals(VkturnShimConfig.TurnTarget(server = "10.0.0.2:19302"), target)
+    }
+
+    @Test
+    fun `falls back to tcp transport when no udp url exists`() {
+        val target = VkturnShimConfig.selectTurnTarget(
+            listOf("turns:relay.example:443", "turn:10.0.0.1:19302?transport=tcp"),
+        )
+        assertEquals(
+            VkturnShimConfig.TurnTarget(server = "10.0.0.1:19302", useTcp = true),
+            target,
+        )
+    }
+
+    @Test
+    fun `turns urls select tls with sni`() {
+        val target = VkturnShimConfig.selectTurnTarget(listOf("turns:relay.example:443"))
+        assertEquals(
+            VkturnShimConfig.TurnTarget(server = "relay.example:443", useTls = true, sni = "relay.example"),
+            target,
+        )
+    }
+
+    @Test
+    fun `rejects malformed and non-turn urls`() {
+        assertNull(VkturnShimConfig.selectTurnTarget(listOf("http://example.invalid", "turn:")))
+        assertNull(VkturnShimConfig.selectTurnTarget(emptyList()))
+        assertNull(VkturnShimConfig.selectTurnTarget(listOf("turn:host:notaport")))
+        assertNull(VkturnShimConfig.selectTurnTarget(listOf("turn:host:99999")))
+    }
+
+    @Test
+    fun `assembles the shim config json`() {
+        val metadata = VkturnMetadata(
+            version = 1,
+            terminators = listOf(VkturnTerminator("msk1", "10.9.0.1", 46001)),
+            secret = "c2VjcmV0",
+            streams = 2,
+        )
+        val json = VkturnShimConfig.buildShimConfigJson(
+            metadata = metadata,
+            terminator = metadata.terminators.first(),
+            target = VkturnShimConfig.TurnTarget(server = "10.0.0.2:19302"),
+            debugLog = true,
+        )
+        val root = Json.parseToJsonElement(json).jsonObject
+        assertEquals("10.0.0.2:19302", root.getValue("turn").jsonPrimitive.content)
+        assertEquals("c2VjcmV0", root.getValue("secret").jsonPrimitive.content)
+        assertEquals("10.9.0.1:46001", root.getValue("peer").jsonPrimitive.content)
+        assertEquals("2", root.getValue("streams").jsonPrimitive.content)
+        assertTrue(root.getValue("debug_log").jsonPrimitive.content.toBoolean())
+        assertTrue(!root.containsKey("turn_tls") && !root.containsKey("turn_tcp"))
+    }
+
+    @Test
+    fun `tls target emits sni`() {
+        val metadata = VkturnMetadata(
+            version = 1,
+            terminators = listOf(VkturnTerminator("msk1", "10.9.0.1", 46001)),
+            secret = "c2VjcmV0",
+            streams = 2,
+        )
+        val json = VkturnShimConfig.buildShimConfigJson(
+            metadata = metadata,
+            terminator = metadata.terminators.first(),
+            target = VkturnShimConfig.TurnTarget(
+                server = "relay.example:443",
+                useTls = true,
+                sni = "relay.example",
+            ),
+        )
+        val root = Json.parseToJsonElement(json).jsonObject
+        assertEquals("true", root.getValue("turn_tls").jsonPrimitive.content)
+        assertEquals("relay.example", root.getValue("turn_sni").jsonPrimitive.content)
+    }
+}

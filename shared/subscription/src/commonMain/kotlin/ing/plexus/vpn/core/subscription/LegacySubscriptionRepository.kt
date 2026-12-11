@@ -117,6 +117,7 @@ class LegacySubscriptionRepository(
             updateIntervalHours = SubscriptionMetadataParser.updateIntervalHours(headers),
             bypassDomains = parsed.bypassDomains,
             bypassV2 = parsed.bypassV2,
+            vkturn = parsed.vkturn,
         )
         return runCatching {
             store.save(snapshot)

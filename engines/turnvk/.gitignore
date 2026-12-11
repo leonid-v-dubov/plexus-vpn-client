@@ -1,0 +1,9 @@
+# local build artifacts
+*.exe
+turnvk-server
+turnvk-probe
+turnvk-client
+turnvk-soak
+turnvk-downprobe
+turnvk-alloctest
+*-linux

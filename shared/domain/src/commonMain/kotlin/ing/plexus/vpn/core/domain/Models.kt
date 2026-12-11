@@ -76,6 +76,54 @@ data class BypassCatalogV2(
     val customAtoms: List<String>? = null,
 )
 
+/** One vkturn fallback terminator advertised by the subscription metadata:
+ * a logical id plus the reachable host:port of that terminator. Terminators
+ * only forward to our own VPN ingress; they carry no credentials themselves. */
+data class VkturnTerminator(
+    val id: String,
+    val host: String,
+    val port: Int,
+)
+
+/** Server-published vkturn fallback transport metadata parsed off the
+ * `#plexus-vkturn` subscription line. The terminator secret is credential
+ * material exactly like the subscription URL itself: it may only live in
+ * memory and in the encrypted snapshot store, never in logs or diagnostics.
+ * Null for terminator-less fleets and pre-vkturn snapshots. */
+data class VkturnMetadata(
+    val version: Int,
+    val terminators: List<VkturnTerminator>,
+    val secret: String,
+    val streams: Int,
+)
+
+/** Persisted per-installation vkturn device peer. The private key is the most
+ * sensitive credential material in the client: it exists only in memory and in
+ * the encrypted store, never in logs, diagnostics or plaintext files.
+ * `h1`..`h4` are unsigned 32-bit magic headers carried as Long because the
+ * values can exceed Int.MAX_VALUE. `subscriptionUrl` records which
+ * subscription the peer was minted against. */
+data class VkturnDeviceState(
+    val deviceId: String,
+    val privateKey: String,
+    val publicKey: String,
+    val address: String,
+    val serverPublicKey: String,
+    val jc: Int? = null,
+    val jmin: Int? = null,
+    val jmax: Int? = null,
+    val s1: Int? = null,
+    val s2: Int? = null,
+    val h1: Long? = null,
+    val h2: Long? = null,
+    val h3: Long? = null,
+    val h4: Long? = null,
+    val mtu: Int,
+    val persistentKeepalive: Int,
+    val subscriptionUrl: String,
+    val mintedAtEpochSeconds: Long,
+)
+
 /** Locally cached subscription state. The URL and endpoint UUIDs are credential
  * material and platform stores must persist this snapshot encrypted at rest. */
 data class SubscriptionSnapshot(
@@ -90,6 +138,9 @@ data class SubscriptionSnapshot(
      * either an older server or a peer with no domain bypass configured. */
     val bypassDomains: List<String> = emptyList(),
     val bypassV2: BypassCatalogV2? = null,
+    /** vkturn fallback transport metadata; null when the subscription carries
+     * no `#plexus-vkturn` line or the fleet has no terminator configured. */
+    val vkturn: VkturnMetadata? = null,
 )
 
 data class RoutePolicy(

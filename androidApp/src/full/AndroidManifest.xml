@@ -6,7 +6,7 @@
     <application>
         <provider
             android:name="androidx.core.content.FileProvider"
-            android:authorities="ing.plexus.vpn.updates.provider"
+            android:authorities="${applicationId}.updates.provider"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data
