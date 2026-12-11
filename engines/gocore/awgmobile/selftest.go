@@ -35,6 +35,9 @@ type Config struct {
 	H2         uint32 `json:"h2"`
 	H3         uint32 `json:"h3"`
 	H4         uint32 `json:"h4"`
+	// KeepaliveSeconds overrides the persistent keepalive interval; nil keeps
+	// the legacy default of 21 seconds. Zero disables keepalives.
+	KeepaliveSeconds *int `json:"persistent_keepalive"`
 }
 
 func hexKey(b64 string) (string, error) {
@@ -71,9 +74,19 @@ func uapiConfig(cfg Config) (string, error) {
 		"public_key=" + pub,
 		"endpoint=" + cfg.Endpoint,
 		"allowed_ip=0.0.0.0/0",
-		"persistent_keepalive_interval=21",
+		fmt.Sprintf("persistent_keepalive_interval=%d", keepalive(cfg)),
 		"",
 	}, "\n"), nil
+}
+
+func keepalive(cfg Config) int {
+	if cfg.KeepaliveSeconds == nil {
+		return 21
+	}
+	if *cfg.KeepaliveSeconds < 0 || *cfg.KeepaliveSeconds > 600 {
+		return 21
+	}
+	return *cfg.KeepaliveSeconds
 }
 
 // SelfTest brings up an AWG device on an in-memory TUN towards cfg.Endpoint
