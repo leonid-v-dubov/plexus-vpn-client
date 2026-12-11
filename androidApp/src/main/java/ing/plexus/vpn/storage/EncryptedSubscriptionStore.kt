@@ -10,7 +10,11 @@ import ing.plexus.vpn.core.domain.EndpointRouteClass
 import ing.plexus.vpn.core.domain.QuotaSnapshot
 import ing.plexus.vpn.core.domain.SubscriptionSnapshot
 import ing.plexus.vpn.core.domain.TransportProtocol
+import ing.plexus.vpn.core.domain.VkturnDeviceState
+import ing.plexus.vpn.core.domain.VkturnMetadata
+import ing.plexus.vpn.core.domain.VkturnTerminator
 import ing.plexus.vpn.core.subscription.SubscriptionStore
+import ing.plexus.vpn.core.subscription.VkturnDeviceStore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.GeneralSecurityException
@@ -24,7 +28,7 @@ import javax.crypto.spec.GCMParameterSpec
  * serialized snapshot is encrypted with an Android Keystore-backed AES-GCM key;
  * the URL, endpoint UUIDs and cached transport parameters never touch plaintext
  * SharedPreferences or files. */
-class EncryptedSubscriptionStore(context: Context) : SubscriptionStore {
+class EncryptedSubscriptionStore(context: Context) : SubscriptionStore, VkturnDeviceStore {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PreferencesName, Context.MODE_PRIVATE)
 
@@ -52,8 +56,41 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore {
 
     @Synchronized
     override fun clear() {
-        val ok = prefs.edit().remove(PayloadKey).commit()
+        val ok = prefs.edit()
+            .remove(PayloadKey)
+            .remove(VkturnPayloadKey)
+            .commit()
         if (!ok) throw GeneralSecurityException("subscription store clear failed")
+    }
+
+    @Synchronized
+    override fun loadVkturnDevice(): VkturnDeviceState? {
+        val encoded = prefs.getString(VkturnPayloadKey, null) ?: return null
+        return runCatching {
+            val plain = decrypt(Base64.decode(encoded, Base64.NO_WRAP))
+            vkturnDeviceFromJson(JSONObject(plain.decodeToString()))
+        }.getOrElse {
+            // Only the corrupt device payload is dropped; the subscription
+            // snapshot is an unrelated credential and stays untouched.
+            prefs.edit().remove(VkturnPayloadKey).commit()
+            null
+        }
+    }
+
+    @Synchronized
+    override fun saveVkturnDevice(state: VkturnDeviceState) {
+        val plain = vkturnDeviceToJson(state).toString().encodeToByteArray()
+        val encrypted = encrypt(plain)
+        val ok = prefs.edit()
+            .putString(VkturnPayloadKey, Base64.encodeToString(encrypted, Base64.NO_WRAP))
+            .commit()
+        if (!ok) throw GeneralSecurityException("vkturn device store commit failed")
+    }
+
+    @Synchronized
+    override fun clearVkturnDevice() {
+        val ok = prefs.edit().remove(VkturnPayloadKey).commit()
+        if (!ok) throw GeneralSecurityException("vkturn device store clear failed")
     }
 
     private fun encrypt(plain: ByteArray): ByteArray {
@@ -121,6 +158,22 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore {
             put("dailyTotalBytes", snapshot.quota.dailyTotalBytes ?: JSONObject.NULL)
             put("dailyResetAtEpochSeconds", snapshot.quota.dailyResetAtEpochSeconds ?: JSONObject.NULL)
         })
+        snapshot.vkturn?.let { metadata ->
+            root.put("vkturn", JSONObject().apply {
+                put("v", metadata.version)
+                put("streams", metadata.streams)
+                put("secret", metadata.secret)
+                put("term", JSONArray().apply {
+                    metadata.terminators.forEach { terminator ->
+                        put(JSONObject().apply {
+                            put("id", terminator.id)
+                            put("host", terminator.host)
+                            put("port", terminator.port)
+                        })
+                    }
+                })
+            })
+        }
         root.put("endpoints", JSONArray().apply {
             snapshot.endpoints.forEach { endpoint ->
                 put(JSONObject().apply {
@@ -221,6 +274,77 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore {
                     },
                 )
             },
+            vkturn = vkturnFromJson(root.optJSONObject("vkturn")),
+        )
+    }
+
+    /** The stored metadata was validated before it was ever persisted and the
+     * GCM tag guarantees integrity; the read still degrades to null rather
+     * than trusting a payload that violates the contract. */
+    private fun vkturnFromJson(vkturnJson: JSONObject?): VkturnMetadata? {
+        val json = vkturnJson ?: return null
+        if (json.optInt("v") != 1) return null
+        val secret = json.optString("secret").takeIf { it.isNotBlank() } ?: return null
+        val streams = json.optInt("streams").takeIf { it in 1..8 } ?: return null
+        val array = json.optJSONArray("term") ?: return null
+        val terminators = List(array.length()) { index ->
+            val item = array.optJSONObject(index) ?: return null
+            val id = item.optString("id").takeIf { it.isNotBlank() } ?: return null
+            val host = item.optString("host").takeIf { it.isNotBlank() } ?: return null
+            val port = item.optInt("port").takeIf { it in 1..65535 } ?: return null
+            VkturnTerminator(id, host, port)
+        }
+        if (terminators.isEmpty()) return null
+        return VkturnMetadata(version = 1, terminators = terminators, secret = secret, streams = streams)
+    }
+
+    private fun vkturnDeviceToJson(state: VkturnDeviceState): JSONObject = JSONObject().apply {
+        put("version", 1)
+        put("deviceId", state.deviceId)
+        put("privateKey", state.privateKey)
+        put("publicKey", state.publicKey)
+        put("address", state.address)
+        put("serverPublicKey", state.serverPublicKey)
+        put("jc", state.jc ?: JSONObject.NULL)
+        put("jmin", state.jmin ?: JSONObject.NULL)
+        put("jmax", state.jmax ?: JSONObject.NULL)
+        put("s1", state.s1 ?: JSONObject.NULL)
+        put("s2", state.s2 ?: JSONObject.NULL)
+        put("h1", state.h1 ?: JSONObject.NULL)
+        put("h2", state.h2 ?: JSONObject.NULL)
+        put("h3", state.h3 ?: JSONObject.NULL)
+        put("h4", state.h4 ?: JSONObject.NULL)
+        put("mtu", state.mtu)
+        put("persistentKeepalive", state.persistentKeepalive)
+        put("subscriptionUrl", state.subscriptionUrl)
+        put("mintedAtEpochSeconds", state.mintedAtEpochSeconds)
+    }
+
+    private fun vkturnDeviceFromJson(root: JSONObject): VkturnDeviceState {
+        if (root.optInt("version") != 1) throw GeneralSecurityException("unsupported store version")
+        return VkturnDeviceState(
+            deviceId = root.getString("deviceId"),
+            privateKey = root.getString("privateKey"),
+            publicKey = root.getString("publicKey"),
+            address = root.getString("address"),
+            serverPublicKey = root.getString("serverPublicKey"),
+            jc = root.optNullableInt("jc"),
+            jmin = root.optNullableInt("jmin"),
+            jmax = root.optNullableInt("jmax"),
+            s1 = root.optNullableInt("s1"),
+            s2 = root.optNullableInt("s2"),
+            h1 = root.optNullableLong("h1"),
+            h2 = root.optNullableLong("h2"),
+            h3 = root.optNullableLong("h3"),
+            h4 = root.optNullableLong("h4"),
+            mtu = root.optInt("mtu").takeIf { it > 0 } ?: DefaultMtu,
+            persistentKeepalive = if (root.isNull("persistentKeepalive")) {
+                DefaultKeepaliveSeconds
+            } else {
+                root.optInt("persistentKeepalive")
+            },
+            subscriptionUrl = root.getString("subscriptionUrl"),
+            mintedAtEpochSeconds = root.optLong("mintedAtEpochSeconds"),
         )
     }
 
@@ -240,6 +364,9 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore {
     companion object {
         private const val PreferencesName = "secure_subscription_store"
         private const val PayloadKey = "subscription_snapshot_v1"
+        private const val VkturnPayloadKey = "vkturn_device_v1"
+        private const val DefaultMtu = 880
+        private const val DefaultKeepaliveSeconds = 25
         private const val AndroidKeyStore = "AndroidKeyStore"
         private const val KeyAlias = "plexus_subscription_snapshot"
         private const val AesGcm = "AES/GCM/NoPadding"
