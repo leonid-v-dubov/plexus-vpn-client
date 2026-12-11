@@ -9,6 +9,13 @@ replace github.com/leonid-v-dubov/plexus-vpn-client/engines/turnvk => ../turnvk
 // the release wireguard-go's tun/netstack is written and tested against.
 replace gvisor.dev/gvisor => gvisor.dev/gvisor v0.0.0-20250503011706-39ed1f5ac29c
 
+// xray-core builds from pristine v26.11.9 plus the TLS ClientHello
+// reassembly patch (engines/xray/patches/tls-sniff-multirecord.patch) so the
+// combined runtime sniffs fragmented post-quantum ClientHellos exactly like
+// the rebuilt official artifact. Run `python provision-xray.py` once before
+// building or testing this module; the tree is a gitignored build artifact.
+replace github.com/xtls/xray-core => ./build/xray-patched
+
 require (
 	github.com/amnezia-vpn/amneziawg-go v1.0.4
 	github.com/leonid-v-dubov/plexus-vpn-client/engines/turnvk v0.0.0-00010101000000-000000000000
