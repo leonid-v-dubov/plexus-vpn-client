@@ -75,6 +75,7 @@ import ing.plexus.vpn.net.TunnelSpeedTester
 import ing.plexus.vpn.platform.AndroidCapabilityMatrix
 import ing.plexus.vpn.settings.VpnSettingsStore
 import ing.plexus.vpn.storage.EncryptedSubscriptionStore
+import ing.plexus.vpn.vkturn.VkturnRuntime
 import ing.plexus.vpn.storage.JsonlEndpointHealthStore
 import ing.plexus.vpn.update.AppUpdateController
 import ing.plexus.vpn.update.UpdateCheckSource
@@ -1241,6 +1242,7 @@ class MainActivity : ComponentActivity() {
                 run.sessionExpired -> handleExpiredAuthSession()
                 result?.success == true -> {
                     subscription = result.snapshot
+                    provisionVkturnDevicePeer(result.snapshot)
                     authFailed = false
                     authSessionExpired = false
                     provisionFailed = false
@@ -1274,6 +1276,7 @@ class MainActivity : ComponentActivity() {
                 result?.success == true -> {
                     val reconnectTunnel = snapshot.phase.isTunnelActive()
                     subscription = result.snapshot
+                    provisionVkturnDevicePeer(result.snapshot)
                     refreshError = null
                     subscriptionError = null
                     provisionSettingsError = false
@@ -2375,6 +2378,7 @@ class MainActivity : ComponentActivity() {
             if (result.success) {
                 val reconnectTunnel = snapshot.phase.isTunnelActive()
                 subscription = result.snapshot
+                provisionVkturnDevicePeer(result.snapshot)
                 refreshError = null
                 subscriptionError = null
                 subscriptionEditorVisible = false
@@ -2452,6 +2456,7 @@ class MainActivity : ComponentActivity() {
                 val result = withContext(Dispatchers.IO) { repository.refresh() }
                 if (result.success) {
                     subscription = result.snapshot
+                    provisionVkturnDevicePeer(result.snapshot)
                     refreshError = null
                     if (snapshot.phase == ConnectionPhase.Error) {
                         beginVpnConsent()
@@ -2488,6 +2493,7 @@ class MainActivity : ComponentActivity() {
                 CountryBypassPresets.effectiveDomainBypass(refreshed.bypassDomains, networkCountryIso, settingsState.domainBypassEnabled, refreshed.bypassV2) !=
                 CountryBypassPresets.effectiveDomainBypass(previousBypassDomains, networkCountryIso, settingsState.domainBypassEnabled, subscription?.bypassV2)
             if (refreshed != null) subscription = refreshed
+            if (result.success) provisionVkturnDevicePeer(refreshed)
             refreshError = result.error
             if (result.error == SubscriptionError.NoSubscription) {
                 subscription = null
@@ -2502,6 +2508,25 @@ class MainActivity : ComponentActivity() {
             }
             if (bypassChanged && snapshot.phase.isTunnelActive()) {
                 connectTunnel()
+            }
+        }
+    }
+
+    /** The vkturn device peer is minted eagerly after every successful
+     *  subscription delivery, never first at failover time: the fallback
+     *  exists for networks where a control-plane mint may already be
+     *  impossible, while a subscription refresh by definition happened when
+     *  connectivity still worked. Minting is idempotent and cheap; failure is
+     *  silent and the next refresh retries. */
+    private fun provisionVkturnDevicePeer(snapshot: SubscriptionSnapshot?) {
+        if (snapshot?.vkturn == null || !VkturnRuntime.gocorePresent) return
+        val subscriptionUrl = snapshot.subscriptionUrl
+        scope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                VkturnRuntime.devicePeerManager(applicationContext).ensureDevicePeer(subscriptionUrl)
+            }.getOrNull()
+            if (result?.success != true) {
+                diagnosticLog.verbose("vkturn.peer.mint", "error" to result?.error)
             }
         }
     }

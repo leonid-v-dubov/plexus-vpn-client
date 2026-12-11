@@ -146,6 +146,7 @@ dependencies {
     implementation(project(":shared:ui"))
     implementation(project(":platform-drivers"))
     implementation(project(":engines:xray"))
+    implementation(project(":vkturnharvest"))
     testImplementation("junit:junit:4.13.2")
     implementation(files(gocoreAar ?: "../engines/xray/libs/libXray.aar"))
 }

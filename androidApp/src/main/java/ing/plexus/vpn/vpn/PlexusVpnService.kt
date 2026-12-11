@@ -43,12 +43,17 @@ import ing.plexus.vpn.core.control.ThroughputSampleSource
 import ing.plexus.vpn.core.control.TransportFailoverPolicy
 import ing.plexus.vpn.core.control.TunnelOperations
 import ing.plexus.vpn.core.domain.Endpoint
+import ing.plexus.vpn.core.domain.TransportProtocol
 import ing.plexus.vpn.engine.xray.AndroidXrayTransportEngine
 import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
 import ing.plexus.vpn.net.PrimaryTransportProber
 import ing.plexus.vpn.settings.VpnSettingsStore
+import ing.plexus.vpn.storage.EncryptedSubscriptionStore
 import ing.plexus.vpn.storage.InstallationIdentityStore
 import ing.plexus.vpn.storage.JsonlEndpointHealthStore
+import ing.plexus.vpn.vkturn.VkturnConnectException
+import ing.plexus.vpn.vkturn.VkturnRuntime
+import ing.plexus.vpn.vkturn.VkturnSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -102,6 +107,10 @@ class PlexusVpnService : VpnService() {
     }
     private val tunnelLock = Any()
     private var tunnel: ParcelFileDescriptor? = null
+    private var vkturnSession: VkturnSession? = null
+    private var interfaceFdDetached = false
+    private var interfaceMtu = 0
+    private var interfaceAddress: String? = null
     private var endpointId: String? = null
     @Volatile private var generation = 0
     private var activeRequest: PendingTunnelStart? = null
@@ -240,8 +249,9 @@ class PlexusVpnService : VpnService() {
             backoffPolicy = BackoffPolicy(),
         )
         val operations = AndroidTunnelOperations(request.bypassDomains)
+        val vkturnCandidates = vkturnCandidates(request.endpoints)
         val failover = TransportFailoverPolicy.plan(
-            endpoints = request.endpoints,
+            endpoints = request.endpoints + vkturnCandidates,
             preferredEndpointId = request.preferredEndpointId,
             currentEndpointId = currentEndpointId,
         )
@@ -253,12 +263,35 @@ class PlexusVpnService : VpnService() {
                 currentEndpointId = currentEndpointId,
                 selectionTiebreakSalt = installationIdentityStore.id,
                 pinnedEndpointId = pinnedEndpointId,
+                // vkturn candidates are appended beyond the regular window, so
+                // they need their own attempt budget on top of the default.
+                maxTotalAttempts = ConnectPlan.DefaultMaxTotalAttempts +
+                    failover.endpoints.count { it.protocol == TransportProtocol.AmneziaWg } *
+                    ConnectPlan.DefaultMaxAttemptsPerEndpoint,
             ),
             operations = operations,
         ) { progress ->
             if (startGeneration == generation) publishProgress(progress)
         }
     }
+
+    /** The vkturn fallback candidates exist only while all activation gates
+     * hold: the subscription carries `#plexus-vkturn` metadata, the combined
+     * gocore runtime is bundled and the night traffic limiter is not active
+     * (it cannot be enforced inside AWG, so the candidate is excluded rather
+     * than silently punching through). Missing device-peer material is not
+     * gated here — the lazy mint at connect time removes the candidate from
+     * that run on its own failure. */
+    private suspend fun vkturnCandidates(endpoints: List<Endpoint>): List<Endpoint> =
+        withContext(Dispatchers.IO) {
+            if (!VkturnRuntime.gocorePresent) return@withContext emptyList()
+            if (nightSaverController.activeNow() && settingsStore.nightSaverTrafficLimitEnabled()) {
+                return@withContext emptyList()
+            }
+            val snapshot = runCatching { EncryptedSubscriptionStore(applicationContext).load() }.getOrNull()
+            if (snapshot?.vkturn == null) return@withContext emptyList()
+            TransportFailoverPolicy.vkturnCandidates(endpoints)
+        }
 
     private fun publishProgress(progress: ConnectProgress) {
         when (progress) {
@@ -508,7 +541,14 @@ class PlexusVpnService : VpnService() {
             }
             activeNetworkKey = networkIdentityProvider.currentNetworkKey()
             val engineRunning = withContext(Dispatchers.IO) {
-                runCatching { engine.isRunning() }.getOrDefault(false)
+                if (endpoint.protocol == TransportProtocol.AmneziaWg) {
+                    // xray is not started for vkturn sessions; the AWG+shim
+                    // handles standing in for it are non-null until teardown,
+                    // and a dead pool still surfaces through the traffic probe.
+                    vkturnSession != null
+                } else {
+                    runCatching { engine.isRunning() }.getOrDefault(false)
+                }
             }
             // Passive liveness: user traffic already crossing the tunnel proves
             // it better than any synthetic probe — and the probe itself rides
@@ -778,17 +818,24 @@ class PlexusVpnService : VpnService() {
     }
 
     private fun tunnelInterfaceName(): String? = runCatching {
+        val expectedAddress = interfaceAddress ?: TunnelIpv4Address
         val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching null
         Collections.list(interfaces).firstOrNull { candidate ->
             Collections.list(candidate.inetAddresses).any { address ->
-                address.hostAddress == TunnelIpv4Address
+                address.hostAddress == expectedAddress
             }
         }?.name
     }.getOrNull()
 
+    private fun stopVkturnSessionLocked() {
+        runCatching { vkturnSession?.stop() }
+        vkturnSession = null
+    }
+
     private fun closeTunnel() {
         synchronized(tunnelLock) {
             runCatching { engine.stop() }
+            stopVkturnSessionLocked()
             closeInterfaceLocked()
         }
     }
@@ -796,6 +843,9 @@ class PlexusVpnService : VpnService() {
     private fun closeInterfaceLocked() {
         runCatching { tunnel?.close() }
         tunnel = null
+        interfaceFdDetached = false
+        interfaceMtu = 0
+        interfaceAddress = null
     }
 
     private fun publishStoppedIfTunnelInFlight() {
@@ -823,6 +873,11 @@ class PlexusVpnService : VpnService() {
     ) : TunnelOperations {
         override suspend fun preflightConnect(endpoint: Endpoint, timeoutMs: Long): StageResult =
             withContext(Dispatchers.IO) {
+                // There is no meaningful direct TCP probe of a relayed vkturn
+                // path — the connect itself is the evidence.
+                if (endpoint.protocol == TransportProtocol.AmneziaWg) {
+                    return@withContext StageResult(true)
+                }
                 if (endpoint.server.isBlank() || endpoint.port !in 1..65535) {
                     return@withContext StageResult(false, ConnectFailureClass.ConfigInvalid)
                 }
@@ -841,6 +896,9 @@ class PlexusVpnService : VpnService() {
 
         override suspend fun startTunnel(endpoint: Endpoint, timeoutMs: Long): StageResult =
             withContext(Dispatchers.IO) {
+                if (endpoint.protocol == TransportProtocol.AmneziaWg) {
+                    return@withContext startVkturnSession()
+                }
                 val clientConfig = runCatching { XrayConfigCompiler.clientConfig(endpoint, bypassDomains) }.getOrElse {
                     return@withContext StageResult(false, ConnectFailureClass.ConfigInvalid)
                 }
@@ -863,13 +921,50 @@ class PlexusVpnService : VpnService() {
         override suspend fun teardownTunnel() {
             synchronized(tunnelLock) {
                 runCatching { engine.stop() }
-                if (!settingsStore.killSwitchEnabled()) closeInterfaceLocked()
+                stopVkturnSessionLocked()
+                // A detached fd belongs to the AWG device and is already dead
+                // after the session stop — it cannot serve as a kill-switch
+                // blackhole placeholder.
+                if (!settingsStore.killSwitchEnabled() || interfaceFdDetached) closeInterfaceLocked()
             }
+        }
+
+        private fun startVkturnSession(): StageResult = try {
+            // A previous AWG device owns its detached TUN fd; it must be gone
+            // before a fresh interface is established for the new session.
+            synchronized(tunnelLock) { stopVkturnSessionLocked() }
+            val session = VkturnRuntime.startSession(
+                context = applicationContext,
+                nightLimiterActive = nightSaverController.activeNow() &&
+                    settingsStore.nightSaverTrafficLimitEnabled(),
+                protect = { fd -> protect(fd) },
+                establishTun = { mtu, address, prefixLength ->
+                    synchronized(tunnelLock) {
+                        val descriptor = establishInterface(mtu = mtu, address = address, prefixLength = prefixLength)
+                        // VkturnRuntime detaches the fd for the AWG device right
+                        // after this returns; mark ownership before that happens.
+                        interfaceFdDetached = true
+                        descriptor
+                    }
+                },
+                diagnosticLog = DiagnosticLog(applicationContext),
+                debugLogging = debugLogging,
+            )
+            synchronized(tunnelLock) {
+                vkturnSession?.stop()
+                vkturnSession = session
+            }
+            StageResult(true)
+        } catch (failure: VkturnConnectException) {
+            StageResult(false, failure.failureClass)
+        } catch (failure: Throwable) {
+            StageResult(false, ConnectFailureClass.EngineCrash)
         }
 
         private fun startEngineWithInterface(endpoint: Endpoint, clientConfig: String): StageResult {
             val reusedBlackhole = settingsStore.killSwitchEnabled() && tunnel != null
             val first = runCatching {
+                synchronized(tunnelLock) { stopVkturnSessionLocked() }
                 val established = establishInterface()
                 val compiled = XrayConfigCompiler.androidTunConfig(
                     clientConfig,
@@ -883,6 +978,7 @@ class PlexusVpnService : VpnService() {
 
             closeTunnel()
             val second = runCatching {
+                synchronized(tunnelLock) { stopVkturnSessionLocked() }
                 val established = establishInterface()
                 val compiled = XrayConfigCompiler.androidTunConfig(
                     clientConfig,
@@ -898,13 +994,21 @@ class PlexusVpnService : VpnService() {
             }
         }
 
-        private fun establishInterface(): ParcelFileDescriptor = synchronized(tunnelLock) {
-            if (settingsStore.killSwitchEnabled() && tunnel != null) return@synchronized tunnel!!
+        private fun establishInterface(
+            mtu: Int = XrayInterfaceMtu,
+            address: String = TunnelIpv4Address,
+            prefixLength: Int = 32,
+        ): ParcelFileDescriptor = synchronized(tunnelLock) {
+            // Kill-switch blackhole reuse requires the live descriptor, so a
+            // detached fd or a mismatched shape forces a real rebuild instead.
+            val reusable = tunnel != null && !interfaceFdDetached &&
+                interfaceMtu == mtu && interfaceAddress == address
+            if (settingsStore.killSwitchEnabled() && reusable) return@synchronized tunnel!!
             closeInterfaceLocked()
             val builder = Builder()
                 .setSession(text(R.string.app_name))
-                .setMtu(1500)
-                .addAddress(TunnelIpv4Address, 32)
+                .setMtu(mtu)
+                .addAddress(address, prefixLength)
                 .addAddress("fd00::2", 128)
                 .addDnsServer("1.1.1.1")
                 .addRoute("0.0.0.0", 0)
@@ -912,6 +1016,9 @@ class PlexusVpnService : VpnService() {
             applySplitTunneling(builder)
             val established = builder.establish() ?: throw IllegalStateException("vpn interface unavailable")
             tunnel = established
+            interfaceMtu = mtu
+            interfaceAddress = address
+            interfaceFdDetached = false
             TunnelStateBus.hardLockdownEnabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 isLockdownEnabled
             } else {
@@ -995,6 +1102,7 @@ class PlexusVpnService : VpnService() {
         private const val MonitorProbeTimeoutMs = 5_000L
         private const val PassiveTrafficThresholdBytes = 32_768L
         private const val TunnelIpv4Address = "10.0.0.2"
+        private const val XrayInterfaceMtu = 1500
         private const val ReserveMinimumDwellMs = 120_000L
         private const val RecoveryProbeIntervalMs = 60_000L
         private const val NightRecoveryProbeIntervalMs = 600_000L

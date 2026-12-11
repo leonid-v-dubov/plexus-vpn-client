@@ -10,13 +10,18 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.MalformedURLException
 import java.net.URL
+import java.net.URLConnection
 import javax.net.ssl.SSLException
 
 /** Android HTTPS transport. Redirects are deliberately not followed: the
  * subscription URL is credential material and must not be replayed to a host
  * chosen by a redirect response. Certificate validation stays the platform
- * default strict chain validation. */
-class AndroidSubscriptionTransport : SubscriptionTransport, VkturnMintTransport {
+ * default strict chain validation. The [open] hook lets vkturn control-plane
+ * requests ride `Network.openConnection` on the underlying physical network
+ * instead of the process-default route while a tunnel is up. */
+class AndroidSubscriptionTransport(
+    private val open: (URL) -> URLConnection = { it.openConnection() },
+) : SubscriptionTransport, VkturnMintTransport {
     override fun GET(url: String, accept: String): SubscriptionTransportResult {
         val connection = openConnection(url) ?: return SubscriptionTransportResult.Failure(
             SubscriptionTransportFailureKind.InvalidUrl,
@@ -40,7 +45,7 @@ class AndroidSubscriptionTransport : SubscriptionTransport, VkturnMintTransport 
     private fun openConnection(url: String): HttpURLConnection? {
         if (!url.startsWith("https://")) return null
         return try {
-            URL(url).openConnection() as HttpURLConnection
+            open(URL(url)) as HttpURLConnection
         } catch (_: MalformedURLException) {
             null
         } catch (_: ClassCastException) {

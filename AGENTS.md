@@ -145,6 +145,23 @@ do not erode those boundaries inside this repository.
 - The credential-free probe never receives endpoint UUIDs or subscription
   material. It is only a transport-reachability hint; the actual recovery decision
   is still validated by the normal tunnel-start and traffic-verification path.
+- The vkturn fallback (VK TURN relay -> terminator -> AmneziaWG) is a reserve
+  transport candidate: a synthetic `AmneziaWg` endpoint per exit joins the
+  candidate universe last and `isReserveTransport` covers it, so reserve dwell,
+  primary recovery probing and health evidence apply unchanged. The candidate
+  exists only while the subscription carries `#plexus-vkturn` metadata, the
+  combined gocore runtime is bundled (all access is reflection-gated — an
+  official libXray-only build never offers it) and the night traffic limiter is
+  inactive — it cannot be enforced inside AWG, so the candidate is excluded
+  rather than punching through. In vkturn mode the AWG device owns the detached
+  TUN fd, xray is not started, and the shim listens on 127.0.0.1 as the peer
+  endpoint; the interface MTU follows the server hint (default 880). Domain
+  bypass lists are not honored in vkturn mode. The per-install device peer is
+  minted eagerly after every successful subscription refresh against the
+  token-keyed `/vkturn-peer` endpoint and lives in the encrypted store; at
+  connect time the only network dependency is a fresh harvested VK TURN
+  credential plus a lazy mint fallback. vkturn control-plane traffic (mint,
+  harvest) is bound to the underlying physical network, never to the tunnel.
 - Android per-app exclusion is not a complete TUN boundary by itself: excluded
   apps and other Android users can explicitly bind sockets to the visible TUN
   interface. The xray Android config therefore registers connection-owner
