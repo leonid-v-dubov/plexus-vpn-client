@@ -38,6 +38,13 @@ type Config struct {
 	// KeepaliveSeconds overrides the persistent keepalive interval; nil keeps
 	// the legacy default of 21 seconds. Zero disables keepalives.
 	KeepaliveSeconds *int `json:"persistent_keepalive"`
+	// Mtu overrides the netstack link MTU used by StartSocks; zero keeps the
+	// vkturn default of 880. Ignored by tunnel mode and SelfTest.
+	Mtu int `json:"mtu"`
+	// DNSResolver is the resolver queried through the tunnel (UDP/53 via
+	// netstack) for socks5 domain targets; empty keeps the 1.1.1.1
+	// default. IPv4 only. Ignored by tunnel mode and SelfTest.
+	DNSResolver string `json:"dns_resolver"`
 }
 
 func hexKey(b64 string) (string, error) {

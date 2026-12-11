@@ -12,12 +12,6 @@ import (
 	"github.com/amnezia-vpn/amneziawg-go/tun"
 )
 
-// SocketProtector excludes a socket from the VPN interface, typically via
-// VpnService.protect(fd). It must return false when protection failed.
-type SocketProtector interface {
-	Protect(fd int) bool
-}
-
 // Tunnel is a running AWG device on a VpnService TUN file descriptor.
 type Tunnel struct {
 	dev       *device.Device
@@ -67,23 +61,7 @@ func StartTunnel(tunFd int, configJSON string, protector SocketProtector) (*Tunn
 }
 
 func (t *Tunnel) protectSockets() error {
-	if t.protector == nil {
-		return nil
-	}
-	peek, ok := t.bind.(conn.PeekLookAtSocketFd)
-	if !ok {
-		return errors.New("bind does not expose its sockets")
-	}
-	for _, get := range []func() (int, error){peek.PeekLookAtSocketFd4, peek.PeekLookAtSocketFd6} {
-		fd, err := get()
-		if err != nil {
-			continue // that address family is not bound
-		}
-		if !t.protector.Protect(fd) {
-			return errors.New("socket protection refused")
-		}
-	}
-	return nil
+	return protectBoundSockets(t.bind, t.protector)
 }
 
 // Rebind recreates the UDP sockets after an underlying network change and

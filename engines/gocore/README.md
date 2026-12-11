@@ -13,8 +13,16 @@ to the official `XTLS/libXray` artifact, so `engines/xray` is unchanged.
 - golang.org/x/mobile as pinned by libXray (`gomobile`/`gobind` installed
   at the same version)
 - Go 1.27.5 (libXray requires >= 1.27.3), NDK 28.2.13676358
-- No gvisor: `tun/netstack` is deliberately not imported (its gvisor pins do
-  not build as plain modules); Android uses the VpnService TUN fd.
+- gvisor is `replace`d down to `v0.0.0-20250503011706-39ed1f5ac29c`: the
+  pseudo-versions required by libXray/amneziawg-go do not build as plain
+  modules (e.g. a misplaced `bridge_test.go` in `pkg/tcpip/stack`). The
+  AWG socks mode uses upstream `golang.zx2c4.com/wireguard/tun/netstack`
+  (already in the graph via xray's wireguard outbound), whose copy
+  compiles against that pin unchanged — the amneziawg-go fork's copy does
+  not (`pkt.IsNil` exists in no module-visible gvisor). Nothing else in
+  the build imports gvisor, so the replace is risk-free for libXray.
+- The VpnService TUN fd remains the primary path (`startTunnel`); the
+  netstack powers only the loopback socks5 mode (`startSocks`).
 
 ## Build
 
@@ -55,3 +63,12 @@ replaced with the live shim port.
   loopback endpoint (the shim). `rebind()` recreates and re-protects the UDP
   sockets after a network change; `stats()` returns
   `{"rx_bytes","tx_bytes","last_handshake_sec"}` and never key material.
+- `awgmobile.startSocks(configJSON, SocketProtector)` runs AWG on a
+  gvisor-netstack channel TUN and serves auth-less socks5 on
+  `127.0.0.1:<SocksHandle.getPort()>` — the egress for xray's socks5
+  outbound in vkturn mode. CONNECT egresses TCP, UDP ASSOCIATE egresses
+  UDP and domain targets resolve via UDP/53 to `dns_resolver` in the
+  config (default `1.1.1.1`) inside the tunnel. Loopback binding is the
+  security invariant. `rebind()`, `stats()` and `stop()` mirror the tunnel
+  handle; protector discipline is identical. IPv4 only: ATYP=0x04 and v6
+  tunnel addresses are rejected.
