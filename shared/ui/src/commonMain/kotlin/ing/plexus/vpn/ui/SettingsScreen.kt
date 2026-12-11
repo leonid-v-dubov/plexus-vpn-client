@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -768,7 +767,7 @@ private fun SplitTunnelingSettingsScreen(
                     onSave = onDomainBypassSave,
                 )
                 if (showPresetOverwriteWarning) {
-                    AlertDialog(
+                    PlexusAlertDialog(
                         onDismissRequest = { showPresetOverwriteWarning = false },
                         confirmButton = {
                             TextButton(onClick = {
@@ -959,7 +958,7 @@ private fun NightSaverTimeDialog(
     } else {
         null
     }
-    AlertDialog(
+    PlexusAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
@@ -1410,7 +1409,7 @@ private fun DomainBypassRulesRow(
         )
     }
     if (open) {
-        AlertDialog(
+        PlexusAlertDialog(
             onDismissRequest = { open = false },
             confirmButton = {
                 if (editable) {
