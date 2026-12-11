@@ -85,6 +85,7 @@ fun SettingsScreen(
     onDomainPresetOverwrite: () -> Unit,
     onKillSwitchEnabledChange: (Boolean) -> Unit,
     onOpenSystemVpnSettings: () -> Unit,
+    onBatteryOptimizationAction: () -> Unit,
     onNightSaverEnabledChange: (Boolean) -> Unit,
     onNightSaverWindowChange: (Int, Int) -> Unit,
     onNightSaverTrafficLimitEnabledChange: (Boolean) -> Unit,
@@ -123,6 +124,7 @@ fun SettingsScreen(
             onOpenSplitTunneling = { onPageChange(SettingsPage.SplitTunneling) },
             onOpenKillSwitch = { onPageChange(SettingsPage.KillSwitch) },
             onOpenNightSaver = { onPageChange(SettingsPage.NightSaver) },
+            onOpenReliability = { onPageChange(SettingsPage.Reliability) },
             onOpenSubscription = { onPageChange(SettingsPage.Subscription) },
             onOpenDiagnostics = { onPageChange(SettingsPage.Diagnostics) },
             onOpenFeedback = { onPageChange(SettingsPage.Feedback) },
@@ -173,6 +175,14 @@ fun SettingsScreen(
             onNightSaverAppToggle = onNightSaverAppToggle,
             modifier = modifier,
         )
+        SettingsPage.Reliability -> ReliabilitySettingsScreen(
+            strings = strings,
+            state = state,
+            onBack = { onPageChange(SettingsPage.Home) },
+            onBatteryOptimizationAction = onBatteryOptimizationAction,
+            onOpenSystemVpnSettings = onOpenSystemVpnSettings,
+            modifier = modifier,
+        )
         SettingsPage.Subscription -> SubscriptionSettingsRedesignScreen(
             strings = strings,
             state = subscriptionState,
@@ -218,6 +228,7 @@ private fun SettingsHomeScreen(
     onOpenSplitTunneling: () -> Unit,
     onOpenKillSwitch: () -> Unit,
     onOpenNightSaver: () -> Unit,
+    onOpenReliability: () -> Unit,
     onOpenSubscription: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onOpenFeedback: () -> Unit,
@@ -302,6 +313,17 @@ private fun SettingsHomeScreen(
                 summary = if (state.nightSaverEnabled) strings.nightSaverHomeSummary else strings.disabled,
                 enabled = true,
                 onClick = onOpenNightSaver,
+            )
+            IconNavigationRow(
+                icon = { ReliabilityGlyph(tint = plexusSemanticColors().accentBrand) },
+                title = strings.reliabilityTitle,
+                summary = when (state.batteryOptimizationExempt) {
+                    true -> strings.reliabilityBatteryUnrestricted
+                    false -> strings.reliabilityBatteryRestricted
+                    null -> strings.reliabilityBatteryUnknown
+                },
+                enabled = true,
+                onClick = onOpenReliability,
             )
         }
 
@@ -1036,6 +1058,63 @@ private fun KillSwitchSettingsScreen(
                     TextButton(onClick = onOpenSystemVpnSettings) {
                         Text(strings.openSystemVpnSettings)
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReliabilitySettingsScreen(
+    strings: SettingsScreenStrings,
+    state: VpnSettingsUiState,
+    onBack: () -> Unit,
+    onBatteryOptimizationAction: () -> Unit,
+    onOpenSystemVpnSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = plexusSemanticColors()
+    SettingsScaffold(
+        title = strings.reliabilityTitle,
+        backContentDescription = strings.back,
+        onBack = onBack,
+        modifier = modifier,
+    ) {
+        SettingsSection(title = strings.batteryOptimizationSectionTitle) {
+            SettingsCaption(text = strings.batteryOptimizationDescription)
+            Text(
+                text = when (state.batteryOptimizationExempt) {
+                    true -> strings.batteryOptimizationStateExempted
+                    false -> strings.batteryOptimizationStateRestricted
+                    null -> strings.reliabilityBatteryUnknown
+                },
+                modifier = Modifier.fillMaxWidth(),
+                color = when (state.batteryOptimizationExempt) {
+                    false -> colors.warning
+                    else -> colors.textMuted
+                },
+                fontSize = PlexusTypography.Caption.fontSize,
+                lineHeight = PlexusTypography.Caption.lineHeight,
+            )
+            if (state.batteryOptimizationExempt != true) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(onClick = onBatteryOptimizationAction) {
+                        Text(strings.batteryOptimizationAction)
+                    }
+                }
+            }
+        }
+        SettingsSection(title = strings.reliabilityAlwaysOnTitle) {
+            SettingsCaption(text = strings.reliabilityAlwaysOnDescription)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(onClick = onOpenSystemVpnSettings) {
+                    Text(strings.openSystemVpnSettings)
                 }
             }
         }

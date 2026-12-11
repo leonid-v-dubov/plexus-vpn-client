@@ -7,6 +7,7 @@ enum class SettingsPage {
     SplitTunneling,
     KillSwitch,
     NightSaver,
+    Reliability,
     Subscription,
     Diagnostics,
     Feedback,
@@ -95,6 +96,7 @@ data class VpnSettingsUiState(
     val nightSaverTrafficLimitEnabled: Boolean = true,
     val nightSaverAllowedApps: Set<String> = emptySet(),
     val diagnosticsVerboseEnabled: Boolean = false,
+    val batteryOptimizationExempt: Boolean? = null,
     val tunnelActive: Boolean = false,
     val hardLockdownEnabled: Boolean? = null,
 )

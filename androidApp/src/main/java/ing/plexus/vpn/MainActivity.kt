@@ -10,6 +10,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
+import android.os.PowerManager
 import android.telephony.TelephonyManager
 import android.os.Bundle
 import android.os.SystemClock
@@ -173,6 +174,7 @@ class MainActivity : ComponentActivity() {
     private var entrySplashVisible by mutableStateOf(false)
     private var settingsPage by mutableStateOf(SettingsPage.Home)
     private var settingsState by mutableStateOf(VpnSettingsUiState())
+    private var batteryOptimizationExempt by mutableStateOf<Boolean?>(null)
     private var feedbackState by mutableStateOf(FeedbackUiState())
     private var domainBypassSaving by mutableStateOf(false)
     private var domainBypassSaveError by mutableStateOf(false)
@@ -350,6 +352,7 @@ class MainActivity : ComponentActivity() {
                 settingsState = settingsState.copy(
                     tunnelActive = serviceSnapshot.phase.isTunnelActive(),
                     hardLockdownEnabled = TunnelStateBus.hardLockdownEnabled,
+                    batteryOptimizationExempt = batteryOptimizationExempt,
                 )
                 when (serviceSnapshot.phase) {
                     ConnectionPhase.Connected -> {
@@ -486,6 +489,9 @@ class MainActivity : ComponentActivity() {
                 speedTestSizeLess = stringResource(R.string.speed_test_size_less),
                 speedTestSizeAccurate = stringResource(R.string.speed_test_size_accurate),
                 speedTestProviderLabel = stringResource(R.string.speed_test_provider_label),
+                reliabilityTitle = stringResource(R.string.reliability_title),
+                reliabilityBannerOk = stringResource(R.string.reliability_banner_ok),
+                reliabilityBannerLimited = stringResource(R.string.reliability_banner_limited),
             )
             val appUpdateStrings = AppUpdateStrings(
                 availableTitle = stringResource(R.string.update_available_title),
@@ -598,6 +604,17 @@ class MainActivity : ComponentActivity() {
                 hardKillSwitchDisabled = stringResource(R.string.hard_kill_switch_disabled),
                 hardKillSwitchUnknown = stringResource(R.string.hard_kill_switch_unknown),
                 openSystemVpnSettings = stringResource(R.string.open_system_vpn_settings),
+                reliabilityTitle = stringResource(R.string.reliability_title),
+                reliabilityBatteryUnrestricted = stringResource(R.string.reliability_battery_unrestricted),
+                reliabilityBatteryRestricted = stringResource(R.string.reliability_battery_restricted),
+                reliabilityBatteryUnknown = stringResource(R.string.reliability_battery_unknown),
+                batteryOptimizationSectionTitle = stringResource(R.string.battery_optimization_section_title),
+                batteryOptimizationDescription = stringResource(R.string.battery_optimization_description),
+                batteryOptimizationStateExempted = stringResource(R.string.battery_optimization_state_exempted),
+                batteryOptimizationStateRestricted = stringResource(R.string.battery_optimization_state_restricted),
+                batteryOptimizationAction = stringResource(R.string.battery_optimization_action),
+                reliabilityAlwaysOnTitle = stringResource(R.string.reliability_always_on_title),
+                reliabilityAlwaysOnDescription = stringResource(R.string.reliability_always_on_description),
                 nightSaverTitle = stringResource(R.string.night_saver_title),
                 nightSaverHomeSummary = nightSaverHomeSummary,
                 enableNightSaver = stringResource(R.string.enable_night_saver),
@@ -805,6 +822,7 @@ class MainActivity : ComponentActivity() {
                         state = settingsState.copy(
                             tunnelActive = snapshot.phase.isTunnelActive(),
                             hardLockdownEnabled = TunnelStateBus.hardLockdownEnabled,
+                            batteryOptimizationExempt = batteryOptimizationExempt,
                         ),
                         capabilities = AndroidCapabilityMatrix.capabilities,
                         onBack = { settingsVisible = false },
@@ -826,6 +844,7 @@ class MainActivity : ComponentActivity() {
                         onDomainPresetOverwrite = ::enableDomainPresetWithOverwrite,
                         onKillSwitchEnabledChange = ::setKillSwitchEnabled,
                         onOpenSystemVpnSettings = ::openSystemVpnSettings,
+                        onBatteryOptimizationAction = ::openBatteryOptimizationSettings,
                         onNightSaverEnabledChange = ::setNightSaverEnabled,
                         onNightSaverWindowChange = ::setNightSaverWindow,
                         onNightSaverTrafficLimitEnabledChange = ::setNightSaverTrafficLimitEnabled,
@@ -877,6 +896,16 @@ class MainActivity : ComponentActivity() {
                         sessionStats = sessionStats,
                         appUpdateState = appUpdateState,
                         appUpdateStrings = appUpdateStrings,
+                        batteryOptimizationExempt = batteryOptimizationExempt,
+                        onReliabilityClick = {
+                            settingsState = settingsState.copy(
+                                tunnelActive = snapshot.phase.isTunnelActive(),
+                                hardLockdownEnabled = TunnelStateBus.hardLockdownEnabled,
+                                batteryOptimizationExempt = batteryOptimizationExempt,
+                            )
+                            settingsPage = SettingsPage.Reliability
+                            settingsVisible = true
+                        },
                         onAppUpdatePrimaryClick = ::onAppUpdatePrimaryClick,
                         onAppUpdateCancelClick = ::cancelAppUpdateDownload,
                         speedTestStates = displayEndpoints.associate { row ->
@@ -907,6 +936,7 @@ class MainActivity : ComponentActivity() {
                             settingsState = settingsState.copy(
                                 tunnelActive = snapshot.phase.isTunnelActive(),
                                 hardLockdownEnabled = TunnelStateBus.hardLockdownEnabled,
+                                batteryOptimizationExempt = batteryOptimizationExempt,
                             )
                             settingsPage = SettingsPage.Home
                             settingsVisible = true
@@ -1024,6 +1054,7 @@ class MainActivity : ComponentActivity() {
         checkForAppUpdate()
         refreshSubscriptionIfDue()
         ensureAuthBearer()
+        refreshBatteryOptimizationState()
     }
 
     override fun onPause() {
@@ -2022,6 +2053,27 @@ class MainActivity : ComponentActivity() {
 
     private fun openSystemVpnSettings() {
         runCatching { startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) }
+    }
+
+    private fun refreshBatteryOptimizationState() {
+        batteryOptimizationExempt = runCatching {
+            val powerManager = getSystemService(PowerManager::class.java)
+            powerManager?.isIgnoringBatteryOptimizations(packageName)
+        }.getOrNull()
+    }
+
+    private fun openBatteryOptimizationSettings() {
+        val request = runCatching {
+            startActivity(
+                Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:$packageName"),
+                ),
+            )
+        }.isSuccess
+        if (!request) {
+            runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+        }
     }
 
     private fun initializeAppUpdates() {

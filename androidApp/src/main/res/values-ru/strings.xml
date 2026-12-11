@@ -299,4 +299,17 @@
     <string name="night_saver_apps_description">Мессенджеры выбраны по умолчанию. Выбранные приложения смогут использовать VPN-туннель в ночном режиме.</string>
     <string name="night_saver_system_note">Push-доставка и базовые сетевые функции Android остаются разрешёнными, иначе уведомления мессенджеров не смогут будить устройство. Приложения и компоненты, которые Android не показывает в этом списке, не ограничиваются.</string>
     <string name="save">Сохранить</string>
+    <string name="reliability_title">Фоновая работа</string>
+    <string name="reliability_battery_unrestricted">Без ограничений</string>
+    <string name="reliability_battery_restricted">Ограничена</string>
+    <string name="reliability_battery_unknown">Неизвестно</string>
+    <string name="battery_optimization_section_title">Оптимизация батареи</string>
+    <string name="battery_optimization_description">Если на Plexus VPN действует оптимизация батареи, Android может заморозить приложение ночью или в глубоком сне — туннель разрывается до следующего открытия приложения. Исключение из оптимизации позволяет VPN работать всю ночь.</string>
+    <string name="battery_optimization_state_exempted">Приложение исключено из оптимизации батареи.</string>
+    <string name="battery_optimization_state_restricted">Оптимизация батареи для приложения включена.</string>
+    <string name="battery_optimization_action">Разрешить</string>
+    <string name="reliability_always_on_title">Постоянный VPN</string>
+    <string name="reliability_always_on_description">Android может автоматически перезапускать туннель, если процесс приложения остановлен. Включите «Постоянный VPN» для Plexus VPN в системных настройках VPN; «Блокировать соединения без VPN» дополнительно защищает от утечек трафика.</string>
+    <string name="reliability_banner_ok">Фоновая работа разрешена</string>
+    <string name="reliability_banner_limited">Фоновая работа ограничена</string>
 </resources>

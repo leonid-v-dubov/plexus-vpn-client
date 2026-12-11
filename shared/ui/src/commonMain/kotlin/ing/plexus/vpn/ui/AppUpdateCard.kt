@@ -9,8 +9,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -19,10 +20,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ing.plexus.design.PlexusRadius
 import ing.plexus.design.PlexusTypography
 
+/** Compact single-row update banner: a short title, an optional inline progress
+ *  line and one action. It is meant to live inside a fixed-height slot so the
+ *  connect layout never shifts when an update appears or finishes. */
 @Composable
 fun AppUpdateCard(
     state: AppUpdateUiState,
@@ -39,16 +44,9 @@ fun AppUpdateCard(
         AppUpdateStage.ReadyToInstall -> if (state.installPermissionRequired) strings.permissionTitle else strings.readyTitle
         AppUpdateStage.Failed -> strings.failedTitle
     }
-    val body = when (state.stage) {
-        AppUpdateStage.Available -> strings.availableBody.withVersion(state.version)
-        AppUpdateStage.Downloading -> state.progressText
-        AppUpdateStage.Verifying -> null
-        AppUpdateStage.ReadyToInstall -> if (state.installPermissionRequired) strings.permissionBody else strings.readyBody.withVersion(state.version)
-        AppUpdateStage.Failed -> strings.failedBody
-    }
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(PlexusRadius.Card),
+        shape = RoundedCornerShape(PlexusRadius.Control),
         color = if (state.stage == AppUpdateStage.Failed) colors.errorTint else colors.surface,
         border = BorderStroke(
             1.dp,
@@ -58,64 +56,80 @@ fun AppUpdateCard(
             },
         ),
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = title,
-                color = if (state.stage == AppUpdateStage.Failed) colors.error else colors.textPrimary,
-                fontSize = PlexusTypography.BodySmall.fontSize,
-                lineHeight = PlexusTypography.BodySmall.lineHeight,
-                fontWeight = FontWeight.SemiBold,
-            )
-            body?.takeIf { it.isNotBlank() }?.let { bodyText ->
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 Text(
-                    text = bodyText,
-                    color = colors.textMuted,
+                    text = title,
+                    color = if (state.stage == AppUpdateStage.Failed) colors.error else colors.textPrimary,
                     fontSize = PlexusTypography.Caption.fontSize,
                     lineHeight = PlexusTypography.Caption.lineHeight,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-            }
-            if (state.stage == AppUpdateStage.Downloading) {
-                val total = state.totalBytes?.takeIf { it > 0 }
-                if (total != null) {
-                    val fraction = (state.downloadedBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(PlexusRadius.Pill))
-                            .background(colors.surfaceRaised),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(fraction)
-                                .height(4.dp)
-                                .background(colors.accentBrand),
-                        )
+                when (state.stage) {
+                    AppUpdateStage.Downloading -> {
+                        val total = state.totalBytes?.takeIf { it > 0 }
+                        if (total != null) {
+                            val fraction = (state.downloadedBytes.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(PlexusRadius.Pill))
+                                    .background(colors.surfaceRaised),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(fraction)
+                                        .height(3.dp)
+                                        .background(colors.accentBrand),
+                                )
+                            }
+                        } else {
+                            state.progressText?.takeIf { it.isNotBlank() }?.let { progress ->
+                                Text(
+                                    text = progress,
+                                    color = colors.textMuted,
+                                    fontSize = PlexusTypography.Caption.fontSize,
+                                    lineHeight = PlexusTypography.Caption.lineHeight,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
+                    AppUpdateStage.Verifying -> CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        color = colors.accentBrand,
+                        strokeWidth = 2.dp,
+                    )
+                    else -> Unit
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.End,
-            ) {
-                when (state.stage) {
-                    AppUpdateStage.Available -> Button(onClick = onPrimaryClick) {
-                        Text(strings.download)
-                    }
-                    AppUpdateStage.Downloading -> TextButton(onClick = onCancelClick) {
-                        Text(strings.cancel)
-                    }
-                    AppUpdateStage.Verifying -> Unit
-                    AppUpdateStage.ReadyToInstall -> Button(onClick = onPrimaryClick) {
-                        Text(if (state.installPermissionRequired) strings.openSettings else strings.install)
-                    }
-                    AppUpdateStage.Failed -> Button(onClick = onPrimaryClick) {
-                        Text(strings.retry)
-                    }
+            when (state.stage) {
+                AppUpdateStage.Available -> TextButton(onClick = onPrimaryClick) {
+                    Text(strings.download, maxLines = 1)
+                }
+                AppUpdateStage.Downloading -> TextButton(onClick = onCancelClick) {
+                    Text(strings.cancel, maxLines = 1)
+                }
+                AppUpdateStage.Verifying -> Unit
+                AppUpdateStage.ReadyToInstall -> TextButton(onClick = onPrimaryClick) {
+                    Text(
+                        if (state.installPermissionRequired) strings.openSettings else strings.install,
+                        maxLines = 1,
+                    )
+                }
+                AppUpdateStage.Failed -> TextButton(onClick = onPrimaryClick) {
+                    Text(strings.retry, maxLines = 1)
                 }
             }
         }

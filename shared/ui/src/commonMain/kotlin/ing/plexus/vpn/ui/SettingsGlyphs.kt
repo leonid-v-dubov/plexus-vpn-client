@@ -64,3 +64,22 @@ fun DiagnosticsLogGlyph(tint: Color, modifier: Modifier = Modifier) {
         }
     }
 }
+
+/** Lightning-bolt glyph for the background-operation (reliability) row. */
+@Composable
+fun ReliabilityGlyph(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(20.dp)) {
+        val unit = size.minDimension / 20f
+        val stroke = Stroke(width = unit * 1.7f, cap = StrokeCap.Round)
+        val bolt = androidx.compose.ui.graphics.Path().apply {
+            moveTo(unit * 11.2f, unit * 1.8f)
+            lineTo(unit * 5.4f, unit * 11.4f)
+            lineTo(unit * 9.1f, unit * 11.4f)
+            lineTo(unit * 8.4f, unit * 18.2f)
+            lineTo(unit * 14.6f, unit * 8.4f)
+            lineTo(unit * 10.7f, unit * 8.4f)
+            close()
+        }
+        drawPath(bolt, color = tint, style = stroke)
+    }
+}

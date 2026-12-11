@@ -297,4 +297,17 @@
     <string name="night_saver_apps_description">Messaging apps are selected by default. Selected apps can continue using the VPN tunnel during night mode.</string>
     <string name="night_saver_system_note">Push delivery and core Android connectivity stay allowed; otherwise messenger notifications could not wake the device. Apps and components that Android does not expose in this list are not restricted.</string>
     <string name="save">Save</string>
+    <string name="reliability_title">Background operation</string>
+    <string name="reliability_battery_unrestricted">Unrestricted</string>
+    <string name="reliability_battery_restricted">Restricted</string>
+    <string name="reliability_battery_unknown">Unknown</string>
+    <string name="battery_optimization_section_title">Battery optimization</string>
+    <string name="battery_optimization_description">When battery optimization applies to Plexus VPN, Android can freeze the app at night or in deep sleep, and the tunnel drops until you open the app again. Exempting the app keeps the VPN alive overnight.</string>
+    <string name="battery_optimization_state_exempted">The app is exempted from battery optimization.</string>
+    <string name="battery_optimization_state_restricted">Battery optimization is active for this app.</string>
+    <string name="battery_optimization_action">Allow</string>
+    <string name="reliability_always_on_title">Always-on VPN</string>
+    <string name="reliability_always_on_description">Android can restart the tunnel automatically if the app process is stopped. Enable "Always-on VPN" for Plexus VPN in the system VPN settings; "Block connections without VPN" additionally prevents traffic leaks.</string>
+    <string name="reliability_banner_ok">Background operation unrestricted</string>
+    <string name="reliability_banner_limited">Background operation restricted</string>
 </resources>
