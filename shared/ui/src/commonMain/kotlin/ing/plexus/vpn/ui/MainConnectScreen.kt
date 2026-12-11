@@ -64,6 +64,8 @@ fun MainConnectScreen(
     connectGlyph: Painter,
     activeFeatureText: String?,
     sessionStats: SessionStatsUiState?,
+    trafficMini: TrafficMiniUiState?,
+    onTrafficClick: () -> Unit,
     appUpdateState: AppUpdateUiState?,
     appUpdateStrings: AppUpdateStrings,
     batteryOptimizationExempt: Boolean?,
@@ -427,6 +429,28 @@ fun MainConnectScreen(
                         )
                     }
                 }
+            if (trafficMini != null) {
+                val mini = trafficMini
+                TrafficMiniCard(
+                    title = mini.title,
+                    proxyText = mini.proxyText,
+                    bypassText = mini.bypassText,
+                    emptyText = mini.emptyText,
+                    proxyLabel = mini.proxyLabel,
+                    bypassLabel = mini.bypassLabel,
+                    bars = mini.bars,
+                    onClick = onTrafficClick,
+                    modifier = Modifier.padding(bottom = 24.dp),
+                )
+            }
+            if (appUpdateState != null) {
+                AppUpdateCard(
+                    state = appUpdateState,
+                    strings = appUpdateStrings,
+                    onPrimaryClick = onAppUpdatePrimaryClick,
+                    onCancelClick = onAppUpdateCancelClick,
+                    modifier = Modifier.padding(bottom = 24.dp),
+                )
             }
             if (!errorMessage.isNullOrBlank()) {
                 Surface(

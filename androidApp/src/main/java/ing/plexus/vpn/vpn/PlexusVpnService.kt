@@ -123,7 +123,7 @@ class PlexusVpnService : VpnService() {
     private var activeNetworkKey = "unknown"
     private var lastMonitorTrafficBytes = -1L
     private var connectedEndpoint: Endpoint? = null
-    private val trafficStatsStore by lazy { ing.plexus.vpn.storage.TrafficStatsStore(applicationContext) }
+    private val trafficStatsStore by lazy { ing.plexus.vpn.storage.TrafficStatsStore.getInstance(applicationContext) }
     @Volatile private var trafficMetricsPort = 0
     @Volatile private var trafficSampler: TrafficSampler? = null
     private var forceInterfaceRebuild = false

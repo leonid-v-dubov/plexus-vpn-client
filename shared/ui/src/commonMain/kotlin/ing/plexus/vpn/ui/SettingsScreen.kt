@@ -91,6 +91,7 @@ fun SettingsScreen(
     onNightSaverAppToggle: (String, Boolean) -> Unit,
     onDiagnosticsVerboseEnabledChange: (Boolean) -> Unit,
     onExportDiagnostics: () -> Unit,
+    onOpenTrafficStats: () -> Unit,
     feedbackState: FeedbackUiState,
     onFeedbackTextChange: (String) -> Unit,
     onFeedbackAttachDiagnosticsChange: (Boolean) -> Unit,
@@ -126,6 +127,7 @@ fun SettingsScreen(
             onOpenReliability = { onPageChange(SettingsPage.Reliability) },
             onOpenSubscription = { onPageChange(SettingsPage.Subscription) },
             onOpenDiagnostics = { onPageChange(SettingsPage.Diagnostics) },
+            onOpenTrafficStats = onOpenTrafficStats,
             onOpenFeedback = { onPageChange(SettingsPage.Feedback) },
             subscriptionState = subscriptionState,
             onDeleteAccount = onDeleteAccount,
@@ -230,6 +232,7 @@ private fun SettingsHomeScreen(
     onOpenReliability: () -> Unit,
     onOpenSubscription: () -> Unit,
     onOpenDiagnostics: () -> Unit,
+    onOpenTrafficStats: () -> Unit,
     onOpenFeedback: () -> Unit,
     subscriptionState: SubscriptionSettingsUiState,
     onDeleteAccount: () -> Unit,
@@ -323,6 +326,11 @@ private fun SettingsHomeScreen(
                 },
                 enabled = true,
                 onClick = onOpenReliability,
+                icon = { TrafficGlyph(tint = plexusSemanticColors().accentBrand) },
+                title = strings.trafficStatsRowTitle,
+                summary = strings.trafficStatsRowSummary,
+                enabled = true,
+                onClick = onOpenTrafficStats,
             )
         }
 

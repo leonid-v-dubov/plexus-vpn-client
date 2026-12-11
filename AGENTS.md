@@ -238,6 +238,29 @@ do not erode those boundaries inside this repository.
   per-interface byte counters keep uptime but render the byte totals as
   unavailable. These values are never persisted, logged or uploaded.
 
+## Traffic-consumption accounting
+
+- The traffic statistics feature answers "how much went through the VPN versus
+  around it" and is deliberately separate from the memory-only session
+  statistics above. Measurement is local-only: xray is compiled with
+  `stats`+`policy`+`metrics` (loopback-only HTTP listener on an ephemeral
+  port, random per boot), and the service monitor loop folds the per-outbound
+  counter deltas (`proxy` = through the VPN exit, `direct` = domain bypass
+  that entered the tunnel but exited directly) into coarse time buckets.
+  Per-app split-tunnel exclusions never enter the tunnel, so their share is
+  measured through Android per-UID `TrafficStats` deltas of the excluded
+  packages. All three classes are plaintext byte volumes only — no
+  destinations, no payload metadata, no per-app breakdown beyond the
+  aggregate excluded class.
+- Persistence is local SQLite (`traffic-stats.db`) in app-private storage:
+  quarter-hour buckets for the recent month, compacted to day buckets for the
+  recent quarter, then month buckets beyond that. The data never leaves the
+  device, is never written to logs, diagnostics or feedback attachments, and
+  is never uploaded; the statistics page offers a one-tap erase. The
+  server-side quota accounting stays the only consumption signal the service
+  ever sees. Do not weaken these invariants without an explicit user-facing
+  consent redesign.
+
 ## Speed measurement
 
 - Speedtest payloads stay on the first-party machine API host family

@@ -9,7 +9,6 @@ import ing.plexus.vpn.core.control.TrafficBucketTotals
 import ing.plexus.vpn.core.control.TrafficBuckets
 import ing.plexus.vpn.core.control.TrafficGranularity
 import java.time.Instant
-import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 
@@ -20,7 +19,7 @@ import java.time.ZoneId
  * can be erased by the user at any time. Bucket keys are epoch seconds of the
  * bucket start in local wall time for day/month rows; quarter-hour rows align
  * to the uniform 900-second grid. */
-class TrafficStatsStore(context: Context) :
+class TrafficStatsStore private constructor(context: Context) :
     SQLiteOpenHelper(context, DatabaseName, null, SchemaVersion) {
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -192,9 +191,20 @@ class TrafficStatsStore(context: Context) :
             "excluded_down",
         )
 
+        @Volatile
+        private var instance: TrafficStatsStore? = null
+
+        /** Process-wide instance shared by the service sampler and the
+         *  statistics UI so both sides use one SQLite connection pool. */
+        fun getInstance(context: Context): TrafficStatsStore =
+            instance ?: synchronized(this) {
+                instance ?: TrafficStatsStore(context.applicationContext).also { instance = it }
+            }
+
         /** Epoch second of the local calendar day start owning [epochSec]. */
         fun dayKey(epochSec: Long, zone: ZoneId): Long =
-            LocalDate.ofInstant(Instant.ofEpochSecond(epochSec), zone)
+            Instant.ofEpochSecond(epochSec).atZone(zone)
+                .toLocalDate()
                 .atStartOfDay(zone)
                 .toEpochSecond()
 
