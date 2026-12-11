@@ -326,6 +326,8 @@ private fun SettingsHomeScreen(
                 },
                 enabled = true,
                 onClick = onOpenReliability,
+            )
+            IconNavigationRow(
                 icon = { TrafficGlyph(tint = plexusSemanticColors().accentBrand) },
                 title = strings.trafficStatsRowTitle,
                 summary = strings.trafficStatsRowSummary,

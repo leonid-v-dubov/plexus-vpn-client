@@ -429,6 +429,7 @@ fun MainConnectScreen(
                         )
                     }
                 }
+            }
             if (trafficMini != null) {
                 val mini = trafficMini
                 TrafficMiniCard(
