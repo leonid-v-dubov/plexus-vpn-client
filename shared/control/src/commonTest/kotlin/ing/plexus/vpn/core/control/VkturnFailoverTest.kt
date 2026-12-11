@@ -21,9 +21,10 @@ class VkturnFailoverTest {
             listOf(moscowDirect, moscowRelay, finlandDirect),
         )
 
-        assertEquals(2, candidates.size)
-        val moscow = candidates.first { it.title == "Moscow" }
-        assertEquals("moscow:vkturn", moscow.id)
+        assertEquals(4, candidates.size)
+        val moscowPair = candidates.filter { it.title == "Moscow" }
+        assertEquals(listOf("moscow:vkturn@directudp", "moscow:vkturn@turn"), moscowPair.map { it.id })
+        val moscow = moscowPair.first()
         assertEquals(TransportProtocol.AmneziaWg, moscow.protocol)
         assertTrue(TransportFailoverPolicy.isReserveTransport(moscow))
         assertFalse(TransportFailoverPolicy.isPrimaryTransport(moscow))
@@ -41,13 +42,13 @@ class VkturnFailoverTest {
     @Test
     fun `plan keeps vkturn in the same-exit reserve set`() {
         val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Moscow")
-        val vkturn = TransportFailoverPolicy.vkturnCandidates(listOf(direct)).single()
+        val vkturns = TransportFailoverPolicy.vkturnCandidates(listOf(direct))
         val plan = TransportFailoverPolicy.plan(
-            endpoints = listOf(direct, vkturn),
+            endpoints = listOf(direct) + vkturns,
             preferredEndpointId = direct.id,
         )
-        assertEquals(setOf(direct.id, vkturn.id), plan.endpoints.map { it.id }.toSet())
-        assertEquals(listOf(vkturn.id), plan.reserveEndpoints.map { it.id })
+        assertEquals(setOf(direct.id) + vkturns.map { it.id }.toSet(), plan.endpoints.map { it.id }.toSet())
+        assertEquals(vkturns.map { it.id }.toSet(), plan.reserveEndpoints.map { it.id }.toSet())
         assertEquals(listOf(direct.id), plan.primaryEndpoints.map { it.id })
     }
 
@@ -61,17 +62,24 @@ class VkturnFailoverTest {
             title = "Moscow",
             protocol = TransportProtocol.VlessXhttp,
         )
-        val vkturn = TransportFailoverPolicy.vkturnCandidates(listOf(direct, relay, xhttp)).single()
+        val vkturns = TransportFailoverPolicy.vkturnCandidates(listOf(direct, relay, xhttp))
 
         val ranked = EndpointSelectionPolicy.rank(
-            endpoints = listOf(direct, relay, xhttp, vkturn),
+            endpoints = listOf(direct, relay, xhttp) + vkturns,
             records = emptyList(),
             preferredEndpointId = null,
             networkKey = network,
         )
 
-        assertEquals(vkturn.id, ranked.last().endpoint.id)
-        assertTrue(ranked.size == 4, "all four candidates keep a window seat")
+        val vkturnRanked = ranked.filter { TransportFailoverPolicy.isVkturnCandidateId(it.endpoint.id) }
+        assertEquals(vkturns.map { it.id }.toSet(), vkturnRanked.map { it.endpoint.id }.toSet())
+        assertEquals(ranked.size, 5, "all five candidates keep a window seat")
+        // Both carriers rank below xhttp, and the cheaper direct path sorts
+        // deterministically ahead of the relayed one.
+        assertTrue(ranked.indexOfFirst { TransportFailoverPolicy.isVkturnCandidateId(it.endpoint.id) } >
+            ranked.indexOfFirst { it.endpoint.id == "xhttp" })
+        assertEquals("moscow:vkturn@directudp", vkturnRanked.first().endpoint.id)
+        assertEquals("moscow:vkturn@turn", vkturnRanked.last().endpoint.id)
     }
 
     @Test
@@ -79,7 +87,7 @@ class VkturnFailoverTest {
         val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Moscow")
         val relay = endpoint("relay", EndpointRouteClass.MskRelay, title = "Moscow")
         val otherExit = endpoint("direct-fin", EndpointRouteClass.Direct, title = "Finland")
-        val vkturn = TransportFailoverPolicy.vkturnCandidates(listOf(direct)).single()
+        val vkturn = TransportFailoverPolicy.vkturnCandidates(listOf(direct)).first()
 
         val primaries = TransportFailoverPolicy.recoveryPrimaries(
             endpoints = listOf(direct, relay, otherExit),
@@ -92,9 +100,13 @@ class VkturnFailoverTest {
     @Test
     fun `vkturn candidate ids are detected for the ui notice`() {
         val direct = endpoint("e1", EndpointRouteClass.Direct, "Finland")
-        val vkturn = TransportFailoverPolicy.vkturnCandidates(listOf(direct)).single()
+        val vkturn = TransportFailoverPolicy.vkturnCandidates(listOf(direct)).first()
 
         assertTrue(TransportFailoverPolicy.isVkturnCandidateId(vkturn.id))
+        assertTrue(TransportFailoverPolicy.isVkturnCandidateId("finland:vkturn"))
+        assertTrue(TransportFailoverPolicy.isVkturnCandidateId("finland:vkturn@turn"))
+        assertEquals("directudp", TransportFailoverPolicy.vkturnCarrierSuffix(vkturn.id))
+        assertEquals(null, TransportFailoverPolicy.vkturnCarrierSuffix("finland:vkturn"))
         assertFalse(TransportFailoverPolicy.isVkturnCandidateId(direct.id))
         assertFalse(TransportFailoverPolicy.isVkturnCandidateId(null))
     }

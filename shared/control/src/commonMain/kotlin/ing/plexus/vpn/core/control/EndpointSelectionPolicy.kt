@@ -344,7 +344,19 @@ object EndpointSelectionPolicy {
         return hash
     }
 
-    private fun staticPriority(endpoint: Endpoint, networkCountry: String?): Int = when (endpoint.routeClass) {
+    private fun staticPriority(endpoint: Endpoint, networkCountry: String?): Int {
+        if (TransportFailoverPolicy.isVkturnCandidateId(endpoint.id)) {
+            // Both carriers stay below every other transport class, but the
+            // direct path is the cheaper connect (no harvest, no relay,
+            // lower latency) and fails fast where filtered — so it sorts
+            // deterministically ahead of the relayed one instead of leaving
+            // the order to the per-install hash tiebreak.
+            return if (TransportFailoverPolicy.vkturnCarrierSuffix(endpoint.id) == "directudp") 51 else 50
+        }
+        return staticPriorityByClass(endpoint, networkCountry)
+    }
+
+    private fun staticPriorityByClass(endpoint: Endpoint, networkCountry: String?): Int = when (endpoint.routeClass) {
         EndpointRouteClass.Direct -> directPriority(endpoint, networkCountry)
         EndpointRouteClass.MskRelay -> relayPriority(endpoint, networkCountry)
         EndpointRouteClass.XhttpFallback -> 72

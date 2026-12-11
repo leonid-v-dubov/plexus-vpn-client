@@ -10,6 +10,7 @@ import ing.plexus.vpn.core.api.SubscriptionTransportResult
 import ing.plexus.vpn.core.api.VkturnMintTransport
 import ing.plexus.vpn.core.api.VkturnPeerApi
 import ing.plexus.vpn.core.config.VkturnShimConfig
+import ing.plexus.vpn.core.config.VkturnShimConfig.VkturnCarrier
 import ing.plexus.vpn.core.control.ConnectFailureClass
 import ing.plexus.vpn.core.subscription.VkturnDevicePeerError
 import ing.plexus.vpn.core.subscription.VkturnDevicePeerManager
@@ -120,6 +121,7 @@ object VkturnRuntime {
         protect: (Int) -> Boolean,
         diagnosticLog: DiagnosticLog,
         debugLogging: Boolean,
+        carrier: VkturnCarrier = VkturnCarrier.Turn,
     ): VkturnSession {
         if (!GocoreRuntime.present) throw VkturnConnectException(ConnectFailureClass.ConfigInvalid)
         val store = EncryptedSubscriptionStore(context)
@@ -139,17 +141,27 @@ object VkturnRuntime {
             ),
             store = store,
         )
-        val credential = when (val outcome = runBlocking { cache.credential(context, HarvestTimeoutMs) }) {
-            is HarvestOutcome.Success -> outcome.credential
-            is HarvestOutcome.Failure -> throw VkturnConnectException(outcome.failureClass())
+        // The relayed carrier needs a fresh TURN allocation credential before
+        // any machinery starts; the direct carrier touches neither the relay
+        // nor the harvester, so it connects cheaper and stays invisible to
+        // relay telemetry by construction.
+        val target = when (carrier) {
+            VkturnCarrier.DirectUdp -> null
+            VkturnCarrier.Turn -> {
+                val credential = when (val outcome = runBlocking { cache.credential(context, HarvestTimeoutMs) }) {
+                    is HarvestOutcome.Success -> outcome.credential
+                    is HarvestOutcome.Failure -> throw VkturnConnectException(outcome.failureClass())
+                }
+                VkturnShimConfig.selectTurnTarget(credential.urls)
+                    ?: throw VkturnConnectException(ConnectFailureClass.ConfigInvalid)
+            }
         }
-        val target = VkturnShimConfig.selectTurnTarget(credential.urls)
-            ?: throw VkturnConnectException(ConnectFailureClass.ConfigInvalid)
         val shimConfig = VkturnShimConfig.buildShimConfigJson(
             metadata = metadata,
             terminator = metadata.terminators.first(),
             target = target,
             debugLog = debugLogging,
+            carrier = carrier,
         )
         val shim = try {
             GocoreRuntime.startShim(

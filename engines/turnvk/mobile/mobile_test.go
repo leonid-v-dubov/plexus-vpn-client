@@ -160,6 +160,68 @@ func TestStartWithCallbacksCarriesDatagrams(t *testing.T) {
 	}
 }
 
+func TestStartDirectUDPCarrierCarriesDatagrams(t *testing.T) {
+	cfg := startTerminator(t)
+	cfg.Carrier = "directudp"
+	cfg.TURNServer = ""
+	protector := &countingProtector{allow: true}
+	credentials := &staticCredentials{json: `{"username":"unused","credential":"unused"}`}
+
+	shim, err := Start(configJSON(t, cfg), protector, credentials, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer shim.Stop()
+	if !shim.WaitEstablished(10000) {
+		t.Fatal("pool did not establish over the direct carrier")
+	}
+
+	conn, err := net.DialUDP("udp", nil, &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: shim.LocalPort()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	payload := []byte("awg-shaped-datagram")
+	buf := make([]byte, 2048)
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		if time.Now().After(deadline) {
+			t.Fatal("no echo through the direct carrier")
+		}
+		if _, err := conn.Write(payload); err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		n, err := conn.Read(buf)
+		if err == nil && string(buf[:n]) == string(payload) {
+			break
+		}
+	}
+
+	if protector.calls.Load() == 0 {
+		t.Error("direct socket was not passed to the protector")
+	}
+	if credentials.calls.Load() != 0 {
+		t.Error("direct carrier must never consult the credential source")
+	}
+}
+
+func TestStartDirectUDPCarrierNeedsNoCredential(t *testing.T) {
+	cfg := ShimConfig{Carrier: "directudp", Secret: "s", Peer: "127.0.0.1:1"}
+	if _, err := Start(configJSON(t, cfg), nil, nil, nil); err != nil {
+		// No user/pass and no credential source is valid for the direct
+		// carrier; startup itself may proceed asynchronously.
+		t.Fatalf("unexpected validation error: %v", err)
+	}
+}
+
+func TestStartRejectsUnknownCarrier(t *testing.T) {
+	cfg := ShimConfig{Carrier: "carrierpigeon", TURNServer: "127.0.0.1:3478", Secret: "s", Peer: "127.0.0.1:1", Username: "u", Password: "p"}
+	if _, err := Start(configJSON(t, cfg), nil, nil, nil); err == nil {
+		t.Fatal("expected an error for an unknown carrier")
+	}
+}
+
 func TestRefusedProtectionPreventsStreams(t *testing.T) {
 	cfg := startTerminator(t)
 	cfg.Username, cfg.Password = testTURNUser, testTURNSecret

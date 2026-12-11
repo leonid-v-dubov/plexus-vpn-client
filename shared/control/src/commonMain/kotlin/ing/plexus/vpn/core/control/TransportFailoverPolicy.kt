@@ -76,24 +76,38 @@ object TransportFailoverPolicy {
      * vkturn endpoints never appear in the subscription document, so a plain
      * id lookup against the stored snapshot misses them. */
     fun isVkturnCandidateId(endpointId: String?): Boolean =
-        endpointId != null && endpointId.endsWith(":vkturn")
+        endpointId != null && (endpointId.endsWith(":vkturn") || endpointId.contains(":vkturn@"))
 
-    /** Synthetic vkturn fallback candidates: one per distinct exit in the
-     * candidate list, sharing that exit's title so [sameExit] keeps them inside
-     * the same-exit failover universe. The `<exit>:vkturn` id is stable across
-     * refreshes so health and throughput evidence accumulate on one identity.
-     * These endpoints carry no server material — the vkturn connect path pulls
-     * its parameters from the encrypted device-peer store at attempt time. */
+    /** The carrier suffix of a synthetic vkturn candidate id, or null when the
+     * id carries none. `<exit>:vkturn@directudp` rides the direct datagram
+     * path, `<exit>:vkturn@turn` the relayed one; a bare `<exit>:vkturn` id
+     * from older snapshots implies the relayed carrier. */
+    fun vkturnCarrierSuffix(endpointId: String?): String? =
+        endpointId?.substringAfter(":vkturn@", "")?.ifBlank { null }
+
+    /** Synthetic vkturn fallback candidates: one per carrier per distinct
+     * exit in the candidate list, sharing that exit's title so [sameExit] keeps
+     * them inside the same-exit failover universe. The `<exit>:vkturn@<carrier>`
+     * id is stable across refreshes so health and throughput evidence accumulate
+     * per carrier on one identity. These endpoints carry no server material —
+     * the vkturn connect path pulls its parameters from the encrypted
+     * device-peer store at attempt time. */
     fun vkturnCandidates(endpoints: List<Endpoint>): List<Endpoint> =
         endpoints
             .filter { it.protocol != TransportProtocol.Unsupported }
             .distinctBy(::exitKey)
-            .map { exitRepresentative ->
-                Endpoint(
-                    id = exitKey(exitRepresentative) + ":vkturn",
-                    title = exitRepresentative.title,
-                    protocol = TransportProtocol.AmneziaWg,
-                )
+            .flatMap { exitRepresentative ->
+                // The direct path sorts first inside the exit's vkturn class:
+                // it is the cheaper connect (no harvest, no relay, lower
+                // latency) and fails fast where filtered, letting scoped
+                // health evidence demote it without costing the relayed path.
+                listOf("directudp", "turn").map { carrier ->
+                    Endpoint(
+                        id = exitKey(exitRepresentative) + ":vkturn@" + carrier,
+                        title = exitRepresentative.title,
+                        protocol = TransportProtocol.AmneziaWg,
+                    )
+                }
             }
 
     /** User-visible rows are logical exits, not transport mechanics. A direct

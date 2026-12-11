@@ -43,6 +43,7 @@ import ing.plexus.vpn.core.control.PassiveThroughputWindowCounter
 import ing.plexus.vpn.core.control.ReconnectPolicy
 import ing.plexus.vpn.core.control.StageResult
 import ing.plexus.vpn.core.control.ThroughputSampleSource
+import ing.plexus.vpn.core.config.VkturnShimConfig
 import ing.plexus.vpn.core.control.TransportFailoverPolicy
 import ing.plexus.vpn.core.control.TunnelOperations
 import ing.plexus.vpn.core.domain.Endpoint
@@ -1013,6 +1014,10 @@ class PlexusVpnService : VpnService() {
                     protect = { fd -> protect(fd) },
                     diagnosticLog = DiagnosticLog(applicationContext),
                     debugLogging = debugLogging,
+                    carrier = when (TransportFailoverPolicy.vkturnCarrierSuffix(endpoint.id)) {
+                        "directudp" -> VkturnShimConfig.VkturnCarrier.DirectUdp
+                        else -> VkturnShimConfig.VkturnCarrier.Turn
+                    },
                 )
             } catch (failure: VkturnConnectException) {
                 return StageResult(false, failure.failureClass)
