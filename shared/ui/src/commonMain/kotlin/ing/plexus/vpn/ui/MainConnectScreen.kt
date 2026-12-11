@@ -3,6 +3,8 @@ package ing.plexus.vpn.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,6 +66,8 @@ fun MainConnectScreen(
     connectGlyph: Painter,
     activeFeatureText: String?,
     sessionStats: SessionStatsUiState?,
+    trafficMini: TrafficMiniUiState?,
+    onTrafficClick: () -> Unit,
     appUpdateState: AppUpdateUiState?,
     appUpdateStrings: AppUpdateStrings,
     batteryOptimizationExempt: Boolean?,
@@ -123,6 +127,7 @@ fun MainConnectScreen(
                 .safeDrawingPadding()
                 .widthIn(max = 480.dp)
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -427,6 +432,30 @@ fun MainConnectScreen(
                         )
                     }
                 }
+            }
+            if (trafficMini != null) {
+                val mini = trafficMini
+                TrafficMiniCard(
+                    title = mini.title,
+                    scaleText = mini.scaleText,
+                    proxyText = mini.proxyText,
+                    bypassText = mini.bypassText,
+                    emptyText = mini.emptyText,
+                    proxyLabel = mini.proxyLabel,
+                    bypassLabel = mini.bypassLabel,
+                    bars = mini.bars,
+                    onClick = onTrafficClick,
+                    modifier = Modifier.padding(bottom = 24.dp),
+                )
+            }
+            if (appUpdateState != null) {
+                AppUpdateCard(
+                    state = appUpdateState,
+                    strings = appUpdateStrings,
+                    onPrimaryClick = onAppUpdatePrimaryClick,
+                    onCancelClick = onAppUpdateCancelClick,
+                    modifier = Modifier.padding(bottom = 24.dp),
+                )
             }
             if (!errorMessage.isNullOrBlank()) {
                 Surface(

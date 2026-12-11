@@ -118,6 +118,8 @@ data class SettingsScreenStrings(
     val diagnosticsExportAction: String,
     val supportTitle: String,
     val feedbackCaption: String,
+    val trafficStatsRowTitle: String,
+    val trafficStatsRowSummary: String,
     val feedbackTitle: String,
     val feedbackHomeSummary: String,
     val feedbackInputLabel: String,
