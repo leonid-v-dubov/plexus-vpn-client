@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -135,7 +134,7 @@ internal fun SubscriptionSettingsRedesignScreen(
     }
 
     if (confirmProvision) {
-        AlertDialog(
+        PlexusAlertDialog(
             onDismissRequest = { confirmProvision = false },
             title = { Text(strings.provisionReplaceTitle) },
             text = { Text(strings.provisionReplaceBody) },
@@ -152,7 +151,7 @@ internal fun SubscriptionSettingsRedesignScreen(
     }
 
     if (confirmDelete) {
-        AlertDialog(
+        PlexusAlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text(strings.deleteSubscriptionConfirmTitle) },
             text = { Text(strings.deleteSubscriptionConfirmBody) },

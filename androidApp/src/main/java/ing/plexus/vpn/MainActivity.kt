@@ -26,7 +26,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -83,6 +82,7 @@ import ing.plexus.vpn.update.UpdateCheckSource
 import ing.plexus.vpn.ui.AppUpdateStage
 import ing.plexus.vpn.ui.AppUpdateStrings
 import ing.plexus.vpn.ui.AppUpdateUiState
+import ing.plexus.vpn.ui.PlexusAlertDialog
 import ing.plexus.vpn.ui.ConnectScreenStrings
 import ing.plexus.vpn.ui.EntrySplashOverlay
 import ing.plexus.vpn.ui.CountryBypassPresets
@@ -944,7 +944,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 if (showVpnDisclosure) {
-                    AlertDialog(
+                    PlexusAlertDialog(
                         onDismissRequest = ::dismissVpnDisclosure,
                         title = { Text(stringResource(R.string.vpn_disclosure_title)) },
                         text = {
@@ -996,7 +996,7 @@ class MainActivity : ComponentActivity() {
                         }
                         AppUpdateStage.Failed -> appUpdateStrings.failedBody
                     }
-                    AlertDialog(
+                    PlexusAlertDialog(
                         onDismissRequest = { appUpdateDialogVisible = false },
                         title = { Text(updateDialogTitle) },
                         text = updateDialogBody?.takeIf { it.isNotBlank() }?.let { bodyText ->
