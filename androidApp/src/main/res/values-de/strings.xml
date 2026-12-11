@@ -33,6 +33,9 @@
     <string name="traffic_erase_confirm_action">Löschen</string>
     <string name="traffic_settings_row">Datenverkehrsstatistik</string>
     <string name="traffic_settings_caption">Lokale Verbrauchshistorie, VPN versus Umgehung</string>
+    <string name="traffic_chart_hint">Zoomen per Pinch oder Schaltflächen · Ziehen zum Verschieben · Balken antippen für Details</string>
+    <string name="traffic_zoom_in">Vergrößern</string>
+    <string name="traffic_zoom_out">Verkleinern</string>
     <string name="session_download_label">↓ Download</string>
     <string name="session_upload_label">↑ Upload</string>
     <string name="quota_unavailable">Kontingentinformationen sind nicht verfügbar.</string>

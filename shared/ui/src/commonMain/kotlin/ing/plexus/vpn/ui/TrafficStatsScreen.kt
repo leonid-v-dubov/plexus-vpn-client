@@ -51,6 +51,9 @@ data class TrafficStatsStrings(
     val eraseConfirmBody: String,
     val eraseConfirmAction: String,
     val cancel: String,
+    val chartHint: String,
+    val zoomIn: String,
+    val zoomOut: String,
 )
 
 enum class TrafficPeriod { Day, Month, Quarter, All }
@@ -66,6 +69,8 @@ fun TrafficStatsScreen(
     months: List<TrafficBucket>,
     nowEpochSec: Long,
     formatBytes: (Long) -> String,
+    formatTick: (startSec: Long, endSec: Long) -> String,
+    formatRange: (startSec: Long, endSec: Long) -> String,
     onBack: () -> Unit,
     onErase: () -> Unit,
     modifier: Modifier = Modifier,
@@ -73,6 +78,7 @@ fun TrafficStatsScreen(
     val colors = plexusSemanticColors()
     var period by remember { mutableStateOf(TrafficPeriod.Day) }
     var eraseConfirm by remember { mutableStateOf(false) }
+    var selectedBar by remember(period) { mutableStateOf<Int?>(null) }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -131,11 +137,20 @@ fun TrafficStatsScreen(
                 border = BorderStroke(1.dp, colors.borderStrong.copy(alpha = 0.45f)),
             ) {
                 if (hasData) {
-                    TrafficStackedBarChart(
+                    TrafficAxisChart(
                         bars = windowed.bars,
+                        startEpochSec = windowed.startSec,
+                        endEpochSec = windowed.endSec,
+                        viewKey = period,
+                        formatBytes = formatBytes,
+                        formatTick = formatTick,
+                        zoomInDescription = strings.zoomIn,
+                        zoomOutDescription = strings.zoomOut,
+                        selectedIndex = selectedBar,
+                        onSelect = { selectedBar = it },
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
                     )
                 } else {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -148,6 +163,30 @@ fun TrafficStatsScreen(
                     }
                 }
             }
+            val detailText = run {
+                val index = selectedBar
+                if (index != null && index in windowed.bars.indices) {
+                    val slotSec = (windowed.endSec - windowed.startSec) / windowed.bars.size
+                    val barStart = windowed.startSec + index * slotSec
+                    val barEnd = windowed.startSec + (index + 1) * slotSec
+                    val bar = windowed.bars[index]
+                    listOf(
+                        formatRange(barStart, barEnd),
+                        strings.vpnLabel + " " + formatBytes(bar.proxyBytes),
+                        strings.bypassLabel + " " + formatBytes(bar.bypassBytes),
+                    ).joinToString(" · ")
+                } else {
+                    strings.chartHint
+                }
+            }
+            Text(
+                text = detailText,
+                modifier = Modifier.padding(bottom = 4.dp),
+                color = if (selectedBar != null) colors.textPrimary else colors.textMuted,
+                fontSize = PlexusTypography.Caption.fontSize,
+                lineHeight = PlexusTypography.Caption.lineHeight,
+                fontWeight = if (selectedBar != null) FontWeight.SemiBold else FontWeight.Normal,
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -233,6 +272,8 @@ private data class TrafficChartWindow(
     val bars: List<TrafficChartBar>,
     val proxyTotal: Long,
     val bypassTotal: Long,
+    val startSec: Long,
+    val endSec: Long,
 )
 
 private const val DaySec = 86_400L
@@ -251,15 +292,26 @@ private fun trafficChartWindow(
         TrafficPeriod.All -> 0L to 24
     }
     val allRows = (quarterHours + days + months).sortedBy { it.startEpochSec }
-    val startSec = when (period) {
+    val rawStartSec = when (period) {
         TrafficPeriod.All -> allRows.firstOrNull()?.startEpochSec ?: (nowEpochSec - DaySec)
         else -> nowEpochSec - windowSec
     }
+    // Sub-day slots align to whole hours so axis ticks read round clock times
+    // instead of whatever minute the user happened to open the page at.
+    val slotSec = (nowEpochSec - rawStartSec) / barCount
+    val shiftSec = if (slotSec in 3600 until DaySec && slotSec % 3600L == 0L) {
+        val alignedEnd = ((nowEpochSec + slotSec - 1) / slotSec) * slotSec
+        alignedEnd - nowEpochSec
+    } else {
+        0L
+    }
+    val startSec = rawStartSec + shiftSec
+    val endSec = nowEpochSec + shiftSec
     val inWindowRows = allRows.filter { it.startEpochSec + bucketSpanSec(it) > startSec }
     val totalsBars = TrafficBuckets.toChartBars(
         buckets = inWindowRows,
         startEpochSec = startSec,
-        endEpochSec = nowEpochSec,
+        endEpochSec = endSec,
         barCount = barCount,
     )
     val inWindow = inWindowRows.fold(TrafficBucketTotals()) { acc, bucket -> acc + bucket.totals }
@@ -267,6 +319,8 @@ private fun trafficChartWindow(
         bars = totalsBars.map { TrafficChartBar(proxyBytes = it.proxyTotal, bypassBytes = it.bypassTotal) },
         proxyTotal = inWindow.proxyTotal,
         bypassTotal = inWindow.bypassTotal,
+        startSec = startSec,
+        endSec = endSec,
     )
 }
 

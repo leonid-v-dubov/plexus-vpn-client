@@ -33,6 +33,9 @@
     <string name="traffic_erase_confirm_action">Стереть</string>
     <string name="traffic_settings_row">Статистика трафика</string>
     <string name="traffic_settings_caption">Локальная история потребления: VPN и обход</string>
+    <string name="traffic_chart_hint">Щипок или кнопки — масштаб · сдвиг — прокрутка · тап по столбику — детали</string>
+    <string name="traffic_zoom_in">Приблизить</string>
+    <string name="traffic_zoom_out">Отдалить</string>
     <string name="session_download_label">↓ Загружено</string>
     <string name="session_upload_label">↑ Отправлено</string>
     <string name="quota_unavailable">Данные о квоте недоступны.</string>

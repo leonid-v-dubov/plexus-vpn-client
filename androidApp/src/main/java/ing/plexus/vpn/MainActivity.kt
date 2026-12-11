@@ -866,12 +866,17 @@ class MainActivity : ComponentActivity() {
                             eraseConfirmBody = stringResource(R.string.traffic_erase_confirm_body),
                             eraseConfirmAction = stringResource(R.string.traffic_erase_confirm_action),
                             cancel = stringResource(R.string.cancel),
+                            chartHint = stringResource(R.string.traffic_chart_hint),
+                            zoomIn = stringResource(R.string.traffic_zoom_in),
+                            zoomOut = stringResource(R.string.traffic_zoom_out),
                         ),
                         quarterHours = trafficQuarterHours,
                         days = trafficDays,
                         months = trafficMonths,
                         nowEpochSec = trafficNowSec,
                         formatBytes = ::formatBytes,
+                        formatTick = ::formatTrafficTick,
+                        formatRange = ::formatTrafficRange,
                         onBack = { trafficStatsVisible = false },
                         onErase = ::eraseTrafficStats,
                     )
@@ -2907,6 +2912,34 @@ class MainActivity : ComponentActivity() {
         settingsVisible = false
         trafficStatsVisible = true
         refreshTrafficStats()
+    }
+
+    private fun formatTrafficTime(startSec: Long, pattern: String): String =
+        java.time.Instant.ofEpochSecond(startSec)
+            .atZone(java.time.ZoneId.systemDefault())
+            .format(java.time.format.DateTimeFormatter.ofPattern(pattern, Locale.getDefault()))
+
+    private fun formatTrafficTick(startSec: Long, endSec: Long): String {
+        val span = endSec - startSec
+        return when {
+            span < 86_400L -> formatTrafficTime(startSec, "HH:mm")
+            span <= 3L * 86_400L -> formatTrafficTime(startSec, "d MMM")
+            else -> formatTrafficTime(startSec, "MMM yy")
+        }
+    }
+
+    private fun formatTrafficRange(startSec: Long, endSec: Long): String {
+        val span = endSec - startSec
+        return when {
+            span < 86_400L -> {
+                val day = formatTrafficTime(startSec, "d MMM")
+                val from = formatTrafficTime(startSec, "HH:mm")
+                val to = formatTrafficTime(endSec, "HH:mm")
+                "$day, $from–$to"
+            }
+            span <= 3L * 86_400L -> formatTrafficTime(startSec, "d MMM")
+            else -> formatTrafficTime(startSec, "LLLL yyyy")
+        }
     }
 
     private fun formatBytes(bytes: Long): String {

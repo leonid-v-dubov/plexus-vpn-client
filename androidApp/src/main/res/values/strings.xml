@@ -33,6 +33,9 @@
     <string name="traffic_erase_confirm_action">Erase</string>
     <string name="traffic_settings_row">Traffic statistics</string>
     <string name="traffic_settings_caption">Local consumption history, VPN versus bypass</string>
+    <string name="traffic_chart_hint">Pinch or use the buttons to zoom · drag to pan · tap a bar for details</string>
+    <string name="traffic_zoom_in">Zoom in</string>
+    <string name="traffic_zoom_out">Zoom out</string>
     <string name="session_download_label">↓ Download</string>
     <string name="session_upload_label">↑ Upload</string>
     <string name="quota_unavailable">Quota information is unavailable.</string>
