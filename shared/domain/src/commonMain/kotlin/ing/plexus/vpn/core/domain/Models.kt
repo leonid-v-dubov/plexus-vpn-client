@@ -82,6 +82,28 @@ data class BypassCatalogV2(
     val customAtoms: List<String>? = null,
 )
 
+enum class SplitTunnelMode {
+    Exclude,
+    Include,
+}
+
+/** Account-owned bidirectional split-tunnel state parsed off the
+ * `#plexus-split-v3` subscription line. The line exists only when the owner
+ * opted into account synchronization; older servers and sync-disabled accounts
+ * carry null instead. Domain lists preserve the server-side null/empty
+ * distinction: null means unset (exclusion therefore keeps catalog behavior),
+ * while an empty list is deliberately cleared. App lists have no such
+ * distinction — absent and empty both mean no apps. */
+data class SplitTunnelV3(
+    val version: Int,
+    val mode: SplitTunnelMode,
+    val updatedAtEpochMs: Long,
+    val excludeDomains: List<String>? = null,
+    val includeDomains: List<String>? = null,
+    val excludeApps: List<String> = emptyList(),
+    val includeApps: List<String> = emptyList(),
+)
+
 /** One vkturn fallback terminator advertised by the subscription metadata:
  * a logical id plus the reachable host:port of that terminator. Terminators
  * only forward to our own VPN ingress; they carry no credentials themselves. */
@@ -144,6 +166,9 @@ data class SubscriptionSnapshot(
      * either an older server or a peer with no domain bypass configured. */
     val bypassDomains: List<String> = emptyList(),
     val bypassV2: BypassCatalogV2? = null,
+    /** Synced account-owned split-tunnel state; null when the subscription
+     * carries no `#plexus-split-v3` line or the owner never opted in. */
+    val splitTunnel: SplitTunnelV3? = null,
     /** vkturn fallback transport metadata; null when the subscription carries
      * no `#plexus-vkturn` line or the fleet has no terminator configured. */
     val vkturn: VkturnMetadata? = null,

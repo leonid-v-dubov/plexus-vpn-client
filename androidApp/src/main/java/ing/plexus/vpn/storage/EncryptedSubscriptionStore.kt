@@ -8,6 +8,8 @@ import ing.plexus.vpn.core.domain.BypassCatalogV2
 import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.core.domain.EndpointRouteClass
 import ing.plexus.vpn.core.domain.QuotaSnapshot
+import ing.plexus.vpn.core.domain.SplitTunnelMode
+import ing.plexus.vpn.core.domain.SplitTunnelV3
 import ing.plexus.vpn.core.domain.SubscriptionSnapshot
 import ing.plexus.vpn.core.domain.TransportProtocol
 import ing.plexus.vpn.core.domain.VkturnDeviceState
@@ -234,6 +236,24 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore, VkturnDe
                     ?: JSONObject.NULL)
             })
         }
+        snapshot.splitTunnel?.let { split ->
+            root.put("splitTunnel", JSONObject().apply {
+                put("v", split.version)
+                put("mode", when (split.mode) {
+                    SplitTunnelMode.Exclude -> "exclude"
+                    SplitTunnelMode.Include -> "include"
+                })
+                put("updated", split.updatedAtEpochMs)
+                put("excl", split.excludeDomains
+                    ?.let { atoms -> JSONArray().apply { atoms.forEach { put(it) } } }
+                    ?: JSONObject.NULL)
+                put("incl", split.includeDomains
+                    ?.let { atoms -> JSONArray().apply { atoms.forEach { put(it) } } }
+                    ?: JSONObject.NULL)
+                put("exclapps", JSONArray().apply { split.excludeApps.forEach { put(it) } })
+                put("inclapps", JSONArray().apply { split.includeApps.forEach { put(it) } })
+            })
+        }
         root.put("quota", JSONObject().apply {
             put("usedBytes", snapshot.quota.usedBytes ?: JSONObject.NULL)
             put("totalBytes", snapshot.quota.totalBytes ?: JSONObject.NULL)
@@ -358,8 +378,60 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore, VkturnDe
                     },
                 )
             },
+            splitTunnel = splitTunnelFromJson(root.optJSONObject("splitTunnel")),
             vkturn = vkturnFromJson(root.optJSONObject("vkturn")),
         )
+    }
+
+    /** The stored v3 state was validated by the subscription parser before it
+     * was persisted. The read still enforces the same inclusion invariant so a
+     * corrupt or future payload can never silently turn the tunnel into a
+     * pass-through. */
+    private fun splitTunnelFromJson(splitJson: JSONObject?): SplitTunnelV3? {
+        val json = splitJson ?: return null
+        if (json.optInt("v") != 1) return null
+        val mode = when (json.optString("mode")) {
+            "exclude" -> SplitTunnelMode.Exclude
+            "include" -> SplitTunnelMode.Include
+            else -> return null
+        }
+        val updatedAt = json.optLong("updated").takeIf { it > 0L } ?: return null
+        if ((json.has("excl") && !json.isNull("excl") && json.optJSONArray("excl") == null) ||
+            (json.has("incl") && !json.isNull("incl") && json.optJSONArray("incl") == null)
+        ) {
+            return null
+        }
+        val excludeDomains = nullableStringList(json, "excl")
+        val includeDomains = nullableStringList(json, "incl")
+        val excludeApps = stringList(json.optJSONArray("exclapps"))
+        val includeApps = stringList(json.optJSONArray("inclapps"))
+        if (mode == SplitTunnelMode.Include && includeDomains.isNullOrEmpty() && includeApps.isEmpty()) {
+            return null
+        }
+        return SplitTunnelV3(
+            version = 1,
+            mode = mode,
+            updatedAtEpochMs = updatedAt,
+            excludeDomains = excludeDomains,
+            includeDomains = includeDomains,
+            excludeApps = excludeApps,
+            includeApps = includeApps,
+        )
+    }
+
+    /** Reads a domain-list cell while preserving its null/empty distinction:
+     * absent or JSONObject.NULL means unset, while an empty array is the
+     * deliberately cleared list. Present non-array cells are rejected by the
+     * caller before this read. */
+    private fun nullableStringList(json: JSONObject, name: String): List<String>? {
+        if (!json.has(name) || json.isNull(name)) return null
+        val array = json.optJSONArray(name) ?: return null
+        return stringList(array)
+    }
+
+    private fun stringList(array: JSONArray?): List<String> {
+        if (array == null) return emptyList()
+        return List(array.length()) { index -> array.optString(index) }.filter { it.isNotBlank() }
     }
 
     /** The stored metadata was validated before it was ever persisted and the
