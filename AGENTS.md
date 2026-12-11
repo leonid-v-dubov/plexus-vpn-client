@@ -145,11 +145,17 @@ do not erode those boundaries inside this repository.
 - The credential-free probe never receives endpoint UUIDs or subscription
   material. It is only a transport-reachability hint; the actual recovery decision
   is still validated by the normal tunnel-start and traffic-verification path.
-- The vkturn fallback (VK TURN relay -> terminator -> AmneziaWG) is a reserve
-  transport candidate: a synthetic `AmneziaWg` endpoint per exit joins the
-  candidate universe last and `isReserveTransport` covers it, so reserve dwell,
-  primary recovery probing and health evidence apply unchanged. The candidate
-  exists only while the subscription carries `#plexus-vkturn` metadata and the
+- The vkturn fallback (carrier -> terminator -> AmneziaWG) is a reserve
+  transport candidate family: synthetic `AmneziaWg` endpoints per exit join the
+  candidate universe last — one per datagram carrier, `<exit>:vkturn@directudp`
+  sorting deterministically ahead of `<exit>:vkturn@turn` because the direct
+  path is the cheaper connect (no harvest, no relay telemetry, lower latency)
+  and fails fast where filtered. `isReserveTransport` covers them, so reserve
+  dwell, primary recovery probing and health evidence apply unchanged, and
+  scoped per-network evidence demotes each carrier independently. Carrier
+  switching lives in this failover matrix — there is deliberately no
+  in-engine cross-carrier machinery. The candidates
+  exist only while the subscription carries `#plexus-vkturn` metadata and the
   combined gocore runtime is bundled (all access is reflection-gated — an
   official libXray-only build never offers it). Because xray keeps the detached
   TUN fd in vkturn mode exactly as on every other transport, the night traffic
