@@ -152,7 +152,8 @@ class VkturnDevicePeerManager(
         append("\"h2\":").append(state.h2 ?: 0); append(',')
         append("\"h3\":").append(state.h3 ?: 0); append(',')
         append("\"h4\":").append(state.h4 ?: 0); append(',')
-        append("\"persistent_keepalive\":").append(state.persistentKeepalive)
+        append("\"persistent_keepalive\":").append(state.persistentKeepalive); append(',')
+        append("\"mtu\":").append(state.mtu)
         append('}')
     }
 

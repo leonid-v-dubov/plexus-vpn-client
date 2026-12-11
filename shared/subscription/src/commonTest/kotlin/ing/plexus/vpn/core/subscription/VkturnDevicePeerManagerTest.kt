@@ -255,7 +255,7 @@ class VkturnDevicePeerManagerTest {
                 """"server_pub":"$serverKey","endpoint":"127.0.0.1:47818",""" +
                 """"jc":8,"jmin":47,"jmax":295,"s1":96,"s2":17,""" +
                 """"h1":406609121,"h2":1052012325,"h3":1026978903,"h4":3300000000,""" +
-                """"persistent_keepalive":25}""",
+                """"persistent_keepalive":25,"mtu":880}""",
             config,
         )
     }

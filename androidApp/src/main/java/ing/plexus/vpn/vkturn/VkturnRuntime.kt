@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.os.ParcelFileDescriptor
 import ing.plexus.vpn.api.AndroidSubscriptionTransport
 import ing.plexus.vpn.core.api.SubscriptionTransportFailureKind
 import ing.plexus.vpn.core.api.SubscriptionTransportResult
@@ -36,21 +35,25 @@ class VkturnConnectException(
 ) : Exception(cause)
 
 /** One running vkturn fallback: the turnvkmobile shim on 127.0.0.1 and the
- * amneziawg device on the detached VpnService TUN fd. Stopping tears down the
- * whole path; liveness evidence still comes from the normal tunnel traffic
- * verification rather than from pool internals. */
+ * amneziawg netstack-socks daemon it feeds. The daemon never touches the TUN
+ * fd — xray owns the interface in every mode and reaches the tunnel through
+ * the loopback socks port. Stopping tears down the whole path; liveness
+ * evidence still comes from the normal tunnel traffic verification rather
+ * than from pool internals. */
 class VkturnSession internal constructor(
     private val shim: GocoreRuntime.ShimHandle,
-    private val awg: GocoreRuntime.AwgTunnelHandle,
+    private val socks: GocoreRuntime.AwgSocksHandle,
 ) {
     @Volatile private var stopped = false
 
-    fun establishedStreams(): Pair<Int, Int> = shim.established() to shim.total()
+    /** Loopback port of the in-process socks5 proxy the compiled xray config
+     *  routes default traffic into. */
+    val socksPort: Int get() = socks.port()
 
     fun stop() {
         if (stopped) return
         stopped = true
-        awg.stop()
+        socks.stop()
         shim.stop()
     }
 }
@@ -107,21 +110,18 @@ object VkturnRuntime {
     )
 
     /** The vkturn connect sequence: device peer + fresh credential -> local
-     *  shim -> bounded pool establishment -> VpnService interface on the
-     *  server-hinted MTU -> amneziawg on the detached TUN fd pointing at the
-     *  shim's loopback port. [establishTun] returns the interface descriptor;
-     *  the caller keeps it for bookkeeping while the fd ownership moves to the
-     *  Go device. Throws [VkturnConnectException] on every failure. */
+     *  shim -> bounded pool establishment -> amneziawg netstack-socks daemon
+     *  pointing at the shim's loopback port. The returned session exposes the
+     *  socks port the caller compiles into the xray config variant; the daemon
+     *  itself never touches the TUN fd. Throws [VkturnConnectException] on
+     *  every failure. */
     fun startSession(
         context: Context,
-        nightLimiterActive: Boolean,
         protect: (Int) -> Boolean,
-        establishTun: (mtu: Int, address: String, prefixLength: Int) -> ParcelFileDescriptor,
         diagnosticLog: DiagnosticLog,
         debugLogging: Boolean,
     ): VkturnSession {
         if (!GocoreRuntime.present) throw VkturnConnectException(ConnectFailureClass.ConfigInvalid)
-        if (nightLimiterActive) throw VkturnConnectException(ConnectFailureClass.ConfigInvalid)
         val store = EncryptedSubscriptionStore(context)
         val snapshot = runCatching { store.load() }.getOrNull()
         val metadata = snapshot?.vkturn ?: throw VkturnConnectException(ConnectFailureClass.ConfigInvalid)
@@ -171,22 +171,15 @@ object VkturnRuntime {
             if (!shim.waitEstablished(ShimEstablishTimeoutMs)) {
                 throw VkturnConnectException(ConnectFailureClass.ConnectTimeout)
             }
-            val (address, prefixLength) = splitTunnelAddress(state.address)
-            val descriptor = establishTun(state.mtu, address, prefixLength)
-            val tunFd = descriptor.detachFd()
-            val awg = try {
-                GocoreRuntime.startAwgTunnel(
-                    tunFd,
+            val socks = try {
+                GocoreRuntime.startSocks(
                     peerManager.buildTunnelConfigJson(state, shim.localPort()),
                     protect,
                 )
             } catch (failure: Exception) {
-                // The detached fd has no other owner; adopt it back so a failed
-                // start cannot leak the descriptor.
-                runCatching { ParcelFileDescriptor.adoptFd(tunFd).close() }
                 throw VkturnConnectException(ConnectFailureClass.EngineCrash, failure)
             }
-            return VkturnSession(shim, awg)
+            return VkturnSession(shim, socks)
         } catch (failure: Throwable) {
             runCatching { shim.stop() }
             throw failure
@@ -200,12 +193,6 @@ object VkturnRuntime {
                 "turn credential unavailable: " + outcome.javaClass.simpleName,
             )
         }
-
-    private fun splitTunnelAddress(address: String): Pair<String, Int> {
-        val host = address.substringBefore('/')
-        val prefix = address.substringAfter('/', "").toIntOrNull() ?: 32
-        return host to prefix
-    }
 
     private fun VkturnDevicePeerError?.failureClass(): ConnectFailureClass = when (this) {
         null,

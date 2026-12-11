@@ -33,6 +33,7 @@ import ing.plexus.vpn.core.control.ConnectPlan
 import ing.plexus.vpn.core.control.ConnectProgress
 import ing.plexus.vpn.core.control.ConnectRunResult
 import ing.plexus.vpn.core.control.ConnectionPhase
+import ing.plexus.vpn.core.control.DirectReachabilityRepository
 import ing.plexus.vpn.core.control.ConnectionStateMachine
 import ing.plexus.vpn.core.control.EndpointHealthRepository
 import ing.plexus.vpn.core.control.EngineStartRequest
@@ -46,10 +47,12 @@ import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.core.domain.TransportProtocol
 import ing.plexus.vpn.engine.xray.AndroidXrayTransportEngine
 import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
+import ing.plexus.vpn.net.DirectRuReachabilityProber
 import ing.plexus.vpn.net.PrimaryTransportProber
 import ing.plexus.vpn.settings.VpnSettingsStore
 import ing.plexus.vpn.storage.EncryptedSubscriptionStore
 import ing.plexus.vpn.storage.InstallationIdentityStore
+import ing.plexus.vpn.storage.JsonDirectReachabilityStore
 import ing.plexus.vpn.storage.JsonlEndpointHealthStore
 import ing.plexus.vpn.vkturn.VkturnConnectException
 import ing.plexus.vpn.vkturn.VkturnRuntime
@@ -87,8 +90,10 @@ class PlexusVpnService : VpnService() {
     private lateinit var healthRepository: EndpointHealthRepository
     private lateinit var networkIdentityProvider: AndroidNetworkIdentityProvider
     private lateinit var installationIdentityStore: InstallationIdentityStore
+    private lateinit var directReachabilityRepository: DirectReachabilityRepository
     private val verifier = TunnelTrafficVerifier()
     private val primaryTransportProber = PrimaryTransportProber()
+    private val directRuProber = DirectRuReachabilityProber()
     private var connectJob: Job? = null
     private var splitTunnelSettingsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
     private var nightSaverSettingsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
@@ -108,7 +113,6 @@ class PlexusVpnService : VpnService() {
     private val tunnelLock = Any()
     private var tunnel: ParcelFileDescriptor? = null
     private var vkturnSession: VkturnSession? = null
-    private var interfaceFdDetached = false
     private var interfaceMtu = 0
     private var interfaceAddress: String? = null
     private var endpointId: String? = null
@@ -133,6 +137,10 @@ class PlexusVpnService : VpnService() {
         )
         networkIdentityProvider = AndroidNetworkIdentityProvider(applicationContext)
         installationIdentityStore = InstallationIdentityStore(applicationContext)
+        directReachabilityRepository = DirectReachabilityRepository(
+            JsonDirectReachabilityStore(applicationContext),
+            nowEpochSeconds = { System.currentTimeMillis() / 1000L },
+        )
         splitTunnelSettingsListener = settingsStore.registerSplitTunnelChangeListener(::scheduleSplitTunnelRestart)
         nightSaverSettingsListener = settingsStore.registerNightSaverChangeListener(::scheduleNightSaverSettingsRestart)
         ContextCompat.registerReceiver(
@@ -276,18 +284,13 @@ class PlexusVpnService : VpnService() {
     }
 
     /** The vkturn fallback candidates exist only while all activation gates
-     * hold: the subscription carries `#plexus-vkturn` metadata, the combined
-     * gocore runtime is bundled and the night traffic limiter is not active
-     * (it cannot be enforced inside AWG, so the candidate is excluded rather
-     * than silently punching through). Missing device-peer material is not
-     * gated here — the lazy mint at connect time removes the candidate from
-     * that run on its own failure. */
+     * hold: the subscription carries `#plexus-vkturn` metadata and the combined
+     * gocore runtime is bundled. Missing device-peer material is not gated
+     * here — the lazy mint at connect time removes the candidate from that run
+     * on its own failure. */
     private suspend fun vkturnCandidates(endpoints: List<Endpoint>): List<Endpoint> =
         withContext(Dispatchers.IO) {
             if (!VkturnRuntime.gocorePresent) return@withContext emptyList()
-            if (nightSaverController.activeNow() && settingsStore.nightSaverTrafficLimitEnabled()) {
-                return@withContext emptyList()
-            }
             val snapshot = runCatching { EncryptedSubscriptionStore(applicationContext).load() }.getOrNull()
             if (snapshot?.vkturn == null) return@withContext emptyList()
             TransportFailoverPolicy.vkturnCandidates(endpoints)
@@ -358,6 +361,7 @@ class PlexusVpnService : VpnService() {
         var reconnectRound = 0
         var reserveSinceMs: Long? = null
         var lastRecoveryProbeAtMs = 0L
+        var lastDirectRuProbeAtMs = 0L
         var recoverySuppressedUntilMs = 0L
         val recoverySuccesses = mutableMapOf<String, Int>()
         val throughputWindowCounter = PassiveThroughputWindowCounter()
@@ -455,6 +459,44 @@ class PlexusVpnService : VpnService() {
             }
         }
 
+        /** Whitelist-mode evidence gathering for vkturn sessions: credential-free
+         * direct RU probes outside the tunnel. Three consecutive failed rounds
+         * suppress bypass routing, three consecutive successes restore it; a
+         * flip reconnects the same endpoint so the next compile emits matching
+         * rules. Probe targets are compile-time constants — only outcome kinds
+         * and counts reach diagnostics. Returns false when the caller must
+         * leave the loop. */
+        suspend fun probeDirectRuReachability(endpoint: Endpoint, nightSaverActive: Boolean): Boolean {
+            val now = SystemClock.elapsedRealtime()
+            val intervalMs = if (nightSaverActive) NightDirectRuProbeIntervalMs else DirectRuProbeIntervalMs
+            if (now - lastDirectRuProbeAtMs < intervalMs) return true
+            lastDirectRuProbeAtMs = now
+            val (outcome, wasSuppressed, suppressed) = withContext(Dispatchers.IO) {
+                val result = directRuProber.probe(DirectRuProbeTimeoutMs) { socket -> protect(socket) }
+                Triple(
+                    result,
+                    directReachabilityRepository.bypassSuppressed(activeNetworkKey),
+                    directReachabilityRepository.recordProbeOutcome(
+                        activeNetworkKey,
+                        result.reachable,
+                    ),
+                )
+            }
+            DiagnosticLog(applicationContext).verbose(
+                "vkturn.direct_probe",
+                "reachable" to outcome.reachable,
+                "succeeded" to outcome.succeededTargets,
+                "failed" to outcome.failedTargets,
+                "suppressed" to suppressed,
+            )
+            if (suppressed == wasSuppressed) return true
+            return reconnect(
+                endpoint,
+                text(R.string.status_reconnecting),
+                pinnedEndpointId = endpoint.id,
+            )
+        }
+
         while (true) {
             // Probe traffic rides the tunnel and is metered against the user's
             // server-side quota, so a fixed 15 s cadence would cost tens of MB
@@ -541,14 +583,7 @@ class PlexusVpnService : VpnService() {
             }
             activeNetworkKey = networkIdentityProvider.currentNetworkKey()
             val engineRunning = withContext(Dispatchers.IO) {
-                if (endpoint.protocol == TransportProtocol.AmneziaWg) {
-                    // xray is not started for vkturn sessions; the AWG+shim
-                    // handles standing in for it are non-null until teardown,
-                    // and a dead pool still surfaces through the traffic probe.
-                    vkturnSession != null
-                } else {
-                    runCatching { engine.isRunning() }.getOrDefault(false)
-                }
+                runCatching { engine.isRunning() }.getOrDefault(false)
             }
             // Passive liveness: user traffic already crossing the tunnel proves
             // it better than any synthetic probe — and the probe itself rides
@@ -627,6 +662,11 @@ class PlexusVpnService : VpnService() {
                         text(R.string.status_returning_primary),
                         pinnedEndpointId = target.id,
                     )
+                ) {
+                    return
+                }
+                if (endpoint.protocol == TransportProtocol.AmneziaWg &&
+                    !probeDirectRuReachability(endpoint, nightSaverNow)
                 ) {
                     return
                 }
@@ -843,7 +883,6 @@ class PlexusVpnService : VpnService() {
     private fun closeInterfaceLocked() {
         runCatching { tunnel?.close() }
         tunnel = null
-        interfaceFdDetached = false
         interfaceMtu = 0
         interfaceAddress = null
     }
@@ -897,7 +936,7 @@ class PlexusVpnService : VpnService() {
         override suspend fun startTunnel(endpoint: Endpoint, timeoutMs: Long): StageResult =
             withContext(Dispatchers.IO) {
                 if (endpoint.protocol == TransportProtocol.AmneziaWg) {
-                    return@withContext startVkturnSession()
+                    return@withContext startVkturnTunnel(endpoint)
                 }
                 val clientConfig = runCatching { XrayConfigCompiler.clientConfig(endpoint, bypassDomains) }.getOrElse {
                     return@withContext StageResult(false, ConnectFailureClass.ConfigInvalid)
@@ -922,43 +961,48 @@ class PlexusVpnService : VpnService() {
             synchronized(tunnelLock) {
                 runCatching { engine.stop() }
                 stopVkturnSessionLocked()
-                // A detached fd belongs to the AWG device and is already dead
-                // after the session stop — it cannot serve as a kill-switch
-                // blackhole placeholder.
-                if (!settingsStore.killSwitchEnabled() || interfaceFdDetached) closeInterfaceLocked()
+                if (!settingsStore.killSwitchEnabled()) closeInterfaceLocked()
             }
         }
 
-        private fun startVkturnSession(): StageResult = try {
-            // A previous AWG device owns its detached TUN fd; it must be gone
-            // before a fresh interface is established for the new session.
-            synchronized(tunnelLock) { stopVkturnSessionLocked() }
-            val session = VkturnRuntime.startSession(
-                context = applicationContext,
-                nightLimiterActive = nightSaverController.activeNow() &&
-                    settingsStore.nightSaverTrafficLimitEnabled(),
-                protect = { fd -> protect(fd) },
-                establishTun = { mtu, address, prefixLength ->
-                    synchronized(tunnelLock) {
-                        val descriptor = establishInterface(mtu = mtu, address = address, prefixLength = prefixLength)
-                        // VkturnRuntime detaches the fd for the AWG device right
-                        // after this returns; mark ownership before that happens.
-                        interfaceFdDetached = true
-                        descriptor
-                    }
-                },
-                diagnosticLog = DiagnosticLog(applicationContext),
-                debugLogging = debugLogging,
-            )
-            synchronized(tunnelLock) {
-                vkturnSession?.stop()
-                vkturnSession = session
+        /** vkturn is a uniform tunnel start: the shim + awg-socks daemon comes
+         *  up first, then xray starts exactly like any other transport with the
+         *  vkturn-compiled config routing default traffic into the daemon's
+         *  loopback socks port. */
+        private fun startVkturnTunnel(endpoint: Endpoint): StageResult {
+            val session = try {
+                VkturnRuntime.startSession(
+                    context = applicationContext,
+                    protect = { fd -> protect(fd) },
+                    diagnosticLog = DiagnosticLog(applicationContext),
+                    debugLogging = debugLogging,
+                )
+            } catch (failure: VkturnConnectException) {
+                return StageResult(false, failure.failureClass)
+            } catch (failure: Throwable) {
+                return StageResult(false, ConnectFailureClass.EngineCrash)
             }
-            StageResult(true)
-        } catch (failure: VkturnConnectException) {
-            StageResult(false, failure.failureClass)
-        } catch (failure: Throwable) {
-            StageResult(false, ConnectFailureClass.EngineCrash)
+            val clientConfig = runCatching {
+                XrayConfigCompiler.vkturnClientConfig(
+                    endpoint = endpoint,
+                    socksPort = session.socksPort,
+                    bypassDomains = bypassDomains,
+                    suppressBypass = directReachabilityRepository.bypassSuppressed(activeNetworkKey),
+                )
+            }.getOrElse {
+                runCatching { session.stop() }
+                return StageResult(false, ConnectFailureClass.ConfigInvalid)
+            }
+            val result = startEngineWithInterface(endpoint, clientConfig)
+            if (result.success) {
+                synchronized(tunnelLock) {
+                    vkturnSession?.stop()
+                    vkturnSession = session
+                }
+            } else {
+                runCatching { session.stop() }
+            }
+            return result
         }
 
         private fun startEngineWithInterface(endpoint: Endpoint, clientConfig: String): StageResult {
@@ -999,9 +1043,9 @@ class PlexusVpnService : VpnService() {
             address: String = TunnelIpv4Address,
             prefixLength: Int = 32,
         ): ParcelFileDescriptor = synchronized(tunnelLock) {
-            // Kill-switch blackhole reuse requires the live descriptor, so a
-            // detached fd or a mismatched shape forces a real rebuild instead.
-            val reusable = tunnel != null && !interfaceFdDetached &&
+            // Kill-switch blackhole reuse requires the live descriptor and the
+            // same interface shape.
+            val reusable = tunnel != null &&
                 interfaceMtu == mtu && interfaceAddress == address
             if (settingsStore.killSwitchEnabled() && reusable) return@synchronized tunnel!!
             closeInterfaceLocked()
@@ -1018,7 +1062,6 @@ class PlexusVpnService : VpnService() {
             tunnel = established
             interfaceMtu = mtu
             interfaceAddress = address
-            interfaceFdDetached = false
             TunnelStateBus.hardLockdownEnabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 isLockdownEnabled
             } else {
@@ -1107,6 +1150,9 @@ class PlexusVpnService : VpnService() {
         private const val RecoveryProbeIntervalMs = 60_000L
         private const val NightRecoveryProbeIntervalMs = 600_000L
         private const val RecoveryProbeTimeoutMs = 6_000L
+        private const val DirectRuProbeIntervalMs = 120_000L
+        private const val NightDirectRuProbeIntervalMs = 600_000L
+        private const val DirectRuProbeTimeoutMs = 9_000L
         private const val RecoveryProbeEndpointLimit = 3
         private const val RequiredRecoverySuccesses = 3
         private const val FailedRecoveryHolddownMs = 300_000L

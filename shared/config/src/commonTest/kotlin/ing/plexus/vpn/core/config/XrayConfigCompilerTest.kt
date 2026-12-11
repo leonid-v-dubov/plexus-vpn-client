@@ -126,6 +126,86 @@ class XrayConfigCompilerTest {
     }
 
     @Test
+    fun compilesVkturnConfigWithLoopbackSocksOutbound() {
+        val endpoint = Endpoint(
+            id = "moscow:vkturn",
+            title = "Moscow",
+            protocol = TransportProtocol.AmneziaWg,
+        )
+        val root = Json.parseToJsonElement(
+            XrayConfigCompiler.vkturnClientConfig(endpoint, socksPort = 47818, bypassDomains = listOf("ru", "geoip:private")),
+        ).jsonObject
+        val outbounds = root.getValue("outbounds").jsonArray
+        val proxy = outbounds[0].jsonObject
+        assertEquals("socks", proxy.getValue("protocol").jsonPrimitive.content)
+        assertEquals("proxy", proxy.getValue("tag").jsonPrimitive.content)
+        val server = proxy.getValue("settings").jsonObject.getValue("servers").jsonArray.single().jsonObject
+        assertEquals("127.0.0.1", server.getValue("address").jsonPrimitive.content)
+        assertEquals("47818", server.getValue("port").jsonPrimitive.content)
+        assertEquals("freedom", outbounds[1].jsonObject.getValue("protocol").jsonPrimitive.content)
+        val rules = root.getValue("routing").jsonObject.getValue("rules").jsonArray
+        assertEquals("direct", rules[0].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("direct", rules[1].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        // No server material beyond loopback may appear anywhere in the config.
+        assertFalse(root.toString().contains("vless"))
+        assertFalse(root.toString().contains("reality"))
+    }
+
+    @Test
+    fun vkturnSuppressBypassDropsDirectRoutingRules() {
+        val endpoint = Endpoint(
+            id = "moscow:vkturn",
+            title = "Moscow",
+            protocol = TransportProtocol.AmneziaWg,
+        )
+        val root = Json.parseToJsonElement(
+            XrayConfigCompiler.vkturnClientConfig(
+                endpoint,
+                socksPort = 47818,
+                bypassDomains = listOf("ru", "geoip:private"),
+                suppressBypass = true,
+            ),
+        ).jsonObject
+        val rules = root.getValue("routing").jsonObject.getValue("rules").jsonArray
+        assertEquals(0, rules.size)
+        // The freedom outbound itself stays identical to normal mode.
+        val outbounds = root.getValue("outbounds").jsonArray
+        assertEquals("freedom", outbounds[1].jsonObject.getValue("protocol").jsonPrimitive.content)
+
+        val androidRoot = Json.parseToJsonElement(
+            XrayConfigCompiler.androidTunConfig(
+                XrayConfigCompiler.vkturnClientConfig(
+                    endpoint,
+                    socksPort = 47818,
+                    bypassDomains = listOf("ru"),
+                    suppressBypass = true,
+                ),
+                42,
+            ),
+        ).jsonObject
+        val androidRules = androidRoot.getValue("routing").jsonObject.getValue("rules").jsonArray
+        assertEquals("block", androidRules[0].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertFalse(
+            androidRules.any { it.jsonObject["outboundTag"]?.jsonPrimitive?.content == "direct" },
+        )
+    }
+
+    @Test
+    fun vkturnConfigRejectsOutOfRangeSocksPort() {
+        val endpoint = Endpoint(
+            id = "moscow:vkturn",
+            title = "Moscow",
+            protocol = TransportProtocol.AmneziaWg,
+        )
+        kotlin.test.assertFailsWith<IllegalArgumentException> {
+            XrayConfigCompiler.vkturnClientConfig(endpoint, socksPort = 0)
+        }
+        kotlin.test.assertFailsWith<IllegalArgumentException> {
+            XrayConfigCompiler.vkturnClientConfig(endpoint, socksPort = 65536)
+        }
+    }
+
+    @Test
     fun insertsNightBlockedOwnerRuleAfterInvalidOwnerRule() {
         val input = """{"inbounds":[{"protocol":"socks"}],"outbounds":[],"routing":{"rules":[{"type":"field","domain":["domain:example.test"],"outboundTag":"direct"}]}}"""
         val root = Json.parseToJsonElement(

@@ -60,6 +60,18 @@ object GocoreRuntime {
         return ShimHandle(shim)
     }
 
+    /** `awgmobile.StartSocks` — the AWG device on an in-memory gvisor netstack
+     *  serving auth-less socks5 on a loopback port; the egress xray's socks5
+     *  outbound uses in vkturn mode. Never touches the VpnService TUN fd. */
+    fun startSocks(configJson: String, protect: (Int) -> Boolean): AwgSocksHandle {
+        val protector = proxy("awgmobile.SocketProtector") { name, args ->
+            if (name == "protect") protect((args!!.first() as Number).toInt()) else false
+        }
+        val handle = invokeStatic("awgmobile.Awgmobile", "startSocks", configJson, protector)
+            ?: throw IllegalStateException("awgmobile.startSocks returned null")
+        return AwgSocksHandle(handle)
+    }
+
     fun startAwgTunnel(tunFd: Int, configJson: String, protect: (Int) -> Boolean): AwgTunnelHandle {
         val protector = proxy("awgmobile.SocketProtector") { name, args ->
             if (name == "protect") protect((args!!.first() as Number).toInt()) else false
@@ -79,6 +91,20 @@ object GocoreRuntime {
         }
 
         private fun Any?.toInt(): Int = (this as Number).toInt()
+    }
+
+    /** gomobile binds Go `int` as Java `long`, so the socks port arrives as a
+     *  Number. */
+    class AwgSocksHandle internal constructor(private val delegate: Any) {
+        fun port(): Int = (invoke(delegate, "port") as Number).toInt()
+        fun rebind() {
+            invoke(delegate, "rebind")
+        }
+
+        fun stats(): String? = invoke(delegate, "stats") as? String
+        fun stop() {
+            runCatching { invoke(delegate, "stop") }
+        }
     }
 
     class AwgTunnelHandle internal constructor(private val delegate: Any) {
