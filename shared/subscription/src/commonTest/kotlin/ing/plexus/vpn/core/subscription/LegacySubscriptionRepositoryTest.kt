@@ -46,6 +46,23 @@ class LegacySubscriptionRepositoryTest {
     }
 
     @Test
+    fun refreshCarriesVkturnMetadataIntoTheSnapshot() {
+        val secret = Base64.encode(ByteArray(24) { it.toByte() })
+        val vkturnLine = "#plexus-vkturn: v=1|term=msk1:157.228.138.103:46001|secret=$secret|streams=2"
+        val transport = FakeTransport(successBody("$vkturnLine\n$first"))
+        val repository = repository(transport, FakeStore())
+
+        val result = repository.importSubscription(url)
+
+        assertTrue(result.success)
+        val metadata = result.snapshot!!.vkturn!!
+        assertEquals("msk1", metadata.terminators.single().id)
+        assertEquals(46001, metadata.terminators.single().port)
+        assertEquals(secret, metadata.secret)
+        assertEquals(2, metadata.streams)
+    }
+
+    @Test
     fun refreshPreservesSelectionWhenEndpointStillExists() {
         val transport = FakeTransport(successBody("$first\n$second"))
         val store = FakeStore()

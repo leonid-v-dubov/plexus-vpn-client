@@ -27,12 +27,17 @@ data class ConnectPlan(
     val currentEndpointId: String? = null,
     val selectionTiebreakSalt: String? = null,
     val pinnedEndpointId: String? = null,
-    val maxTotalAttempts: Int = 6,
-    val maxAttemptsPerEndpoint: Int = 2,
+    val maxTotalAttempts: Int = DefaultMaxTotalAttempts,
+    val maxAttemptsPerEndpoint: Int = DefaultMaxAttemptsPerEndpoint,
     val preflightTimeoutMs: Long = 2_000,
     val tunnelStartTimeoutMs: Long = 7_000,
     val verificationTimeoutMs: Long = 9_000,
-)
+) {
+    companion object {
+        const val DefaultMaxTotalAttempts = 6
+        const val DefaultMaxAttemptsPerEndpoint = 2
+    }
+}
 
 class BackoffPolicy(
     private val initialMs: Long = 450,

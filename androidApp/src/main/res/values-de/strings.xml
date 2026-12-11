@@ -232,6 +232,7 @@
     <string name="update_permission_body">Android verlangt eine Erlaubnis für App-Updates. Erlaube sie einmal für Plexus VPN und kehre dann hierher zurück.</string>
     <string name="update_permission_action">Einstellungen öffnen</string>
     <string name="reserve_transport_active">Reserve-Transport aktiv</string>
+    <string name="vkturn_fallback_active">Zensur-Umgehungskanal aktiv</string>
     <string name="registration_title">Konto erstellen</string>
     <string name="registration_name">Anzeigename (optional)</string>
     <string name="registration_handle">Handle (optional)</string>

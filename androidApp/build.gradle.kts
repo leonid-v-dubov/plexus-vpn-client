@@ -20,6 +20,7 @@ val uploadStoreFile = signingValue("PLEXUS_VPN_UPLOAD_STORE_FILE", "plexus.vpn.u
 val uploadStorePassword = signingValue("PLEXUS_VPN_UPLOAD_STORE_PASSWORD", "plexus.vpn.uploadStorePassword")
 val uploadKeyAlias = signingValue("PLEXUS_VPN_UPLOAD_KEY_ALIAS", "plexus.vpn.uploadKeyAlias")
 val uploadKeyPassword = signingValue("PLEXUS_VPN_UPLOAD_KEY_PASSWORD", "plexus.vpn.uploadKeyPassword")
+val gocoreAar = providers.gradleProperty("plexus.gocoreAar").orNull
 
 android {
     namespace = "ing.plexus.vpn"
@@ -60,6 +61,13 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (gocoreAar != null) {
+                // Combined-runtime builds install beside the production app instead of
+                // colliding with its release signature.
+                applicationIdSuffix = ".gocore"
+            }
+        }
         release {
             isMinifyEnabled = false
             isShrinkResources = false
@@ -138,6 +146,14 @@ dependencies {
     implementation(project(":shared:ui"))
     implementation(project(":platform-drivers"))
     implementation(project(":engines:xray"))
+    implementation(project(":vkturnharvest"))
     testImplementation("junit:junit:4.13.2")
-    implementation(files("../engines/xray/libs/libXray.aar"))
+    implementation(files(gocoreAar ?: "../engines/xray/libs/libXray.aar"))
+}
+
+if (gocoreAar != null) {
+    // google-services.json has no client for the suffixed side-by-side package, so its
+    // Firebase resources are not generated; release pushes are unavailable there.
+    tasks.matching { it.name.startsWith("process") && it.name.endsWith("DebugGoogleServices") }
+        .configureEach { enabled = false }
 }

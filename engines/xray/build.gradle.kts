@@ -24,7 +24,10 @@ kotlin {
             implementation(project(":shared:control"))
         }
         androidMain.dependencies {
-            implementation(files("libs/libXray.aar"))
+            // Spike: -Pplexus.gocoreAar=<path> swaps the official libXray.aar for the
+            // combined gocore runtime (libXray + amneziawg-go + vkturn) built from
+            // engines/gocore; both expose the identical libXray Java API.
+            implementation(files(providers.gradleProperty("plexus.gocoreAar").orNull ?: "libs/libXray.aar"))
         }
     }
 }

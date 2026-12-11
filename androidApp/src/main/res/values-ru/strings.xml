@@ -234,6 +234,7 @@
     <string name="update_permission_body">Android требует разрешение на установку обновлений. Разрешите его один раз для Plexus VPN и вернитесь сюда.</string>
     <string name="update_permission_action">Открыть настройки</string>
     <string name="reserve_transport_active">Активен резервный транспорт</string>
+    <string name="vkturn_fallback_active">Активен резервный канал обхода блокировок</string>
     <string name="registration_title">Создание аккаунта</string>
     <string name="registration_name">Отображаемое имя (необязательно)</string>
     <string name="registration_handle">Идентификатор (необязательно)</string>
