@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,11 +30,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -453,32 +456,20 @@ fun TrafficMiniCard(
                     modifier = Modifier.size(18.dp),
                 )
             }
-            if (profileTitle != null || quotaExpiresText != null) {
+            if (quotaExpiresText != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    profileTitle?.let {
-                        Text(
-                            text = it,
-                            modifier = Modifier.weight(1f),
-                            color = colors.textMuted,
-                            fontSize = PlexusTypography.Caption.fontSize,
-                            lineHeight = PlexusTypography.Caption.lineHeight,
-                            maxLines = 1,
-                        )
-                    }
-                    quotaExpiresText?.let { expires ->
-                        Text(
-                            text = expires,
-                            color = colors.textMuted,
-                            fontSize = PlexusTypography.Caption.fontSize,
-                            lineHeight = PlexusTypography.Caption.lineHeight,
-                            maxLines = 1,
-                        )
-                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = quotaExpiresText,
+                        color = colors.textMuted,
+                        fontSize = PlexusTypography.Caption.fontSize,
+                        lineHeight = PlexusTypography.Caption.lineHeight,
+                        maxLines = 1,
+                    )
                 }
             }
             if (empty) {
@@ -513,6 +504,31 @@ fun TrafficMiniCard(
                     )
                 }
             }
+            if (!empty) {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "-24 h",
+                        modifier = Modifier.weight(1f),
+                        color = colors.textMuted,
+                        fontSize = PlexusTypography.Caption.fontSize,
+                        lineHeight = PlexusTypography.Caption.lineHeight,
+                    )
+                    Text(
+                        text = "-12 h",
+                        color = colors.textMuted,
+                        fontSize = PlexusTypography.Caption.fontSize,
+                        lineHeight = PlexusTypography.Caption.lineHeight,
+                    )
+                    Text(
+                        text = "0",
+                        modifier = Modifier.weight(1f),
+                        color = colors.textMuted,
+                        fontSize = PlexusTypography.Caption.fontSize,
+                        lineHeight = PlexusTypography.Caption.lineHeight,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                    )
+                }
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -538,24 +554,31 @@ fun TrafficMiniCard(
             }
             quotaProgress?.let { progress ->
                 val fraction = progress.coerceIn(0f, 1f)
-                val barColor = if (fraction < 0.5f) {
-                    lerp(colors.success, colors.warning, fraction * 2f)
-                } else {
-                    lerp(colors.warning, colors.error, (fraction - 0.5f) * 2f)
-                }
-                Box(
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 7.dp)
                         .height(4.dp)
                         .background(colors.border, RoundedCornerShape(PlexusRadius.Pill)),
                 ) {
+                    val fullWidth = maxWidth
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(fraction)
                             .height(4.dp)
-                            .background(barColor, RoundedCornerShape(PlexusRadius.Pill)),
-                    )
+                            .clip(RoundedCornerShape(PlexusRadius.Pill)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(fullWidth)
+                                .height(4.dp)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(colors.success, colors.warning, colors.error),
+                                    ),
+                                ),
+                        )
+                    }
                 }
             }
         }
