@@ -130,6 +130,35 @@ class TransportFailoverPolicyTest {
         assertFalse(TransportFailoverPolicy.isReserveTransport(primary))
     }
 
+    @Test
+    fun automaticEuropeanExitUsesTheFastestMeasuredNonRussianRow() {
+        val finland = endpoint("finland", "Finland", TransportProtocol.VlessReality)
+        val sweden = endpoint("sweden", "Sweden", TransportProtocol.VlessReality)
+        val moscow = endpoint("moscow", "Moscow", TransportProtocol.VlessReality)
+
+        val resolved = TransportFailoverPolicy.fastestEuropeanExit(
+            endpoints = listOf(finland, sweden, moscow),
+            activeEndpointId = null,
+            latencyByEndpointId = mapOf(finland.id to 84, sweden.id to 31, moscow.id to 4),
+        )
+
+        assertEquals(sweden.id, resolved?.id)
+    }
+
+    @Test
+    fun automaticEuropeanExitIsDeterministicWithoutMeasurements() {
+        val finland = endpoint("finland", "Finland", TransportProtocol.VlessReality)
+        val sweden = endpoint("sweden", "Sweden", TransportProtocol.VlessReality)
+
+        val resolved = TransportFailoverPolicy.fastestEuropeanExit(
+            endpoints = listOf(finland, sweden),
+            activeEndpointId = null,
+            latencyByEndpointId = emptyMap(),
+        )
+
+        assertEquals(finland.id, resolved?.id)
+    }
+
     private fun endpoint(
         id: String,
         title: String,

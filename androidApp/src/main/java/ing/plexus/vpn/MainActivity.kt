@@ -438,9 +438,23 @@ class MainActivity : ComponentActivity() {
                     latencyMs = endpointPings[endpoint.id],
                 )
             }
-            val uiSelectedEndpointId = activeSnapshotEndpointId
+            val activeVisibleEndpointId = activeSnapshotEndpointId
                 ?.takeIf { activeId -> visibleEndpoints.any { it.id == activeId } }
-                ?: selectionPlan?.preferredEndpointId
+            val automaticFastestEuSelected = currentSubscription?.selectedEndpointId ==
+                TransportFailoverPolicy.AutomaticFastestEuEndpointId
+            val automaticFastestEuTarget = currentSubscription?.let {
+                TransportFailoverPolicy.fastestEuropeanExit(
+                    endpoints = it.endpoints,
+                    activeEndpointId = activeSnapshotEndpointId,
+                    latencyByEndpointId = endpointPings,
+                )
+            }
+            val uiSelectedEndpointId = activeVisibleEndpointId
+                ?: if (automaticFastestEuSelected) {
+                    automaticFastestEuTarget?.id ?: selectionPlan?.preferredEndpointId
+                } else {
+                    selectionPlan?.preferredEndpointId
+                }
             val platformLocale = LocalLocale.current.platformLocale
             val usedBytes = currentSubscription?.quota?.usedBytes
             val totalBytes = currentSubscription?.quota?.totalBytes
@@ -499,6 +513,7 @@ class MainActivity : ComponentActivity() {
                 sessionDownloadLabel = stringResource(R.string.session_download_label),
                 sessionUploadLabel = stringResource(R.string.session_upload_label),
                 endpointsTitle = stringResource(R.string.endpoints_title),
+                endpointFastestEu = stringResource(R.string.endpoint_fastest_eu),
                 noEndpointsYet = stringResource(R.string.no_endpoints_yet),
                 importSubscription = stringResource(R.string.import_subscription),
                 subscriptionReady = stringResource(R.string.subscription_ready),
@@ -949,6 +964,8 @@ class MainActivity : ComponentActivity() {
                         errorMessage = errorMessage,
                         endpoints = displayEndpoints,
                         selectedEndpointId = uiSelectedEndpointId,
+                        automaticFastestEuSelected = automaticFastestEuSelected,
+                        automaticFastestEuTargetId = automaticFastestEuTarget?.id,
                         hasSubscription = currentSubscription != null,
                         refreshingSubscription = refreshingSubscription,
                         profileTitle = currentSubscription?.profileTitle ?: currentSubscription?.let { fallbackProfileTitle },
@@ -1715,6 +1732,13 @@ class MainActivity : ComponentActivity() {
 
     private fun selectedEndpoint(): Endpoint? {
         val current = subscription ?: return null
+        if (current.selectedEndpointId == TransportFailoverPolicy.AutomaticFastestEuEndpointId) {
+            TransportFailoverPolicy.fastestEuropeanExit(
+                endpoints = current.endpoints,
+                activeEndpointId = snapshot.endpointId.takeIf { snapshot.phase.isTunnelActive() },
+                latencyByEndpointId = endpointPings,
+            )?.let { return it }
+        }
         val plan = TransportFailoverPolicy.plan(
             endpoints = current.endpoints,
             preferredEndpointId = current.selectedEndpointId,
@@ -1726,9 +1750,20 @@ class MainActivity : ComponentActivity() {
 
     private fun selectEndpoint(endpointId: String, invalidateSpeedTest: Boolean = true) {
         if (invalidateSpeedTest) cancelSpeedTestMeasurement()
+        val current = subscription
+        val resolvedEndpointId = if (endpointId == TransportFailoverPolicy.AutomaticFastestEuEndpointId && current != null) {
+            TransportFailoverPolicy.fastestEuropeanExit(
+                endpoints = current.endpoints,
+                activeEndpointId = snapshot.endpointId.takeIf { snapshot.phase.isTunnelActive() },
+                latencyByEndpointId = endpointPings,
+            )?.id
+        } else {
+            endpointId
+        }
         val restartTunnel = snapshot.phase.isTunnelActive() &&
-            snapshot.endpointId != endpointId &&
-            !sameLogicalExit(snapshot.endpointId, endpointId)
+            resolvedEndpointId != null &&
+            snapshot.endpointId != resolvedEndpointId &&
+            !sameLogicalExit(snapshot.endpointId, resolvedEndpointId)
         subscription = repository.selectEndpoint(endpointId)
         errorMessage = null
         if (restartTunnel) connectTunnel()

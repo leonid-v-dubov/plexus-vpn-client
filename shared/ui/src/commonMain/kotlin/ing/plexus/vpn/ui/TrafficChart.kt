@@ -2,6 +2,7 @@ package ing.plexus.vpn.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -417,6 +418,10 @@ fun TrafficMiniCard(
     bars: List<TrafficChartBar>,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    profileTitle: String? = null,
+    quotaText: String? = null,
+    quotaProgress: Float? = null,
+    quotaExpiresText: String? = null,
 ) {
     val colors = plexusSemanticColors()
     val empty = bars.all { it.proxyBytes + it.bypassBytes == 0L }
@@ -445,6 +450,62 @@ fun TrafficMiniCard(
                     modifier = Modifier.size(18.dp),
                 )
             }
+            if (profileTitle != null || quotaText != null) {
+                Column(
+                    modifier = Modifier.padding(top = 5.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    profileTitle?.let {
+                        Text(
+                            text = it,
+                            color = colors.textMuted,
+                            fontSize = PlexusTypography.Caption.fontSize,
+                            lineHeight = PlexusTypography.Caption.lineHeight,
+                            maxLines = 1,
+                        )
+                    }
+                    quotaText?.let { quota ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = quota,
+                                modifier = Modifier.weight(1f),
+                                color = colors.textMuted,
+                                fontSize = PlexusTypography.Caption.fontSize,
+                                lineHeight = PlexusTypography.Caption.lineHeight,
+                                maxLines = 1,
+                            )
+                            quotaExpiresText?.let { expires ->
+                                Text(
+                                    text = expires,
+                                    color = colors.textMuted,
+                                    fontSize = PlexusTypography.Caption.fontSize,
+                                    lineHeight = PlexusTypography.Caption.lineHeight,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                    quotaProgress?.let { progress ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .background(colors.border, RoundedCornerShape(2.dp)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(progress.coerceIn(0f, 1f))
+                                    .height(4.dp)
+                                    .background(colors.accentPrimary, RoundedCornerShape(2.dp)),
+                            )
+                        }
+                    }
+                }
+            }
             if (empty) {
                 Text(
                     text = emptyText,
@@ -467,6 +528,10 @@ fun TrafficMiniCard(
                     )
                     Text(
                         text = scaleText,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .background(colors.surfaceRaised.copy(alpha = 0.92f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 3.dp),
                         color = colors.textMuted,
                         fontSize = PlexusTypography.Caption.fontSize,
                         lineHeight = PlexusTypography.Caption.lineHeight,

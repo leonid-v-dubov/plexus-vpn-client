@@ -3,8 +3,6 @@ package ing.plexus.vpn.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,6 +54,8 @@ fun MainConnectScreen(
     errorMessage: String?,
     endpoints: List<Endpoint>,
     selectedEndpointId: String?,
+    automaticFastestEuSelected: Boolean,
+    automaticFastestEuTargetId: String?,
     hasSubscription: Boolean,
     refreshingSubscription: Boolean,
     profileTitle: String?,
@@ -87,7 +87,14 @@ fun MainConnectScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = plexusSemanticColors()
-    val selectedEndpoint = endpoints.firstOrNull { it.id == selectedEndpointId } ?: endpoints.firstOrNull()
+    val effectiveSelectedEndpointId = if (automaticFastestEuSelected) {
+        automaticFastestEuTargetId
+    } else {
+        selectedEndpointId
+    }
+    val selectedEndpoint = endpoints.firstOrNull { it.id == effectiveSelectedEndpointId } ?: endpoints.firstOrNull()
+    val fastestEuTarget = endpoints.firstOrNull { it.id == automaticFastestEuTargetId }
+    var endpointPickerVisible by remember { mutableStateOf(false) }
     val activeEndpoint = endpoints.firstOrNull { it.id == snapshot.endpointId }
     val shownEndpoint = when (snapshot.phase) {
         ConnectionPhase.Connecting,
@@ -127,7 +134,6 @@ fun MainConnectScreen(
                 .safeDrawingPadding()
                 .widthIn(max = 480.dp)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -136,18 +142,19 @@ fun MainConnectScreen(
                     .fillMaxWidth()
                     .padding(top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    text = strings.appName,
-                    modifier = Modifier
-                        .weight(1f),
-                    color = colors.textPrimary,
-                    fontSize = PlexusTypography.Title.fontSize,
-                    lineHeight = PlexusTypography.Title.lineHeight,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (sessionStats != null) {
+                    SessionStatsInline(
+                        state = sessionStats,
+                        uptimeLabel = strings.sessionUptimeLabel,
+                        downloadLabel = strings.sessionDownloadLabel,
+                        uploadLabel = strings.sessionUploadLabel,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
                 IconButton(onClick = onSettingsClick) {
                     Icon(
                         imageVector = Icons.Default.Settings,
@@ -241,86 +248,80 @@ fun MainConnectScreen(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 20.dp, bottom = 24.dp),
+                    .padding(top = 14.dp, bottom = 14.dp),
                 shape = RoundedCornerShape(PlexusRadius.Card),
                 color = colors.surface,
                 border = BorderStroke(1.dp, colors.border),
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = strings.endpointsTitle,
-                            modifier = Modifier.weight(1f),
-                            color = colors.textPrimary,
-                            fontSize = PlexusTypography.BodySmall.fontSize,
-                            lineHeight = PlexusTypography.BodySmall.lineHeight,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        if (hasSubscription) {
-                            IconButton(onClick = onRefreshSubscription, enabled = !refreshingSubscription) {
-                                if (refreshingSubscription) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        color = colors.accentPrimary,
-                                        strokeWidth = 2.dp,
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Default.Refresh,
-                                        contentDescription = strings.refresh,
-                                        tint = colors.accentPrimary,
-                                    )
-                                }
-                            }
-                        }
-                    }
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                     if (endpoints.isEmpty()) {
-                        Text(
-                            text = strings.noEndpointsYet,
-                            color = colors.textMuted,
-                            fontSize = PlexusTypography.Caption.fontSize,
-                            lineHeight = PlexusTypography.Caption.lineHeight,
-                        )
-                        if (!hasSubscription) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
-                            ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = strings.noEndpointsYet,
+                                modifier = Modifier.weight(1f),
+                                color = colors.textMuted,
+                                fontSize = PlexusTypography.Caption.fontSize,
+                                lineHeight = PlexusTypography.Caption.lineHeight,
+                            )
+                            if (!hasSubscription) {
                                 TextButton(onClick = onOpenSubscriptionSettings) {
                                     Text(strings.importSubscription)
                                 }
                             }
                         }
                     } else {
-                        endpoints.forEach { endpoint ->
-                            val supported = endpoint.protocol != TransportProtocol.Unsupported
-                            EndpointRow(
-                                endpoint = endpoint,
-                                selected = endpoint.id == selectedEndpoint?.id,
-                                latencyText = endpoint.latencyMs?.let { "$it ms" } ?: strings.latencyUnknown,
-                                latencyMs = endpoint.latencyMs,
-                                speedTestState = speedTestStates[endpoint.id] ?: SpeedTestRowState.Idle,
-                                speedTestContentDescription = strings.measureSpeed,
-                                speedTestProviderLabel = strings.speedTestProviderLabel,
-                                onSpeedTestClick = { speedTestTarget = endpoint.id },
-                                summaryText = when (endpoint.protocol) {
-                                    TransportProtocol.VlessXhttp -> strings.endpointSummaryXhttp
-                                    TransportProtocol.Unsupported -> strings.endpointUnsupported
-                                    else -> strings.endpointSummary
-                                },
-                                enabled = supported,
-                                onClick = { onSelectEndpoint(endpoint.id) },
-                            )
+                        val selectionTitle = if (automaticFastestEuSelected) {
+                            strings.endpointFastestEu
+                        } else {
+                            selectedEndpoint?.title.orEmpty()
                         }
-                    }
-                    if (hasSubscription) {
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            profileTitle?.let { title ->
+                        val selectionDetail = if (automaticFastestEuSelected) {
+                            fastestEuTarget?.let {
+                                it.title + " · " + (it.latencyMs?.let { latency -> "$latency ms" } ?: strings.latencyUnknown)
+                            } ?: strings.latencyUnknown
+                        } else {
+                            selectedEndpoint?.latencyMs?.let { "$it ms" } ?: strings.latencyUnknown
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(PlexusRadius.Control))
+                                .clickable { endpointPickerVisible = true }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                        ) {
+                            if (automaticFastestEuSelected) {
+                                SpeedometerGlyph(tint = colors.accentBrand, needlePosition = 0.72f)
+                            } else {
+                                selectedEndpoint?.let { endpoint ->
+                                    endpointCountryForTitle(endpoint.title)?.let { country ->
+                                        EndpointFlag(country = country)
+                                    }
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = title,
+                                    text = strings.endpointsTitle,
+                                    color = colors.textMuted,
+                                    fontSize = PlexusTypography.Caption.fontSize,
+                                    lineHeight = PlexusTypography.Caption.lineHeight,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = selectionTitle,
+                                    color = colors.textPrimary,
+                                    fontSize = PlexusTypography.BodySmall.fontSize,
+                                    lineHeight = PlexusTypography.BodySmall.lineHeight,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = selectionDetail,
                                     color = colors.textMuted,
                                     fontSize = PlexusTypography.Caption.fontSize,
                                     lineHeight = PlexusTypography.Caption.lineHeight,
@@ -328,50 +329,35 @@ fun MainConnectScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Text(
-                                    text = quotaText,
-                                    modifier = Modifier.weight(1f),
-                                    color = colors.textMuted,
-                                    fontSize = PlexusTypography.Caption.fontSize,
-                                    lineHeight = PlexusTypography.Caption.lineHeight,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                quotaExpiresText?.let { expires ->
-                                    Text(
-                                        text = expires,
-                                        color = colors.textMuted,
-                                        fontSize = PlexusTypography.Caption.fontSize,
-                                        lineHeight = PlexusTypography.Caption.lineHeight,
-                                        maxLines = 1,
-                                    )
+                            if (hasSubscription) {
+                                IconButton(onClick = onRefreshSubscription, enabled = !refreshingSubscription) {
+                                    if (refreshingSubscription) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            color = colors.accentPrimary,
+                                            strokeWidth = 2.dp,
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.Refresh,
+                                            contentDescription = strings.refresh,
+                                            tint = colors.accentPrimary,
+                                        )
+                                    }
                                 }
                             }
-                            quotaProgress?.let { progress ->
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(5.dp)
-                                        .background(colors.border, RoundedCornerShape(3.dp)),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth(progress.coerceIn(0f, 1f))
-                                            .height(5.dp)
-                                            .background(colors.accentPrimary, RoundedCornerShape(3.dp)),
-                                    )
-                                }
-                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = strings.endpointsTitle,
+                                tint = colors.textMuted,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
                     }
                     if (!refreshNotice.isNullOrBlank()) {
                         Text(
                             text = refreshNotice,
+                            modifier = Modifier.padding(top = 6.dp),
                             color = colors.warning,
                             fontSize = PlexusTypography.Caption.fontSize,
                             lineHeight = PlexusTypography.Caption.lineHeight,
@@ -445,16 +431,11 @@ fun MainConnectScreen(
                     bypassLabel = mini.bypassLabel,
                     bars = mini.bars,
                     onClick = onTrafficClick,
-                    modifier = Modifier.padding(bottom = 24.dp),
-                )
-            }
-            if (appUpdateState != null) {
-                AppUpdateCard(
-                    state = appUpdateState,
-                    strings = appUpdateStrings,
-                    onPrimaryClick = onAppUpdatePrimaryClick,
-                    onCancelClick = onAppUpdateCancelClick,
-                    modifier = Modifier.padding(bottom = 24.dp),
+                    modifier = Modifier.padding(bottom = 16.dp),
+                    profileTitle = profileTitle.takeIf { hasSubscription },
+                    quotaText = quotaText.takeIf { hasSubscription },
+                    quotaProgress = quotaProgress.takeIf { hasSubscription },
+                    quotaExpiresText = quotaExpiresText.takeIf { hasSubscription },
                 )
             }
             if (!errorMessage.isNullOrBlank()) {
@@ -474,28 +455,31 @@ fun MainConnectScreen(
                     )
                 }
             }
-            if (sessionStats != null) {
-                Spacer(modifier = Modifier.height(96.dp))
-            }
         }
-        if (sessionStats != null) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .safeDrawingPadding()
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 12.dp)
-                    .widthIn(max = 480.dp)
-                    .fillMaxWidth(),
-            ) {
-                SessionStatsCard(
-                    state = sessionStats,
-                    uptimeLabel = strings.sessionUptimeLabel,
-                    downloadLabel = strings.sessionDownloadLabel,
-                    uploadLabel = strings.sessionUploadLabel,
-                )
-            }
-        }
+    }
+    if (endpointPickerVisible) {
+        EndpointPickerDialog(
+            title = strings.endpointsTitle,
+            closeLabel = strings.close,
+            fastestEuLabel = strings.endpointFastestEu,
+            fastestEuSelected = automaticFastestEuSelected,
+            fastestEuTarget = fastestEuTarget,
+            endpoints = endpoints,
+            selectedEndpointId = selectedEndpoint?.id,
+            speedTestStates = speedTestStates,
+            speedTestContentDescription = strings.measureSpeed,
+            speedTestProviderLabel = strings.speedTestProviderLabel,
+            latencyUnknown = strings.latencyUnknown,
+            onSelectEndpoint = { endpointId ->
+                endpointPickerVisible = false
+                onSelectEndpoint(endpointId)
+            },
+            onSpeedTestClick = { endpointId ->
+                endpointPickerVisible = false
+                speedTestTarget = endpointId
+            },
+            onDismiss = { endpointPickerVisible = false },
+        )
     }
     speedTestTarget?.let { targetId ->
         val endpoint = endpoints.firstOrNull { it.id == targetId }

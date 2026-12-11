@@ -5,6 +5,7 @@ import ing.plexus.vpn.core.api.SubscriptionHttpResponse
 import ing.plexus.vpn.core.api.SubscriptionTransport
 import ing.plexus.vpn.core.api.SubscriptionTransportFailureKind
 import ing.plexus.vpn.core.api.SubscriptionTransportResult
+import ing.plexus.vpn.core.domain.EndpointSelectionIds
 import ing.plexus.vpn.core.domain.SubscriptionSnapshot
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -75,6 +76,20 @@ class LegacySubscriptionRepositoryTest {
 
         assertTrue(refreshed.success)
         assertEquals(secondId, refreshed.snapshot!!.selectedEndpointId)
+    }
+
+    @Test
+    fun automaticFastestEuSelectionPersistsAcrossRefresh() {
+        val transport = FakeTransport(successBody("$first\n$second"))
+        val repository = repository(transport, FakeStore())
+        repository.importSubscription(url)
+
+        val selected = repository.selectEndpoint(EndpointSelectionIds.AutomaticFastestEu)
+        val refreshed = repository.refresh()
+
+        assertEquals(EndpointSelectionIds.AutomaticFastestEu, selected!!.selectedEndpointId)
+        assertTrue(refreshed.success)
+        assertEquals(EndpointSelectionIds.AutomaticFastestEu, refreshed.snapshot!!.selectedEndpointId)
     }
 
     @Test

@@ -48,6 +48,7 @@
     <string name="subscription_auto_refresh_label">Автообновление</string>
     <string name="subscription_auto_refresh_every_hours">каждые %1$d ч</string>
     <string name="endpoints_title">Точки подключения</string>
+    <string name="endpoint_fastest_eu">Самый быстрый в EU</string>
     <string name="no_endpoints_yet">Точки подключения появятся здесь после обновления подписки.</string>
     <string name="subscription_input_title">Введите ссылку на подписку Plexus</string>
     <string name="subscription_url_label">URL подписки</string>

@@ -48,6 +48,7 @@
     <string name="subscription_auto_refresh_label">Auto-refresh</string>
     <string name="subscription_auto_refresh_every_hours">every %1$d h</string>
     <string name="endpoints_title">Endpoints</string>
+    <string name="endpoint_fastest_eu">Fastest in the EU</string>
     <string name="no_endpoints_yet">Endpoints appear here after the subscription is updated.</string>
     <string name="subscription_input_title">Enter your Plexus subscription link</string>
     <string name="subscription_url_label">Subscription URL</string>
