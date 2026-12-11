@@ -482,7 +482,11 @@ class MainActivity : ComponentActivity() {
             } else {
                 null
             }
-            val quotaProgress = listOfNotNull(monthlyFraction, dailyFraction).maxOrNull()
+            val quotaProgress = if (usedBytes != null) {
+                listOfNotNull(monthlyFraction, dailyFraction).maxOrNull() ?: 0f
+            } else {
+                null
+            }
             val quotaExpiresText = currentSubscription?.quota?.expiresAtEpochSeconds?.let { expiresAt ->
                 stringResource(R.string.quota_valid_until, formatDateEpochSeconds(expiresAt))
             }
