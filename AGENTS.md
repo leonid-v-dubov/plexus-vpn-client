@@ -149,14 +149,20 @@ do not erode those boundaries inside this repository.
   transport candidate: a synthetic `AmneziaWg` endpoint per exit joins the
   candidate universe last and `isReserveTransport` covers it, so reserve dwell,
   primary recovery probing and health evidence apply unchanged. The candidate
-  exists only while the subscription carries `#plexus-vkturn` metadata, the
+  exists only while the subscription carries `#plexus-vkturn` metadata and the
   combined gocore runtime is bundled (all access is reflection-gated — an
-  official libXray-only build never offers it) and the night traffic limiter is
-  inactive — it cannot be enforced inside AWG, so the candidate is excluded
-  rather than punching through. In vkturn mode the AWG device owns the detached
-  TUN fd, xray is not started, and the shim listens on 127.0.0.1 as the peer
-  endpoint; the interface MTU follows the server hint (default 880). Domain
-  bypass lists are not honored in vkturn mode. The per-install device peer is
+  official libXray-only build never offers it). Because xray keeps the detached
+  TUN fd in vkturn mode exactly as on every other transport, the night traffic
+  limiter enforces uniformly through the same blocked-uid mechanism — no
+  candidate exclusion is needed or implemented. A vkturn start is uniform
+  with every other transport: the shim plus amneziawg netstack-socks daemon
+  comes up first (the daemon points at the shim's loopback port), then xray
+  starts with a compiled config whose default outbound is an auth-less socks5
+  hop into the daemon loopback. xray therefore keeps the detached TUN fd,
+  owner routing, sniffing and the traffic-consumption metrics unchanged, and
+  domain bypass rules apply inside xray exactly as on vless — except that
+  whitelist-mode evidence can suppress the bypass list entirely so traffic
+  that would be blackholed direct rides the tunnel instead. The per-install device peer is
   minted eagerly after every successful subscription refresh against the
   token-keyed `/vkturn-peer` endpoint and lives in the encrypted store; at
   connect time the only network dependency is a fresh harvested VK TURN
