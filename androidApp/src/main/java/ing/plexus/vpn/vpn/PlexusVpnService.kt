@@ -123,6 +123,9 @@ class PlexusVpnService : VpnService() {
     private var activeNetworkKey = "unknown"
     private var lastMonitorTrafficBytes = -1L
     private var connectedEndpoint: Endpoint? = null
+    private val trafficStatsStore by lazy { ing.plexus.vpn.storage.TrafficStatsStore(applicationContext) }
+    @Volatile private var trafficMetricsPort = 0
+    @Volatile private var trafficSampler: TrafficSampler? = null
     private var forceInterfaceRebuild = false
     private val debugLogging: Boolean by lazy {
         (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
@@ -358,6 +361,15 @@ class PlexusVpnService : VpnService() {
     }
 
     private suspend fun monitorLoop(request: PendingTunnelStart, startGeneration: Int) {
+        val sampler = TrafficSampler(
+            applicationContext,
+            trafficStatsStore,
+            excludedPackages = {
+                if (settingsStore.splitTunnelEnabled()) settingsStore.splitTunnelExclusions() else emptySet()
+            },
+        )
+        trafficSampler = sampler
+        var lastCompactionDay = -1L
         var consecutiveFailures = 0
         var consecutiveSuccesses = 0
         var reconnectRound = 0
@@ -516,6 +528,22 @@ class PlexusVpnService : VpnService() {
             val boundaryMs = nightSaverController.millisUntilScheduleBoundary()
             delay(if (boundaryMs == null) intervalMs else minOf(intervalMs, boundaryMs))
             if (startGeneration != generation) return
+            // Traffic accounting rides the monitor loop because it is the one
+            // reliably alive context on long-running tunnels. Sampling is a
+            // loopback-only HTTP read plus Android counters, so it costs no
+            // metered traffic; bucket granularity is 15 minutes, hence even
+            // the stretched night cadence loses nothing but crash-tail bytes.
+            val samplePort = trafficMetricsPort
+            if (samplePort > 0) {
+                withContext(Dispatchers.IO) {
+                    runCatching { sampler.sampleOnce(samplePort, System.currentTimeMillis() / 1000L) }
+                    val currentDay = System.currentTimeMillis() / 86_400_000L
+                    if (currentDay != lastCompactionDay) {
+                        lastCompactionDay = currentDay
+                        runCatching { trafficStatsStore.compact(System.currentTimeMillis() / 1000L) }
+                    }
+                }
+            }
             val nightSaverNow = nightSaverController.activeNow()
             if (nightSaverNow != appliedNightSaverActive) {
                 scheduleSplitTunnelRestart()
@@ -960,6 +988,13 @@ class PlexusVpnService : VpnService() {
             }
 
         override suspend fun teardownTunnel() {
+            val flushPort = trafficMetricsPort
+            if (flushPort > 0) {
+                withContext(Dispatchers.IO) {
+                    runCatching { trafficSampler?.sampleOnce(flushPort, System.currentTimeMillis() / 1000L) }
+                }
+            }
+            trafficMetricsPort = 0
             synchronized(tunnelLock) {
                 runCatching { engine.stop() }
                 stopVkturnSessionLocked()
@@ -1012,27 +1047,37 @@ class PlexusVpnService : VpnService() {
             val first = runCatching {
                 synchronized(tunnelLock) { stopVkturnSessionLocked() }
                 val established = establishInterface()
+                val metricsPort = allocateMetricsPort()
                 val compiled = XrayConfigCompiler.androidTunConfig(
                     clientConfig,
                     established.fd,
                     blockedProcessUids = currentNightBlockedProcessUids(),
+                    metricsPort = metricsPort,
                 )
                 engine.start(EngineStartRequest(compiled) { fd -> protect(fd) })
+                metricsPort
             }
-            if (first.isSuccess) return StageResult(true)
+            if (first.isSuccess) {
+                trafficMetricsPort = first.getOrNull() ?: 0
+                return StageResult(true)
+            }
             if (!reusedBlackhole) return StageResult(false, classifyEngineFailure(first.exceptionOrNull()))
 
             closeTunnel()
             val second = runCatching {
                 synchronized(tunnelLock) { stopVkturnSessionLocked() }
                 val established = establishInterface()
+                val metricsPort = allocateMetricsPort()
                 val compiled = XrayConfigCompiler.androidTunConfig(
                     clientConfig,
                     established.fd,
                     blockedProcessUids = currentNightBlockedProcessUids(),
+                    metricsPort = metricsPort,
                 )
                 engine.start(EngineStartRequest(compiled) { fd -> protect(fd) })
+                metricsPort
             }
+            if (second.isSuccess) trafficMetricsPort = second.getOrNull() ?: 0
             return if (second.isSuccess) {
                 StageResult(true)
             } else {
@@ -1105,6 +1150,18 @@ class PlexusVpnService : VpnService() {
                 !address.isLoopbackAddress &&
                 !address.isMulticastAddress &&
                 (address.address[0].toInt() and 0xE0) == 0x20
+    /** Ephemeral loopback port for the xray metrics endpoint. The socket is
+     * only probed to find a free port and released immediately; the engine
+     * rebinds it for the local HTTP listener. */
+    private fun allocateMetricsPort(): Int {
+        java.net.ServerSocket(0).use { socket ->
+            socket.reuseAddress = false
+            val port = socket.localPort
+            // Spike-only: expose the ephemeral port for adb-side verification.
+            runCatching {
+                java.io.File(filesDir, "metrics-port.txt").writeText(port.toString())
+            }
+            return port
         }
     }
 
