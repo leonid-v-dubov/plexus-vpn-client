@@ -51,7 +51,7 @@ class DirectRuReachabilityProber(
         return try {
             val socket = Socket()
             raw = socket
-            if (!protectSocket(socket)) return false
+            if (!protectTcpSocketBeforeConnect(socket, protectSocket)) return false
             val stepMs = (budgetMs / 2).coerceIn(1, StepTimeoutCapMs).toInt()
             socket.connect(InetSocketAddress(host, HttpsPort), stepMs)
             socket.soTimeout = stepMs
