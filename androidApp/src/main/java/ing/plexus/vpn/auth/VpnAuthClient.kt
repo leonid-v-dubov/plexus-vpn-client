@@ -258,8 +258,8 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
             mode = mode,
             excludeDomains = splitTunnelDomainList(json, "excludeDomains"),
             includeDomains = splitTunnelDomainList(json, "includeDomains"),
-            excludeApps = splitTunnelAppList(json.optString("excludeApps")),
-            includeApps = splitTunnelAppList(json.optString("includeApps")),
+            excludeApps = splitTunnelAppList(json, "excludeApps"),
+            includeApps = splitTunnelAppList(json, "includeApps"),
             syncEnabled = json.optBoolean("syncEnabled", false),
             updatedAtEpochMs = json.optLong("updatedAt", 0L),
         )
@@ -270,8 +270,10 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
         return json.optString(key).split(',').map { it.trim() }.filter { it.isNotEmpty() }
     }
 
-    private fun splitTunnelAppList(raw: String): List<String> =
-        raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+    private fun splitTunnelAppList(json: JSONObject, key: String): List<String> {
+        if (!json.has(key) || json.isNull(key)) return emptyList()
+        return json.optString(key).split(',').map { it.trim() }.filter { it.isNotEmpty() }
+    }
 
     /** Sends user-initiated feedback through the VPN-namespaced core row. The
      * diagnostics bytes are already sanitized by DiagnosticLog; this method only

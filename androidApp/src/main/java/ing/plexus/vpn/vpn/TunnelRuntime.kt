@@ -10,6 +10,11 @@ import ing.plexus.vpn.core.domain.SplitTunnelMode
  * stays memory-only in this handoff and is never logged. */
 object TunnelRuntime {
     @Volatile var pendingStart: PendingTunnelStart? = null
+
+    /** The request currently owned by the service. MainActivity rewrites it
+     * through pendingStart when split-tunnel routing changes so the service's
+     * debounced rebuild does not reuse stale domain atoms. */
+    @Volatile var activeStart: PendingTunnelStart? = null
 }
 
 data class PendingTunnelStart(

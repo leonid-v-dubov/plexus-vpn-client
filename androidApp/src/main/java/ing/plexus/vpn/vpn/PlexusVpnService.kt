@@ -206,7 +206,10 @@ class PlexusVpnService : VpnService() {
     private fun startTunnel() {
         mainHandler.removeCallbacks(splitTunnelRestartRunnable)
         val pending = TunnelRuntime.pendingStart
-        if (pending != null) TunnelRuntime.pendingStart = null
+        if (pending != null) {
+            TunnelRuntime.pendingStart = null
+            TunnelRuntime.activeStart = pending
+        }
         val request = pending ?: activeRequest
         if (request == null) {
             stateMachine.failed(endpointId, TunnelErrorCodes.MissingClientConfig)
@@ -215,6 +218,7 @@ class PlexusVpnService : VpnService() {
             return
         }
         activeRequest = request
+        TunnelRuntime.activeStart = request
         activeNetworkKey = networkIdentityProvider.currentNetworkKey()
         startForeground(NotificationId, notification())
         if (forceInterfaceRebuild) {

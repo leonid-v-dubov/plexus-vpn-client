@@ -66,6 +66,8 @@ import ing.plexus.vpn.core.control.ThroughputSampleSource
 import ing.plexus.vpn.core.control.TransportFailoverPolicy
 import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.core.domain.EndpointRouteClass
+import ing.plexus.vpn.core.domain.SplitTunnelMode
+import ing.plexus.vpn.core.domain.SplitTunnelV3
 import ing.plexus.vpn.core.domain.SubscriptionSnapshot
 import ing.plexus.vpn.core.domain.TransportProtocol
 import ing.plexus.vpn.core.subscription.LegacySubscriptionRepository
@@ -195,6 +197,10 @@ class MainActivity : ComponentActivity() {
     private var domainBypassSaving by mutableStateOf(false)
     private var domainBypassSaveError by mutableStateOf(false)
     private var domainBypassSaveSuccess by mutableStateOf(false)
+    private var splitTunnelSyncBusy by mutableStateOf(false)
+    private var splitTunnelSyncError by mutableStateOf(false)
+    private var splitTunnelConflictState by mutableStateOf<VpnAuthClient.SplitTunnelAccountState?>(null)
+    private var splitTunnelUploadJob: kotlinx.coroutines.Job? = null
     private var showVpnDisclosure by mutableStateOf(false)
     private var appUpdateDialogVisible by mutableStateOf(false)
     private var networkCountryIso by mutableStateOf<String?>(null)
@@ -305,6 +311,7 @@ class MainActivity : ComponentActivity() {
         updateController = AppUpdateController(applicationContext)
         if (appUpdatesEnabled) initializeAppUpdates()
         authSignedIn = authClient.signedIn
+        reconcileSplitTunnelSync()
         if (authSignedIn && subscription == null) {
             bootstrapProvisionedSubscription()
         } else if (!authSignedIn) {
@@ -557,11 +564,17 @@ class MainActivity : ComponentActivity() {
             // later install is covered automatically), but they must not inflate
             // the summary — ten phantom rows read as a bug next to one real app.
             val installedPackageNames = settingsState.splitTunnelApps.map { it.packageName }.toSet()
-            val splitTunnelExclusionCount = settingsState.splitTunnelExclusions.count { it in installedPackageNames }
+            val splitTunnelExcludedCount = settingsState.splitTunnelExclusions.count { it in installedPackageNames }
+            val splitTunnelIncludedCount = settingsState.splitTunnelInclusions.count { it in installedPackageNames }
             val splitTunnelSelectedSummary = resources.getQuantityString(
                 R.plurals.split_tunnel_selected_summary,
-                splitTunnelExclusionCount,
-                splitTunnelExclusionCount,
+                splitTunnelExcludedCount,
+                splitTunnelExcludedCount,
+            )
+            val splitTunnelIncludedSummary = resources.getQuantityString(
+                R.plurals.split_tunnel_included_summary,
+                splitTunnelIncludedCount,
+                splitTunnelIncludedCount,
             )
             val detectedNetworkCountry = networkCountryIso
             val countryPresetAvailableNow = CountryBypassPresets.catalogFor(detectedNetworkCountry) != null
@@ -573,15 +586,11 @@ class MainActivity : ComponentActivity() {
             } else {
                 stringResource(R.string.country_preset_unsupported, detectedCountryName)
             }
-            val domainBypassAtomsNow = CountryBypassPresets.effectiveDomainBypass(
-                subscription?.bypassDomains.orEmpty(),
-                detectedNetworkCountry,
-                settingsState.domainBypassEnabled,
-                subscription?.bypassV2,
-            )
+            val domainBypassAtomsNow = effectiveSplitTunnelDomains()
             val domainBypassAtomsDisplay = domainBypassAtomsNow.map(::displayableBypassAtom)
+            val includeDomainAtomsDisplay = settingsState.splitTunnelIncludeDomainAtoms.orEmpty().map(::displayableBypassAtom)
             val domainPresetAtomsNow = domainPresetAtoms(detectedNetworkCountry)
-            val manualDomainBypassAtomsNow = manualDomainBypassAtoms()
+            val manualDomainBypassAtomsNow = settingsState.splitTunnelExcludeDomainAtoms ?: manualDomainBypassAtoms()
             val domainPresetMatchesNow = manualDomainBypassAtomsNow == null ||
                 bypassAtomSet(manualDomainBypassAtomsNow) == bypassAtomSet(domainPresetAtomsNow)
             val domainPresetCheckedNow = settingsState.domainBypassEnabled && domainPresetMatchesNow
@@ -620,6 +629,17 @@ class MainActivity : ComponentActivity() {
                 splitTunnelOnlySelected = stringResource(R.string.split_tunnel_only_selected),
                 splitTunnelActiveTunnelNotice = stringResource(R.string.split_tunnel_active_notice),
                 splitTunnelSelectedSummary = splitTunnelSelectedSummary,
+                splitTunnelIncludedSummary = splitTunnelIncludedSummary,
+                splitTunnelModeTitle = stringResource(R.string.split_tunnel_mode_title),
+                splitTunnelModeExclude = stringResource(R.string.split_tunnel_mode_exclude),
+                splitTunnelModeInclude = stringResource(R.string.split_tunnel_mode_include),
+                splitTunnelModeExcludeDescription = stringResource(R.string.split_tunnel_mode_exclude_description),
+                splitTunnelModeIncludeDescription = stringResource(R.string.split_tunnel_mode_include_description),
+                splitTunnelIncludeRulesTitle = stringResource(R.string.split_tunnel_include_rules_title),
+                splitTunnelIncludeRulesEmpty = stringResource(R.string.split_tunnel_include_rules_empty),
+                splitTunnelSyncTitle = stringResource(R.string.split_tunnel_sync_title),
+                splitTunnelSyncDescription = stringResource(R.string.split_tunnel_sync_description),
+                splitTunnelSyncError = stringResource(R.string.split_tunnel_sync_error),
                 countryPresetTitle = stringResource(R.string.country_preset_title),
                 countryPresetCurrent = countryPresetStatusLine,
                 countryPresetDescription = stringResource(R.string.country_preset_description),
@@ -907,24 +927,29 @@ class MainActivity : ComponentActivity() {
                             tunnelActive = snapshot.phase.isTunnelActive(),
                             hardLockdownEnabled = TunnelStateBus.hardLockdownEnabled,
                             batteryOptimizationExempt = batteryOptimizationExempt,
+                            splitTunnelSyncBusy = splitTunnelSyncBusy,
+                            splitTunnelSyncError = splitTunnelSyncError,
                         ),
                         capabilities = AndroidCapabilityMatrix.capabilities,
                         onBack = { settingsVisible = false },
                         onThemeModeChange = ::setThemeMode,
                         onLanguageChange = ::setLanguage,
                         onSplitTunnelEnabledChange = ::setSplitTunnelEnabled,
-                        onSplitTunnelAppToggle = ::setSplitTunnelAppExcluded,
+                        onSplitTunnelModeChange = ::setSplitTunnelMode,
+                        onSplitTunnelAppToggle = ::setSplitTunnelAppToggle,
+                        onSplitTunnelSyncEnabledChange = ::setSplitTunnelSyncEnabled,
                         onCountryPresetChange = ::setCountryPresetEnabled,
                         onDomainBypassChange = ::setDomainBypassEnabled,
                         countryPresetAvailable = countryPresetAvailableNow,
                         domainBypassAtoms = domainBypassAtomsDisplay,
-                        domainBypassEditable = authSignedIn,
+                        includeDomainAtoms = includeDomainAtomsDisplay,
+                        domainBypassEditable = true,
                         domainBypassSaving = domainBypassSaving,
                         domainBypassSaveError = domainBypassSaveError,
                         domainBypassSaveSuccess = domainBypassSaveSuccess,
                         domainPresetChecked = domainPresetCheckedNow,
                         domainPresetOverwriteNeeded = domainPresetOverwriteNeededNow,
-                        onDomainBypassSave = ::saveDomainBypassRules,
+                        onSplitTunnelDomainSave = ::saveSplitTunnelDomainRules,
                         onDomainPresetOverwrite = ::enableDomainPresetWithOverwrite,
                         onKillSwitchEnabledChange = ::setKillSwitchEnabled,
                         onOpenSystemVpnSettings = ::openSystemVpnSettings,
@@ -1079,6 +1104,23 @@ class MainActivity : ComponentActivity() {
                         dismissButton = {
                             TextButton(onClick = ::dismissVpnDisclosure) {
                                 Text(stringResource(R.string.vpn_disclosure_not_now))
+                            }
+                        },
+                    )
+                }
+                if (splitTunnelConflictState != null) {
+                    PlexusAlertDialog(
+                        onDismissRequest = { splitTunnelConflictState = null },
+                        title = { Text(stringResource(R.string.split_tunnel_sync_conflict_title)) },
+                        text = { Text(stringResource(R.string.split_tunnel_sync_conflict_body)) },
+                        confirmButton = {
+                            TextButton(onClick = { resolveSplitTunnelConflict(download = true) }) {
+                                Text(stringResource(R.string.split_tunnel_sync_download))
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { resolveSplitTunnelConflict(download = false) }) {
+                                Text(stringResource(R.string.split_tunnel_sync_upload))
                             }
                         },
                     )
@@ -1809,8 +1851,260 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun setSplitTunnelEnabled(enabled: Boolean) {
+        if (enabled && settingsState.splitTunnelMode == SplitTunnelMode.Include && !inclusionConfigurationValid()) {
+            Toast.makeText(this, R.string.split_tunnel_include_required, Toast.LENGTH_LONG).show()
+            return
+        }
         settingsStore.setSplitTunnelEnabled(enabled)
         settingsState = settingsState.copy(splitTunnelEnabled = enabled)
+    }
+
+    private fun inclusionConfigurationValid(
+        includeDomains: List<String>? = settingsState.splitTunnelIncludeDomainAtoms,
+        includeApps: Set<String> = settingsState.splitTunnelInclusions,
+    ): Boolean = !includeDomains.isNullOrEmpty() || includeApps.isNotEmpty()
+
+    /** The local mirror is the routing authority on this device. Account sync
+     * only reconciles into/out of it; the tunnel never branches on subscription
+     * metadata directly. Null exclusion atoms mean the legacy server/catalog
+     * behavior still applies for installations that never edited the list. */
+    private fun effectiveSplitTunnelDomains(mode: SplitTunnelMode = settingsState.splitTunnelMode): List<String> {
+        if (mode == SplitTunnelMode.Include) return settingsState.splitTunnelIncludeDomainAtoms.orEmpty()
+        settingsState.splitTunnelExcludeDomainAtoms?.let { return it }
+        val current = subscription
+        return CountryBypassPresets.effectiveDomainBypass(
+            current?.bypassDomains.orEmpty(),
+            networkCountryIso,
+            settingsState.domainBypassEnabled,
+            current?.bypassV2,
+        )
+    }
+
+    private fun localSplitTunnelState(): SplitTunnelV3 = SplitTunnelV3(
+        version = 1,
+        mode = settingsStore.splitTunnelMode(),
+        updatedAtEpochMs = settingsStore.splitTunnelLocalUpdatedAt(),
+        excludeDomains = settingsStore.splitTunnelExcludeDomainAtoms(),
+        includeDomains = settingsStore.splitTunnelIncludeDomainAtoms(),
+        excludeApps = settingsStore.splitTunnelExclusions().sorted(),
+        includeApps = settingsStore.splitTunnelInclusions().sorted(),
+    )
+
+    private fun sameSplitTunnelContent(first: SplitTunnelV3, second: SplitTunnelV3): Boolean =
+        first.mode == second.mode &&
+            first.excludeDomains == second.excludeDomains &&
+            first.includeDomains == second.includeDomains &&
+            first.excludeApps.toSet() == second.excludeApps.toSet() &&
+            first.includeApps.toSet() == second.includeApps.toSet()
+
+    private fun refreshSplitTunnelSettingsState() {
+        settingsState = settingsState.copy(
+            splitTunnelEnabled = settingsStore.splitTunnelEnabled(),
+            splitTunnelMode = settingsStore.splitTunnelMode(),
+            splitTunnelExclusions = settingsStore.splitTunnelExclusions(),
+            splitTunnelInclusions = settingsStore.splitTunnelInclusions(),
+            splitTunnelExcludeDomainAtoms = settingsStore.splitTunnelExcludeDomainAtoms(),
+            splitTunnelIncludeDomainAtoms = settingsStore.splitTunnelIncludeDomainAtoms(),
+            splitTunnelSyncEnabled = settingsStore.splitTunnelSyncEnabled(),
+        )
+        updatePendingSplitTunnelRoute()
+    }
+
+    private fun updatePendingSplitTunnelRoute() {
+        val current = TunnelRuntime.pendingStart ?: TunnelRuntime.activeStart ?: return
+        TunnelRuntime.pendingStart = current.copy(
+            bypassDomains = effectiveSplitTunnelDomains(),
+            splitTunnelMode = settingsState.splitTunnelMode,
+        )
+    }
+
+    private fun hasLocalSplitTunnelSetup(): Boolean =
+        settingsStore.splitTunnelLocalUpdatedAt() > 0L ||
+            settingsStore.splitTunnelMode() == SplitTunnelMode.Include ||
+            settingsStore.splitTunnelExclusions().isNotEmpty() ||
+            settingsStore.splitTunnelInclusions().isNotEmpty() ||
+            settingsStore.splitTunnelExcludeDomainAtoms() != null ||
+            settingsStore.splitTunnelIncludeDomainAtoms() != null
+
+    private fun setSplitTunnelMode(mode: SplitTunnelMode) {
+        if (mode == settingsState.splitTunnelMode) return
+        if (mode == SplitTunnelMode.Include && !inclusionConfigurationValid()) {
+            Toast.makeText(this, R.string.split_tunnel_include_required, Toast.LENGTH_LONG).show()
+            return
+        }
+        settingsStore.setSplitTunnelMode(mode)
+        refreshSplitTunnelSettingsState()
+        scheduleSplitTunnelUpload()
+    }
+
+    private fun saveSplitTunnelDomainRules(mode: SplitTunnelMode, raw: String) {
+        if (domainBypassSaving) return
+        val atoms = normalizeBypassInput(raw)
+        val atomPattern = Regex("(domain:|geosite:|geoip:|full:|keyword:)?[a-z0-9*_.-]+")
+        if (atoms.size > 100 || atoms.any { it.length > 120 || !atomPattern.matches(it) }) {
+            domainBypassSaveError = true
+            domainBypassSaveSuccess = false
+            return
+        }
+        if (mode == SplitTunnelMode.Include && atoms.isEmpty() && settingsState.splitTunnelInclusions.isEmpty() &&
+            settingsState.splitTunnelMode == SplitTunnelMode.Include
+        ) {
+            Toast.makeText(this, R.string.split_tunnel_include_required, Toast.LENGTH_LONG).show()
+            return
+        }
+        if (mode == SplitTunnelMode.Include) {
+            settingsStore.setSplitTunnelIncludeDomainAtoms(atoms)
+        } else {
+            settingsStore.setSplitTunnelExcludeDomainAtoms(atoms)
+        }
+        domainBypassSaveError = false
+        domainBypassSaveSuccess = true
+        refreshSplitTunnelSettingsState()
+        scheduleSplitTunnelUpload()
+    }
+
+    private fun setSplitTunnelAppIncluded(packageName: String, included: Boolean) {
+        if (!included && settingsState.splitTunnelMode == SplitTunnelMode.Include &&
+            settingsState.splitTunnelInclusions.size == 1 && packageName in settingsState.splitTunnelInclusions &&
+            settingsState.splitTunnelIncludeDomainAtoms.isNullOrEmpty()
+        ) {
+            Toast.makeText(this, R.string.split_tunnel_include_required, Toast.LENGTH_LONG).show()
+            return
+        }
+        settingsStore.setSplitTunnelIncluded(packageName, included)
+        settingsState = settingsState.copy(
+            splitTunnelInclusions = if (included) {
+                settingsState.splitTunnelInclusions + packageName
+            } else {
+                settingsState.splitTunnelInclusions - packageName
+            },
+        )
+        updatePendingSplitTunnelRoute()
+        scheduleSplitTunnelUpload()
+    }
+
+    /** User edits upload in a trailing debounce: app-picker multi-select must
+     * not turn into one whole-state write per tap. */
+    private fun scheduleSplitTunnelUpload() {
+        if (!settingsStore.splitTunnelSyncEnabled() || !authSignedIn) return
+        splitTunnelUploadJob?.cancel()
+        splitTunnelUploadJob = scope.launch {
+            delay(900L)
+            uploadLocalSplitTunnelState(syncEnabled = true)
+        }
+    }
+
+    private suspend fun uploadLocalSplitTunnelState(syncEnabled: Boolean): Boolean {
+        val local = localSplitTunnelState()
+        if (local.mode == SplitTunnelMode.Include && local.includeDomains.isNullOrEmpty() && local.includeApps.isEmpty()) {
+            splitTunnelSyncError = true
+            return false
+        }
+        val written = withContext(Dispatchers.IO) {
+            authClient.writeSplitTunnel(local, syncEnabled)
+        } ?: run {
+            splitTunnelSyncError = true
+            return false
+        }
+        if (settingsStore.splitTunnelLocalUpdatedAt() == local.updatedAtEpochMs) {
+            settingsStore.applySyncedSplitTunnelState(written.asV3(), syncEnabled = written.syncEnabled)
+            refreshSplitTunnelSettingsState()
+        }
+        splitTunnelSyncError = false
+        return true
+    }
+
+    private fun applyRemoteSplitTunnelState(remote: VpnAuthClient.SplitTunnelAccountState) {
+        settingsStore.applySyncedSplitTunnelState(remote.asV3(), syncEnabled = remote.syncEnabled)
+        splitTunnelSyncError = false
+        refreshSplitTunnelSettingsState()
+    }
+
+    /** Initial opt-in is the only interactive conflict point. Afterwards the
+     * account contract is deliberately last-write-wins and reconciliation is
+     * automatic; asking on every subscription refresh would make multi-device
+     * use impossible. */
+    private fun setSplitTunnelSyncEnabled(enabled: Boolean) {
+        if (splitTunnelSyncBusy) return
+        if (!enabled) {
+            settingsStore.setSplitTunnelSyncEnabled(false)
+            refreshSplitTunnelSettingsState()
+            scope.launch { uploadLocalSplitTunnelState(syncEnabled = false) }
+            return
+        }
+        if (!authSignedIn) {
+            splitTunnelSyncError = true
+            return
+        }
+        splitTunnelSyncBusy = true
+        splitTunnelSyncError = false
+        scope.launch {
+            val remote = withContext(Dispatchers.IO) { authClient.splitTunnel() }
+            if (remote == null) {
+                splitTunnelSyncError = true
+            } else {
+                val local = localSplitTunnelState()
+                val remoteV3 = remote.asV3()
+                when {
+                    remote.updatedAtEpochMs <= 0L -> {
+                        uploadLocalSplitTunnelState(syncEnabled = true)
+                    }
+                    !hasLocalSplitTunnelSetup() || sameSplitTunnelContent(local, remoteV3) -> {
+                        applyRemoteSplitTunnelState(remote.copy(syncEnabled = true))
+                        if (!remote.syncEnabled) uploadLocalSplitTunnelState(syncEnabled = true)
+                    }
+                    else -> splitTunnelConflictState = remote
+                }
+            }
+            splitTunnelSyncBusy = false
+        }
+    }
+
+    private fun resolveSplitTunnelConflict(download: Boolean) {
+        val remote = splitTunnelConflictState ?: return
+        splitTunnelConflictState = null
+        splitTunnelSyncBusy = true
+        scope.launch {
+            if (download) {
+                applyRemoteSplitTunnelState(remote.copy(syncEnabled = true))
+                if (!remote.syncEnabled) uploadLocalSplitTunnelState(syncEnabled = true)
+            } else {
+                uploadLocalSplitTunnelState(syncEnabled = true)
+            }
+            splitTunnelSyncBusy = false
+        }
+    }
+
+    /** Ordinary synchronization after opt-in. Local wall-clock edit times are
+     * never compared with the server clock: a dirty local mirror uploads, and
+     * otherwise an account revision different from the last synced one
+     * downloads. If two dirty devices race, the later PUT is literally the
+     * server-side last write and therefore wins. */
+    private fun reconcileSplitTunnelSync() {
+        if (!settingsStore.splitTunnelSyncEnabled() || !authSignedIn || splitTunnelSyncBusy) return
+        scope.launch {
+            val remote = withContext(Dispatchers.IO) { authClient.splitTunnel() }
+                ?: subscription?.splitTunnel
+                    ?.takeIf { it.updatedAtEpochMs > settingsStore.splitTunnelSyncedUpdatedAt() }
+                    ?.let { parsed ->
+                        VpnAuthClient.SplitTunnelAccountState(
+                            mode = parsed.mode,
+                            excludeDomains = parsed.excludeDomains,
+                            includeDomains = parsed.includeDomains,
+                            excludeApps = parsed.excludeApps,
+                            includeApps = parsed.includeApps,
+                            syncEnabled = true,
+                            updatedAtEpochMs = parsed.updatedAtEpochMs,
+                        )
+                    }
+            if (!settingsStore.splitTunnelSyncEnabled()) return@launch
+            val dirty = settingsStore.splitTunnelLocalUpdatedAt() != settingsStore.splitTunnelSyncedUpdatedAt()
+            when {
+                dirty -> uploadLocalSplitTunnelState(syncEnabled = true)
+                remote != null && remote.updatedAtEpochMs != settingsStore.splitTunnelSyncedUpdatedAt() ->
+                    applyRemoteSplitTunnelState(remote)
+            }
+        }
     }
 
     /** Atoms of the domain preset for the detected network country. The v2
@@ -1889,6 +2183,15 @@ class MainActivity : ComponentActivity() {
                 settingsState.splitTunnelExclusions - packageName
             },
         )
+        updatePendingSplitTunnelRoute()
+        scheduleSplitTunnelUpload()
+    }
+
+    private fun setSplitTunnelAppToggle(mode: SplitTunnelMode, packageName: String, selected: Boolean) {
+        when (mode) {
+            SplitTunnelMode.Exclude -> setSplitTunnelAppExcluded(packageName, selected)
+            SplitTunnelMode.Include -> setSplitTunnelAppIncluded(packageName, selected)
+        }
     }
 
     private fun refreshNetworkCountryIso() {
@@ -2516,50 +2819,20 @@ class MainActivity : ComponentActivity() {
             getString(R.string.update_downloading_progress_unknown, formatBytes(downloadedBytes))
         }
 
-    /** Saves the server-owned manual bypass list through the account API, then refreshes
-     * the subscription so the encrypted snapshot and any active tunnel pick up the change. */
-    private fun saveDomainBypassRules(raw: String, enablePresetOnSuccess: Boolean = false) {
-        if (!authSignedIn || domainBypassSaving) return
-        val normalized = normalizeBypassInput(raw).joinToString("\n")
-        domainBypassSaving = true
-        domainBypassSaveError = false
-        domainBypassSaveSuccess = false
-        scope.launch {
-            val saved = withContext(Dispatchers.IO) {
-                val configs = authClient.vpnConfigs()?.filter { it.proto == "vless" }.orEmpty()
-                val expectedLabel = subscription?.profileTitle
-                    ?.removePrefix("Plexus · ")
-                    ?.takeIf { it.isNotBlank() }
-                val peer = configs.firstOrNull { it.label == expectedLabel }
-                    ?: configs.singleOrNull()
-                peer != null && authClient.updateBypass(peer.id, normalized)
-            }
-            domainBypassSaving = false
-            domainBypassSaveError = !saved
-            domainBypassSaveSuccess = saved
-            if (saved) {
-                val presetAtoms = domainPresetAtoms(networkCountryIso)
-                val savedAtoms = normalizeBypassInput(normalized)
-                if (enablePresetOnSuccess) {
-                    settingsStore.setDomainBypassEnabled(true)
-                    settingsState = settingsState.copy(domainBypassEnabled = true)
-                } else if (settingsState.domainBypassEnabled && bypassAtomSet(savedAtoms) != bypassAtomSet(presetAtoms)) {
-                    // Manual edits take the list away from the preset promise. Drop the
-                    // preset flag itself; the freshly saved custom rules remain intact.
-                    settingsStore.setDomainBypassEnabled(false)
-                    settingsState = settingsState.copy(domainBypassEnabled = false)
-                }
-                refreshSubscription()
-            }
-        }
-    }
-
     /** Replaces a divergent manual list with the current country preset after
-     * the user confirms the overwrite warning. */
+     * the user confirms the overwrite warning. The preset is materialized as
+     * the local exclusion list exactly like the former server-side overwrite;
+     * later catalog growth then no longer applies implicitly. */
     private fun enableDomainPresetWithOverwrite() {
         val atoms = domainPresetAtoms(networkCountryIso)
         if (atoms.isEmpty()) return
-        saveDomainBypassRules(atoms.joinToString("\n"), enablePresetOnSuccess = true)
+        settingsStore.setSplitTunnelExcludeDomainAtoms(atoms)
+        settingsStore.setDomainBypassEnabled(true)
+        settingsState = settingsState.copy(domainBypassEnabled = true)
+        domainBypassSaveError = false
+        domainBypassSaveSuccess = true
+        refreshSplitTunnelSettingsState()
+        scheduleSplitTunnelUpload()
     }
 
     private fun importSubscription(url: String) {
@@ -2679,15 +2952,16 @@ class MainActivity : ComponentActivity() {
         refreshingSubscription = true
         scope.launch {
             val before = subscription
-            val previousBypassDomains = before?.bypassDomains.orEmpty()
+            val previousEffectiveDomains = effectiveSplitTunnelDomains()
             val result = withContext(Dispatchers.IO) { repository.refresh() }
             refreshingSubscription = false
             val refreshed = result.snapshot
-            val bypassChanged = refreshed != null &&
-                CountryBypassPresets.effectiveDomainBypass(refreshed.bypassDomains, networkCountryIso, settingsState.domainBypassEnabled, refreshed.bypassV2) !=
-                CountryBypassPresets.effectiveDomainBypass(previousBypassDomains, networkCountryIso, settingsState.domainBypassEnabled, subscription?.bypassV2)
             if (refreshed != null) subscription = refreshed
-            if (result.success) provisionVkturnDevicePeer(refreshed)
+            val bypassChanged = refreshed != null && effectiveSplitTunnelDomains() != previousEffectiveDomains
+            if (result.success) {
+                provisionVkturnDevicePeer(refreshed)
+                reconcileSplitTunnelSync()
+            }
             refreshError = result.error
             if (result.error == SubscriptionError.NoSubscription) {
                 subscription = null
@@ -2729,7 +3003,8 @@ class MainActivity : ComponentActivity() {
         if (first == null || second == null) return false
         return first.endpoints == second.endpoints &&
             first.bypassDomains == second.bypassDomains &&
-            first.bypassV2 == second.bypassV2
+            first.bypassV2 == second.bypassV2 &&
+            first.splitTunnel == second.splitTunnel
     }
 
     private fun toggleTunnel() {
@@ -2815,11 +3090,7 @@ class MainActivity : ComponentActivity() {
         errorMessage = null
         val (preferredEndpointId, orderedEndpoints) = debugEndpointInjection(endpoint, usableEndpoints)
         val splitTunnelMode = settingsState.splitTunnelMode
-        val splitTunnelDomains = if (splitTunnelMode == ing.plexus.vpn.core.domain.SplitTunnelMode.Include) {
-            settingsState.splitTunnelIncludeDomainAtoms.orEmpty()
-        } else {
-            CountryBypassPresets.effectiveDomainBypass(current?.bypassDomains.orEmpty(), networkCountryIso, settingsState.domainBypassEnabled, current?.bypassV2)
-        }
+        val splitTunnelDomains = effectiveSplitTunnelDomains(splitTunnelMode)
         TunnelRuntime.pendingStart = PendingTunnelStart(
             preferredEndpointId = preferredEndpointId,
             endpoints = orderedEndpoints,

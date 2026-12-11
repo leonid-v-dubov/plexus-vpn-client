@@ -164,12 +164,12 @@ class VpnSettingsStore(context: Context) {
     /** Applying an account state is not a local edit: both timestamps move to
      * the account revision so the next sync pass does not immediately upload
      * the just-downloaded value back. */
-    fun applySyncedSplitTunnelState(state: SplitTunnelV3) {
+    fun applySyncedSplitTunnelState(state: SplitTunnelV3, syncEnabled: Boolean = true) {
         val editor = preferences.edit()
             .putString(KeySplitTunnelMode, state.mode.name)
             .putStringSet(KeySplitTunnelExclusions, state.excludeApps.toSet() - ownPackageName)
             .putStringSet(KeySplitTunnelInclusions, state.includeApps.toSet() - ownPackageName)
-            .putBoolean(KeySplitTunnelSyncEnabled, true)
+            .putBoolean(KeySplitTunnelSyncEnabled, syncEnabled)
             .putLong(KeySplitTunnelLocalUpdatedAt, state.updatedAtEpochMs)
             .putLong(KeySplitTunnelSyncedUpdatedAt, state.updatedAtEpochMs)
         putDomainAtoms(editor, KeySplitTunnelExcludeDomains, state.excludeDomains)

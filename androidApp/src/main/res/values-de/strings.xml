@@ -104,7 +104,22 @@
     <string name="split_tunnel_title">Split-Tunneling</string>
     <string name="enable_split_tunneling">Split-Tunneling aktivieren</string>
     <string name="split_tunnel_apps_title">Apps</string>
-    <string name="split_tunnel_description">Ausgewählte Apps umgehen das VPN und nutzen das normale Netzwerk. Domain-Umgehungen aus dem Abonnement gelten automatisch; App- und Domain-Umgehungen bleiben auch bei aktivem Kill-Switch wirksam.</string>
+    <string name="split_tunnel_description">Wählen Sie, ob ausgewählte Apps und Domains das VPN umgehen oder ob nur sie es nutzen. App- und Domain-Routing bleibt auch bei aktivem Kill-Switch wirksam.</string>
+    <string name="split_tunnel_mode_title">Modus</string>
+    <string name="split_tunnel_mode_exclude">Ausschluss</string>
+    <string name="split_tunnel_mode_include">Einschluss</string>
+    <string name="split_tunnel_mode_exclude_description">Ausgewählte Apps und Domains umgehen das VPN; alles andere nutzt es.</string>
+    <string name="split_tunnel_mode_include_description">Nur ausgewählte Apps und Domains nutzen das VPN; alles andere läuft direkt.</string>
+    <string name="split_tunnel_include_rules_title">Domains über das VPN</string>
+    <string name="split_tunnel_include_rules_empty">Derzeit sind keine Einschluss-Domains ausgewählt.</string>
+    <string name="split_tunnel_include_required">Fügen Sie mindestens eine Einschluss-Domain oder App hinzu, bevor Sie den Einschlussmodus aktivieren.</string>
+    <string name="split_tunnel_sync_title">Mit Konto synchronisieren</string>
+    <string name="split_tunnel_sync_description">Modus sowie App- und Domain-Listen auf Ihren angemeldeten Geräten identisch halten.</string>
+    <string name="split_tunnel_sync_error">Split-Tunneling-Synchronisation ist nicht verfügbar. Prüfen Sie Verbindung und Anmeldung.</string>
+    <string name="split_tunnel_sync_conflict_title">Split-Tunneling-Daten wählen</string>
+    <string name="split_tunnel_sync_conflict_body">Dieses Gerät und das Konto enthalten unterschiedliche Split-Tunneling-Einstellungen. Wählen Sie, welche Kopie gewinnen soll; die andere wird ersetzt.</string>
+    <string name="split_tunnel_sync_download">Kontokopie verwenden</string>
+    <string name="split_tunnel_sync_upload">Gerätekopie verwenden</string>
     <string name="country_preset_title">Länder-Voreinstellungen</string>
     <string name="country_preset_current">Aktuelles Land — %1$s</string>
     <string name="country_preset_unsupported">Aktuelles Land — %1$s. Voreinstellungen werden für dieses Land noch nicht unterstützt.</string>
@@ -117,8 +132,8 @@
     <string name="country_preset_rules_syntax">Beispiele: *.ru, avito.com. Beide Formen decken die Domain selbst und alle ihre Subdomains ab.</string>
     <string name="country_preset_rules_empty">Derzeit wird nichts umgangen — der gesamte Verkehr läuft durch das VPN.</string>
     <string name="country_preset_edit_sign_in">Melde dich mit dem Konto an, dem dieses Abo gehört, um die Regeln zu bearbeiten.</string>
-    <string name="country_preset_save_success">Gespeichert. Das Abo wird jetzt aktualisiert.</string>
-    <string name="country_preset_save_error">Regeln konnten nicht gespeichert werden. Prüfe die Einträge und die Kontoberechtigung.</string>
+    <string name="country_preset_save_success">Gespeichert.</string>
+    <string name="country_preset_save_error">Regeln konnten nicht gespeichert werden. Prüfe die Einträge und die Verbindung.</string>
     <string name="country_preset_overwrite_title">Eigene Regeln ersetzen?</string>
     <string name="country_preset_overwrite_text">Die aktuelle Liste unterscheidet sich vom Länder-Preset. Beim Aktivieren des Presets werden deine Anpassungen überschrieben.</string>
     <string name="country_preset_overwrite_confirm">Ersetzen</string>
@@ -130,6 +145,10 @@
     <plurals name="split_tunnel_selected_summary">
         <item quantity="one">%1$d App umgeht das VPN</item>
         <item quantity="other">%1$d Apps umgehen das VPN</item>
+    </plurals>
+    <plurals name="split_tunnel_included_summary">
+        <item quantity="one">%1$d App nutzt das VPN</item>
+        <item quantity="other">%1$d Apps nutzen das VPN</item>
     </plurals>
     <string name="kill_switch_title">Kill Switch</string>
     <string name="enable_kill_switch">Kill Switch aktivieren</string>

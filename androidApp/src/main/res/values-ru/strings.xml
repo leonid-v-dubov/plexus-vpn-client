@@ -104,7 +104,22 @@
     <string name="split_tunnel_title">Раздельное туннелирование</string>
     <string name="enable_split_tunneling">Включить раздельное туннелирование</string>
     <string name="split_tunnel_apps_title">Приложения</string>
-    <string name="split_tunnel_description">Выбранные приложения обходят VPN и используют обычную сеть. Доменные правила обхода из подписки применяются автоматически; обход приложений и доменов продолжает работать даже при включённом kill switch.</string>
+    <string name="split_tunnel_description">Выберите, будут ли выбранные приложения и домены обходить VPN или только они будут использовать его. Маршрутизация приложений и доменов продолжает работать даже при включённом kill switch.</string>
+    <string name="split_tunnel_mode_title">Режим</string>
+    <string name="split_tunnel_mode_exclude">Исключение</string>
+    <string name="split_tunnel_mode_include">Включение</string>
+    <string name="split_tunnel_mode_exclude_description">Выбранные приложения и домены обходят VPN; всё остальное идёт через него.</string>
+    <string name="split_tunnel_mode_include_description">Только выбранные приложения и домены используют VPN; всё остальное идёт напрямую.</string>
+    <string name="split_tunnel_include_rules_title">Домены через VPN</string>
+    <string name="split_tunnel_include_rules_empty">Домены для включения пока не выбраны.</string>
+    <string name="split_tunnel_include_required">Добавьте хотя бы один домен или приложение для включения, прежде чем включать режим включения.</string>
+    <string name="split_tunnel_sync_title">Синхронизировать с аккаунтом</string>
+    <string name="split_tunnel_sync_description">Сохранять режим и списки приложений и доменов одинаковыми на ваших вошедших устройствах.</string>
+    <string name="split_tunnel_sync_error">Синхронизация раздельного туннелирования недоступна. Проверьте соединение и вход в аккаунт.</string>
+    <string name="split_tunnel_sync_conflict_title">Выберите данные раздельного туннелирования</string>
+    <string name="split_tunnel_sync_conflict_body">На этом устройстве и в аккаунте есть разные настройки раздельного туннелирования. Выберите, какая копия должна победить; другая будет заменена.</string>
+    <string name="split_tunnel_sync_download">Использовать копию аккаунта</string>
+    <string name="split_tunnel_sync_upload">Использовать копию устройства</string>
     <string name="country_preset_title">Пресеты стран</string>
     <string name="country_preset_current">Текущая страна — %1$s</string>
     <string name="country_preset_unsupported">Текущая страна — %1$s. Для этой страны пресеты пока не поддерживаются.</string>
@@ -117,8 +132,8 @@
     <string name="country_preset_rules_syntax">Примеры: *.ru, avito.com. Обе формы покрывают сам домен и все его поддомены.</string>
     <string name="country_preset_rules_empty">Сейчас в обход не идёт ничего — весь трафик проходит через VPN.</string>
     <string name="country_preset_edit_sign_in">Войдите в аккаунт, которому принадлежит подписка, чтобы редактировать правила.</string>
-    <string name="country_preset_save_success">Сохранено. Подписка сейчас обновится.</string>
-    <string name="country_preset_save_error">Не удалось сохранить правила. Проверьте записи и права аккаунта.</string>
+    <string name="country_preset_save_success">Сохранено.</string>
+    <string name="country_preset_save_error">Не удалось сохранить правила. Проверьте записи и соединение.</string>
     <string name="country_preset_overwrite_title">Заменить правила пресетом?</string>
     <string name="country_preset_overwrite_text">Текущий список отличается от пресета страны. При включении пресета ваши правки будут заменены.</string>
     <string name="country_preset_overwrite_confirm">Заменить</string>
@@ -132,6 +147,12 @@
         <item quantity="few">%1$d приложения обходят VPN</item>
         <item quantity="many">%1$d приложений обходят VPN</item>
         <item quantity="other">%1$d приложения обходят VPN</item>
+    </plurals>
+    <plurals name="split_tunnel_included_summary">
+        <item quantity="one">%1$d приложение использует VPN</item>
+        <item quantity="few">%1$d приложения используют VPN</item>
+        <item quantity="many">%1$d приложений используют VPN</item>
+        <item quantity="other">%1$d приложения используют VPN</item>
     </plurals>
     <string name="kill_switch_title">Kill switch</string>
     <string name="enable_kill_switch">Включить kill switch</string>
