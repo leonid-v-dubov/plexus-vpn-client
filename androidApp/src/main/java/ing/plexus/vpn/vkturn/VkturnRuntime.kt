@@ -137,6 +137,7 @@ object VkturnRuntime {
                 HttpVkTurnHarvester(UrlConnectionHarvestTransport { url -> network.openConnection(url) }),
                 WebViewVkTurnHarvester(),
             ),
+            store = store,
         )
         val credential = when (val outcome = runBlocking { cache.credential(context, HarvestTimeoutMs) }) {
             is HarvestOutcome.Success -> outcome.credential

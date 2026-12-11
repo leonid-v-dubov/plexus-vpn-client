@@ -8,13 +8,19 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
- * In-memory credential cache with refresh, invalidation and failure backoffs.
+ * Credential cache with refresh, invalidation and failure backoffs.
  *
- * Credentials remain in process memory only and are never persisted to files,
- * preferences, logs or diagnostics.
+ * When a [store] is given, harvested credentials and the failure backoff
+ * state survive process death and per-session cache reconstruction through
+ * the encrypted store; without one the cache degrades to memory-only. The
+ * stale flag stays session-scoped on purpose: allocation failure evidence
+ * may be local network flakiness, so a restored credential earns one fresh
+ * attempt before re-poisoning. Nothing is ever written to logs or
+ * diagnostics, and a failing store must never break the connect path.
  */
 class VkTurnCredentialCache(
     private val harvester: VkTurnHarvester,
+    private val store: VkTurnCredentialStore? = null,
     private val nowEpochSec: () -> Long = { System.currentTimeMillis() / 1000 },
     private val refreshAfterSec: Long = 6 * 3600,
     private val expiryMarginSec: Long = 600,
@@ -28,8 +34,10 @@ class VkTurnCredentialCache(
     private var cachedCredentialStale = false
     private var lastFailure: HarvestOutcome.Failure? = null
     private var lastFailureAtEpochSec: Long? = null
+    private var hydrated = false
 
     suspend fun credential(context: Context, timeoutMs: Long = 30_000): HarvestOutcome = harvestMutex.withLock {
+        hydrate()
         val now = nowEpochSec()
         cachedUsable(now)?.let { return@withLock it }
         val backup = backupCredential(now)
@@ -44,10 +52,15 @@ class VkTurnCredentialCache(
                 cachedCredentialStale = false
                 lastFailure = null
                 lastFailureAtEpochSec = null
+                runCatching { store?.saveVkturnCredentialSuccess(outcome.credential) }
             }
             is HarvestOutcome.Failure -> synchronized(stateLock) {
+                val failedAt = nowEpochSec()
                 lastFailure = outcome
-                lastFailureAtEpochSec = nowEpochSec()
+                lastFailureAtEpochSec = failedAt
+                runCatching {
+                    store?.saveVkturnCredentialFailure(outcome is HarvestOutcome.Failure.AntiBot, failedAt)
+                }
             }
         }
         if (outcome is HarvestOutcome.Failure) {
@@ -73,6 +86,36 @@ class VkTurnCredentialCache(
             cachedCredentialStale = false
             lastFailure = null
             lastFailureAtEpochSec = null
+            hydrated = true
+        }
+        runCatching { store?.clearVkturnCredential() }
+    }
+
+    /** One-shot restore of the persisted state into memory. A credential
+     *  past the refresh window still hydrates: the regular freshness and
+     *  expiry checks decide what it is good for, and the backup path can
+     *  keep a dying-but-unexpired credential useful across a restart. */
+    private fun hydrate() {
+        val persister = store ?: return
+        synchronized(stateLock) {
+            if (hydrated) return
+            hydrated = true
+        }
+        val persisted = runCatching { persister.loadVkturnCredential() }.getOrNull() ?: return
+        synchronized(stateLock) {
+            if (cachedSuccess == null && persisted.credential != null) {
+                cachedSuccess = HarvestOutcome.Success(persisted.credential, elapsedMs = 0)
+            }
+            val antiBot = persisted.failureAntiBot
+            val failedAt = persisted.failureAtEpochSec
+            if (lastFailure == null && antiBot != null && failedAt != null) {
+                lastFailure = if (antiBot) {
+                    HarvestOutcome.Failure.AntiBot("persisted")
+                } else {
+                    HarvestOutcome.Failure.Network("persisted")
+                }
+                lastFailureAtEpochSec = failedAt
+            }
         }
     }
 

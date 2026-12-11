@@ -15,6 +15,8 @@ import ing.plexus.vpn.core.domain.VkturnMetadata
 import ing.plexus.vpn.core.domain.VkturnTerminator
 import ing.plexus.vpn.core.subscription.SubscriptionStore
 import ing.plexus.vpn.core.subscription.VkturnDeviceStore
+import ing.plexus.vpn.vkturnharvest.VkTurnCredential
+import ing.plexus.vpn.vkturnharvest.VkTurnCredentialStore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.GeneralSecurityException
@@ -28,7 +30,7 @@ import javax.crypto.spec.GCMParameterSpec
  * serialized snapshot is encrypted with an Android Keystore-backed AES-GCM key;
  * the URL, endpoint UUIDs and cached transport parameters never touch plaintext
  * SharedPreferences or files. */
-class EncryptedSubscriptionStore(context: Context) : SubscriptionStore, VkturnDeviceStore {
+class EncryptedSubscriptionStore(context: Context) : SubscriptionStore, VkturnDeviceStore, VkTurnCredentialStore {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PreferencesName, Context.MODE_PRIVATE)
 
@@ -59,6 +61,7 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore, VkturnDe
         val ok = prefs.edit()
             .remove(PayloadKey)
             .remove(VkturnPayloadKey)
+            .remove(VkturnCredentialPayloadKey)
             .commit()
         if (!ok) throw GeneralSecurityException("subscription store clear failed")
     }
@@ -91,6 +94,87 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore, VkturnDe
     override fun clearVkturnDevice() {
         val ok = prefs.edit().remove(VkturnPayloadKey).commit()
         if (!ok) throw GeneralSecurityException("vkturn device store clear failed")
+    }
+
+    @Synchronized
+    override fun loadVkturnCredential(): VkTurnCredentialStore.Persisted? {
+        val encoded = prefs.getString(VkturnCredentialPayloadKey, null) ?: return null
+        return runCatching {
+            val plain = decrypt(Base64.decode(encoded, Base64.NO_WRAP))
+            persistedFromJson(JSONObject(plain.decodeToString()))
+        }.getOrElse {
+            // Only the corrupt credential payload is dropped; the subscription
+            // snapshot and the device peer are unrelated credential material.
+            prefs.edit().remove(VkturnCredentialPayloadKey).commit()
+            null
+        }
+    }
+
+    @Synchronized
+    override fun saveVkturnCredentialSuccess(credential: VkTurnCredential) {
+        writePersisted(credential, null, null)
+    }
+
+    @Synchronized
+    override fun saveVkturnCredentialFailure(antiBot: Boolean, atEpochSec: Long) {
+        writePersisted(loadVkturnCredential()?.credential, antiBot, atEpochSec)
+    }
+
+    @Synchronized
+    override fun clearVkturnCredential() {
+        val ok = prefs.edit().remove(VkturnCredentialPayloadKey).commit()
+        if (!ok) throw GeneralSecurityException("vkturn credential store clear failed")
+    }
+
+    private fun writePersisted(credential: VkTurnCredential?, antiBot: Boolean?, failureAt: Long?) {
+        val root = JSONObject().apply {
+            put("version", 1)
+            if (credential != null) {
+                put("credential", JSONObject().apply {
+                    put("urls", JSONArray().apply { credential.urls.forEach { put(it) } })
+                    put("username", credential.username)
+                    put("credential", credential.credential)
+                    put("expiresAt", credential.expiresAtEpochSec)
+                    put("harvestedAt", credential.harvestedAtEpochSec)
+                })
+            }
+            if (antiBot != null && failureAt != null) {
+                put("failureAntiBot", antiBot)
+                put("failureAt", failureAt)
+            }
+        }
+        val encrypted = encrypt(root.toString().encodeToByteArray())
+        val ok = prefs.edit()
+            .putString(VkturnCredentialPayloadKey, Base64.encodeToString(encrypted, Base64.NO_WRAP))
+            .commit()
+        if (!ok) throw GeneralSecurityException("vkturn credential store commit failed")
+    }
+
+    /** The payload was validated before it was ever persisted, but the same
+     *  defensive shape rules as the parser apply: anything malformed drops
+     *  the whole payload rather than reviving partial credential material. */
+    private fun persistedFromJson(root: JSONObject): VkTurnCredentialStore.Persisted? {
+        if (root.optInt("version") != 1) return null
+        val credentialJson = root.optJSONObject("credential")
+        val credential = credentialJson?.let { json ->
+            val urls = json.optJSONArray("urls") ?: return null
+            val list = (0 until urls.length()).map { urls.optString(it) }
+            if (list.isEmpty() || list.any { it.isBlank() }) return null
+            val username = json.optString("username")
+            val secret = json.optString("credential")
+            val expiresAt = json.optLong("expiresAt")
+            val harvestedAt = json.optLong("harvestedAt")
+            if (username.isBlank() || secret.isBlank() || expiresAt <= 0 || harvestedAt <= 0) return null
+            VkTurnCredential(list, username, secret, expiresAt, harvestedAt)
+        }
+        val failureAt = if (root.has("failureAt")) root.optLong("failureAt") else null
+        val antiBot = if (root.has("failureAntiBot")) root.optBoolean("failureAntiBot") else null
+        if (credential == null && failureAt == null) return null
+        return VkTurnCredentialStore.Persisted(
+            credential,
+            antiBot,
+            failureAt?.takeIf { it > 0 },
+        )
     }
 
     private fun encrypt(plain: ByteArray): ByteArray {
@@ -365,6 +449,7 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore, VkturnDe
         private const val PreferencesName = "secure_subscription_store"
         private const val PayloadKey = "subscription_snapshot_v1"
         private const val VkturnPayloadKey = "vkturn_device_v1"
+        private const val VkturnCredentialPayloadKey = "vkturn_credential_v1"
         private const val DefaultMtu = 880
         private const val DefaultKeepaliveSeconds = 25
         private const val AndroidKeyStore = "AndroidKeyStore"

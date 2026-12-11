@@ -198,10 +198,141 @@ class VkTurnCredentialCacheTest {
         assertEquals(credential.credential, parsed.getValue("credential").jsonPrimitive.content)
     }
 
+    @Test
+    fun `cold cache hydrates a usable credential from the store`() = runBlocking {
+        var now = 5_000L
+        val store = FakeCredentialStore()
+        val persisted = success(harvestedAt = 1_000, expiresAt = 40_000).credential
+        store.persisted = VkTurnCredentialStore.Persisted(persisted, null, null)
+        val harvester = FakeHarvester()
+        val cache = cache(harvester, store) { now }
+
+        val outcome = cache.credential(context)
+
+        assertTrue(outcome is HarvestOutcome.Success)
+        assertEquals(persisted, (outcome as HarvestOutcome.Success).credential)
+        assertEquals(0, harvester.calls)
+    }
+
+    @Test
+    fun `successful harvest is persisted`() = runBlocking {
+        var now = 1_000L
+        val store = FakeCredentialStore()
+        val harvester = FakeHarvester()
+        harvester.outcomes += success(harvestedAt = 1_000, expiresAt = 40_000)
+        val cache = cache(harvester, store) { now }
+
+        cache.credential(context)
+
+        assertEquals(1, harvester.calls)
+        assertEquals("cached-test-credential", store.persisted?.credential?.credential)
+    }
+
+    @Test
+    fun `anti bot backoff survives cache reconstruction`() = runBlocking {
+        var now = 1_000L
+        val store = FakeCredentialStore()
+        store.persisted = VkTurnCredentialStore.Persisted(null, true, 900)
+        val harvester = FakeHarvester()
+        val cache = cache(harvester, store) { now }
+
+        val outcome = cache.credential(context)
+
+        assertTrue(outcome is HarvestOutcome.Failure.AntiBot)
+        assertEquals(0, harvester.calls)
+    }
+
+    @Test
+    fun `expired persisted credential does not skip the harvest`() = runBlocking {
+        var now = 30_000L
+        val store = FakeCredentialStore()
+        store.persisted = VkTurnCredentialStore.Persisted(
+            success(harvestedAt = 1_000, expiresAt = 10_000).credential, null, null)
+        val harvester = FakeHarvester()
+        harvester.outcomes += success(harvestedAt = 30_000, expiresAt = 60_000)
+        val cache = cache(harvester, store) { now }
+
+        cache.credential(context)
+
+        assertEquals(1, harvester.calls)
+    }
+
+    @Test
+    fun `failure outcome persists the backoff state`() = runBlocking {
+        var now = 1_000L
+        val store = FakeCredentialStore()
+        val harvester = FakeHarvester()
+        harvester.outcomes += HarvestOutcome.Failure.AntiBot("challenged")
+        val cache = cache(harvester, store) { now }
+
+        cache.credential(context)
+
+        assertEquals(true, store.persisted?.failureAntiBot)
+        assertEquals(1_000L, store.persisted?.failureAtEpochSec)
+    }
+
+    @Test
+    fun `clear wipes the persisted state`() = runBlocking {
+        val store = FakeCredentialStore()
+        store.persisted = VkTurnCredentialStore.Persisted(
+            success(harvestedAt = 1_000, expiresAt = 40_000).credential, true, 900)
+        val harvester = FakeHarvester()
+        val cache = cache(harvester, store) { 1_000L }
+
+        cache.clear()
+
+        assertEquals(null, store.persisted)
+    }
+
+    @Test
+    fun `a throwing store never breaks the harvest path`() = runBlocking {
+        var now = 1_000L
+        val store = FakeCredentialStore().apply { throwing = true }
+        val harvester = FakeHarvester()
+        harvester.outcomes += success(harvestedAt = 1_000, expiresAt = 40_000)
+        val cache = cache(harvester, store) { now }
+
+        val outcome = cache.credential(context)
+
+        assertTrue(outcome is HarvestOutcome.Success)
+        assertEquals(1, harvester.calls)
+    }
+
+    private class FakeCredentialStore : VkTurnCredentialStore {
+        var persisted: VkTurnCredentialStore.Persisted? = null
+        var throwing = false
+
+        override fun loadVkturnCredential(): VkTurnCredentialStore.Persisted? {
+            if (throwing) throw IllegalStateException("boom")
+            return persisted
+        }
+
+        override fun saveVkturnCredentialSuccess(credential: VkTurnCredential) {
+            if (throwing) throw IllegalStateException("boom")
+            persisted = VkTurnCredentialStore.Persisted(credential, null, null)
+        }
+
+        override fun saveVkturnCredentialFailure(antiBot: Boolean, atEpochSec: Long) {
+            if (throwing) throw IllegalStateException("boom")
+            persisted = VkTurnCredentialStore.Persisted(persisted?.credential, antiBot, atEpochSec)
+        }
+
+        override fun clearVkturnCredential() {
+            if (throwing) throw IllegalStateException("boom")
+            persisted = null
+        }
+    }
+
     private fun cache(
         harvester: FakeHarvester,
         clock: () -> Long,
     ) = VkTurnCredentialCache(harvester = harvester, nowEpochSec = clock)
+
+    private fun cache(
+        harvester: FakeHarvester,
+        store: VkTurnCredentialStore,
+        clock: () -> Long,
+    ) = VkTurnCredentialCache(harvester = harvester, store = store, nowEpochSec = clock)
 
     private fun success(harvestedAt: Long, expiresAt: Long): HarvestOutcome.Success = HarvestOutcome.Success(
         VkTurnCredential(
