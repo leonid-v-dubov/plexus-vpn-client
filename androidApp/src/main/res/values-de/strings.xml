@@ -297,4 +297,17 @@
     <string name="night_saver_apps_description">Messenger sind standardmäßig ausgewählt. Ausgewählte Apps können den VPN-Tunnel auch im Nachtmodus nutzen.</string>
     <string name="night_saver_system_note">Push-Zustellung und zentrale Android-Netzwerkfunktionen bleiben erlaubt; sonst könnten Messenger-Benachrichtigungen das Gerät nicht aufwecken. Apps und Komponenten, die Android nicht in dieser Liste anzeigt, werden nicht eingeschränkt.</string>
     <string name="save">Speichern</string>
+    <string name="reliability_title">Hintergrundbetrieb</string>
+    <string name="reliability_battery_unrestricted">Uneingeschränkt</string>
+    <string name="reliability_battery_restricted">Eingeschränkt</string>
+    <string name="reliability_battery_unknown">Unbekannt</string>
+    <string name="battery_optimization_section_title">Akkuoptimierung</string>
+    <string name="battery_optimization_description">Wenn die Akkuoptimierung für Plexus VPN aktiv ist, kann Android die App nachts oder im Tiefschlaf einfrieren, und der Tunnel bricht ab, bis Sie die App wieder öffnen. Eine Ausnahme hält das VPN über Nacht aktiv.</string>
+    <string name="battery_optimization_state_exempted">Die App ist von der Akkuoptimierung ausgenommen.</string>
+    <string name="battery_optimization_state_restricted">Die Akkuoptimierung ist für diese App aktiv.</string>
+    <string name="battery_optimization_action">Zulassen</string>
+    <string name="reliability_always_on_title">Immer aktiv</string>
+    <string name="reliability_always_on_description">Android kann den Tunnel automatisch neu starten, wenn der App-Prozess beendet wird. Aktivieren Sie „Immer aktiv“ für Plexus VPN in den System-VPN-Einstellungen; „Verbindungen ohne VPN blockieren“ verhindert zusätzlich Datenlecks.</string>
+    <string name="reliability_banner_ok">Hintergrundbetrieb uneingeschränkt</string>
+    <string name="reliability_banner_limited">Hintergrundbetrieb eingeschränkt</string>
 </resources>

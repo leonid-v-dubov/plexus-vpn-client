@@ -2,6 +2,7 @@ package ing.plexus.vpn.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,10 +16,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
@@ -34,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +66,8 @@ fun MainConnectScreen(
     sessionStats: SessionStatsUiState?,
     appUpdateState: AppUpdateUiState?,
     appUpdateStrings: AppUpdateStrings,
+    batteryOptimizationExempt: Boolean?,
+    onReliabilityClick: () -> Unit,
     onAppUpdatePrimaryClick: () -> Unit,
     onAppUpdateCancelClick: () -> Unit,
     speedTestStates: Map<String, SpeedTestRowState>,
@@ -119,7 +123,6 @@ fun MainConnectScreen(
                 .safeDrawingPadding()
                 .widthIn(max = 480.dp)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -148,7 +151,21 @@ fun MainConnectScreen(
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(64.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(64.dp),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                if (appUpdateState != null) {
+                    AppUpdateCard(
+                        state = appUpdateState,
+                        strings = appUpdateStrings,
+                        onPrimaryClick = onAppUpdatePrimaryClick,
+                        onCancelClick = onAppUpdateCancelClick,
+                    )
+                }
+            }
             ConnectButton(
                 phase = snapshot.phase,
                 label = buttonLabel,
@@ -357,16 +374,60 @@ fun MainConnectScreen(
                     }
                 }
             }
-            if (appUpdateState != null) {
-                AppUpdateCard(
-                    state = appUpdateState,
-                    strings = appUpdateStrings,
-                    onPrimaryClick = onAppUpdatePrimaryClick,
-                    onCancelClick = onAppUpdateCancelClick,
-                    modifier = Modifier.padding(bottom = 24.dp),
-                )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(PlexusRadius.Control))
+                        .clickable(onClick = onReliabilityClick),
+                    shape = RoundedCornerShape(PlexusRadius.Control),
+                    color = colors.surface,
+                    border = BorderStroke(1.dp, colors.border),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(
+                                    when (batteryOptimizationExempt) {
+                                        true -> colors.accentBrand
+                                        false -> colors.warning
+                                        null -> colors.textMuted
+                                    },
+                                    CircleShape,
+                                ),
+                        )
+                        Text(
+                            text = when (batteryOptimizationExempt) {
+                                true -> strings.reliabilityBannerOk
+                                false -> strings.reliabilityBannerLimited
+                                null -> strings.reliabilityTitle
+                            },
+                            modifier = Modifier.weight(1f),
+                            color = colors.textMuted,
+                            fontSize = PlexusTypography.Caption.fontSize,
+                            lineHeight = PlexusTypography.Caption.lineHeight,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = strings.reliabilityTitle,
+                            tint = colors.textMuted,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
             }
-
             if (!errorMessage.isNullOrBlank()) {
                 Surface(
                     modifier = Modifier

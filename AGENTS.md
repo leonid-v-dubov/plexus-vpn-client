@@ -205,6 +205,28 @@ do not erode those boundaries inside this repository.
   failure; do not "fix" that lifecycle without moving recovery ownership into
   the service.
 
+## Background-operation reliability UI
+
+- The main connect screen is a fixed, non-scrolling layout: the connect
+  control must never move when auxiliary UI appears. Transient surfaces
+  therefore live in reserved fixed-height slots — the compact update banner
+  bottom-anchored in the hero gap above the connect button, and the
+  background-operation status row under the endpoints card.
+- The update banner is the single-line compact form of the update card
+  (title plus one action, inline progress while downloading); the full
+  detail body remains available through the manual-check dialog.
+- The background-operation row mirrors the battery-optimization exemption
+  state (`PowerManager.isIgnoringBatteryOptimizations`, refreshed in
+  `onResume`) and opens the Reliability settings page. That page explains
+  why exemption keeps the tunnel alive overnight, offers the system
+  exemption dialog through `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`
+  with a fallback to the battery-optimization settings list, and deep-links
+  `Settings.ACTION_VPN_SETTINGS` for the manual always-on VPN toggle (there
+  is no API to query or enable always-on programmatically).
+- `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` is declared in the full flavor
+  only; the play flavor relies on the settings-list fallback, like the
+  self-update permission split.
+
 ## Session statistics
 
 - Main-screen session uptime and byte totals are local-only, memory-only
