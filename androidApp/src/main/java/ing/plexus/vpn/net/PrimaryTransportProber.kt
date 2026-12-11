@@ -38,7 +38,7 @@ class PrimaryTransportProber {
         return try {
             val socket = Socket()
             raw = socket
-            if (!protectSocket(socket)) return Result(false, ConnectFailureClass.VpnInterface)
+            if (!protectTcpSocketBeforeConnect(socket, protectSocket)) return Result(false, ConnectFailureClass.VpnInterface)
             socket.connect(
                 InetSocketAddress(endpoint.server, endpoint.port),
                 remainingMs(deadline).coerceIn(1, ConnectTimeoutCapMs).toInt(),

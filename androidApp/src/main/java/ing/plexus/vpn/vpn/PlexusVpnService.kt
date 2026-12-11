@@ -53,6 +53,7 @@ import ing.plexus.vpn.engine.xray.AndroidXrayTransportEngine
 import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
 import ing.plexus.vpn.net.DirectRuReachabilityProber
 import ing.plexus.vpn.net.PrimaryTransportProber
+import ing.plexus.vpn.net.protectTcpSocketBeforeConnect
 import ing.plexus.vpn.settings.VpnSettingsStore
 import ing.plexus.vpn.storage.EncryptedSubscriptionStore
 import ing.plexus.vpn.storage.InstallationIdentityStore
@@ -1031,7 +1032,7 @@ class PlexusVpnService : VpnService() {
                 var socket: Socket? = null
                 try {
                     socket = Socket()
-                    if (tunnel != null) protect(socket)
+                    if (tunnel != null) protectTcpSocketBeforeConnect(socket) { protect(it) }
                     socket.connect(InetSocketAddress(endpoint.server, endpoint.port), timeoutMs.toInt())
                     StageResult(true)
                 } catch (error: Throwable) {

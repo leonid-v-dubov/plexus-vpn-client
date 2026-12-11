@@ -38,7 +38,7 @@ class EndpointPingProber(
         return try {
             val raw = Socket()
             socket = raw
-            protectorProvider()?.invoke(raw)
+            protectorProvider()?.let { protect -> protectTcpSocketBeforeConnect(raw, protect) }
             val started = System.nanoTime()
             raw.connect(InetSocketAddress(endpoint.server, endpoint.port), timeoutMs.toInt())
             TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started).coerceAtLeast(1)
