@@ -101,7 +101,9 @@ per-fleet without client releases.
 
 Executor support: new `GET /internal/vpn/awg-params` returns the public
 server parameters (rendered from `wg0.conf` + endpoint config minus the
-endpoint itself). The core caches it briefly; it is not per-peer data.
+endpoint itself). The core fetches it live per mint; minting is a
+once-per-device operation, so caching would buy nothing while risking
+stale parameters after a server key rotation. It is not per-peer data.
 
 ### D6 — terminator metadata rides the subscription document
 
