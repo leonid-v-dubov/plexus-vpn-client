@@ -433,6 +433,7 @@ fun MainConnectScreen(
                 val mini = trafficMini
                 TrafficMiniCard(
                     title = mini.title,
+                    scaleText = mini.scaleText,
                     proxyText = mini.proxyText,
                     bypassText = mini.bypassText,
                     emptyText = mini.emptyText,

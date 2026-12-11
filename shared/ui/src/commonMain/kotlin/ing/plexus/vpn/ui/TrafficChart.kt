@@ -48,6 +48,7 @@ import kotlin.math.ceil
  *  resources live on the platform side. */
 data class TrafficMiniUiState(
     val title: String,
+    val scaleText: String,
     val proxyText: String,
     val bypassText: String,
     val emptyText: String,
@@ -405,6 +406,7 @@ private fun TrafficZoomButton(
 @Composable
 fun TrafficMiniCard(
     title: String,
+    scaleText: String,
     proxyText: String,
     bypassText: String,
     emptyText: String,
@@ -434,6 +436,15 @@ fun TrafficMiniCard(
                     lineHeight = PlexusTypography.Caption.lineHeight,
                     fontWeight = FontWeight.SemiBold,
                 )
+                if (!empty) {
+                    Text(
+                        text = scaleText,
+                        modifier = Modifier.padding(end = 2.dp),
+                        color = colors.textMuted,
+                        fontSize = PlexusTypography.Caption.fontSize,
+                        lineHeight = PlexusTypography.Caption.lineHeight,
+                    )
+                }
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = null,
