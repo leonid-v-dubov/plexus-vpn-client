@@ -47,6 +47,7 @@ import ing.plexus.vpn.core.config.VkturnShimConfig
 import ing.plexus.vpn.core.control.TransportFailoverPolicy
 import ing.plexus.vpn.core.control.TunnelOperations
 import ing.plexus.vpn.core.domain.Endpoint
+import ing.plexus.vpn.core.domain.EndpointRouteClass
 import ing.plexus.vpn.core.domain.TransportProtocol
 import ing.plexus.vpn.engine.xray.AndroidXrayTransportEngine
 import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
@@ -381,18 +382,75 @@ class PlexusVpnService : VpnService() {
         val recoverySuccesses = mutableMapOf<String, Int>()
         val throughputWindowCounter = PassiveThroughputWindowCounter()
         var throughputAttributionKey: String? = null
+        val recoveryDiagnosticLog = DiagnosticLog(applicationContext)
+        recoveryDiagnosticLog.verbose(
+            "reserve.recovery.monitor",
+            "requestEndpoints" to request.endpoints.size,
+            "primaryEndpoints" to request.endpoints.count { TransportFailoverPolicy.isPrimaryTransport(it) },
+            "reserveEndpoints" to request.endpoints.count { TransportFailoverPolicy.isReserveTransport(it) },
+        )
 
         suspend fun recoveryTarget(endpoint: Endpoint): Endpoint? {
             if (!TransportFailoverPolicy.isReserveTransport(endpoint)) return null
-            val since = reserveSinceMs ?: return null
+            val currentReserveSince = reserveSinceMs
+            if (currentReserveSince == null) {
+                recoveryDiagnosticLog.verbose(
+                    "reserve.recovery.skip",
+                    "reason" to "no-reserve-since",
+                    "activeProtocol" to endpoint.protocol,
+                    "activeRouteClass" to endpoint.routeClass,
+                )
+                return null
+            }
+            val since = currentReserveSince
             val now = SystemClock.elapsedRealtime()
-            if (now - since < ReserveMinimumDwellMs || now < recoverySuppressedUntilMs) return null
+            if (now - since < ReserveMinimumDwellMs || now < recoverySuppressedUntilMs) {
+                recoveryDiagnosticLog.verbose(
+                    "reserve.recovery.skip",
+                    "reason" to "dwell-or-holddown",
+                    "reserveAgeMs" to now - since,
+                    "holddownRemainingMs" to (recoverySuppressedUntilMs - now).coerceAtLeast(0L),
+                    "activeProtocol" to endpoint.protocol,
+                    "activeRouteClass" to endpoint.routeClass,
+                )
+                return null
+            }
             val probeIntervalMs = if (nightSaverController.activeNow()) NightRecoveryProbeIntervalMs else RecoveryProbeIntervalMs
-            if (now - lastRecoveryProbeAtMs < probeIntervalMs) return null
+            if (now - lastRecoveryProbeAtMs < probeIntervalMs) {
+                recoveryDiagnosticLog.verbose(
+                    "reserve.recovery.skip",
+                    "reason" to "interval",
+                    "remainingMs" to probeIntervalMs - (now - lastRecoveryProbeAtMs),
+                    "nightSaver" to nightSaverController.activeNow(),
+                )
+                return null
+            }
             lastRecoveryProbeAtMs = now
-            val primaries = TransportFailoverPolicy.recoveryPrimaries(request.endpoints, endpoint)
-                .take(RecoveryProbeEndpointLimit)
-            if (primaries.isEmpty()) return null
+            val allRecoveryPrimaries = TransportFailoverPolicy.recoveryPrimaries(request.endpoints, endpoint)
+            val primaries = allRecoveryPrimaries.take(RecoveryProbeEndpointLimit)
+            if (primaries.isEmpty()) {
+                recoveryDiagnosticLog.verbose(
+                    "reserve.recovery.skip",
+                    "reason" to "no-primaries",
+                    "requestEndpoints" to request.endpoints.size,
+                    "sameExitEndpoints" to request.endpoints.count { TransportFailoverPolicy.sameExit(it, endpoint) },
+                    "supportedSameExitEndpoints" to request.endpoints.count {
+                        it.protocol != TransportProtocol.Unsupported && TransportFailoverPolicy.sameExit(it, endpoint)
+                    },
+                    "activeProtocol" to endpoint.protocol,
+                    "activeRouteClass" to endpoint.routeClass,
+                )
+                return null
+            }
+            recoveryDiagnosticLog.verbose(
+                "reserve.recovery.probe.start",
+                "candidates" to primaries.size,
+                "allPrimaries" to allRecoveryPrimaries.size,
+                "directCandidates" to primaries.count { it.routeClass == EndpointRouteClass.Direct },
+                "relayCandidates" to primaries.count { it.routeClass == EndpointRouteClass.MskRelay },
+                "activeProtocol" to endpoint.protocol,
+                "activeRouteClass" to endpoint.routeClass,
+            )
             val outcomes = withContext(Dispatchers.IO) {
                 coroutineScope {
                     primaries.map { candidate ->
@@ -405,13 +463,24 @@ class PlexusVpnService : VpnService() {
                 }
             }
             var ready: Endpoint? = null
+            var successCount = 0
+            var failureCount = 0
             for ((candidate, result) in outcomes) {
+                recoveryDiagnosticLog.verbose(
+                    "reserve.recovery.probe.outcome",
+                    "routeClass" to candidate.routeClass,
+                    "success" to result.success,
+                    "failureClass" to result.failureClass,
+                    "latencyMs" to result.latencyMs,
+                )
                 if (result.success) {
+                    successCount++
                     healthRepository.recordPassiveSuccess(candidate.id, activeNetworkKey, result.latencyMs)
                     val count = (recoverySuccesses[candidate.id] ?: 0) + 1
                     recoverySuccesses[candidate.id] = count
                     if (ready == null && count >= RequiredRecoverySuccesses) ready = candidate
                 } else {
+                    failureCount++
                     healthRepository.recordPassiveFailure(
                         candidate.id,
                         activeNetworkKey,
@@ -420,6 +489,14 @@ class PlexusVpnService : VpnService() {
                     recoverySuccesses[candidate.id] = 0
                 }
             }
+            recoveryDiagnosticLog.verbose(
+                "reserve.recovery.probe.batch",
+                "candidates" to outcomes.size,
+                "successes" to successCount,
+                "failures" to failureCount,
+                "ready" to (ready != null),
+                "readyRouteClass" to ready?.routeClass,
+            )
             return ready
         }
 
