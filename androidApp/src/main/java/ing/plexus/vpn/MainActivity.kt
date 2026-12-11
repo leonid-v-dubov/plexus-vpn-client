@@ -2814,10 +2814,17 @@ class MainActivity : ComponentActivity() {
         snapshot = stateMachine.snapshot
         errorMessage = null
         val (preferredEndpointId, orderedEndpoints) = debugEndpointInjection(endpoint, usableEndpoints)
+        val splitTunnelMode = settingsState.splitTunnelMode
+        val splitTunnelDomains = if (splitTunnelMode == ing.plexus.vpn.core.domain.SplitTunnelMode.Include) {
+            settingsState.splitTunnelIncludeDomainAtoms.orEmpty()
+        } else {
+            CountryBypassPresets.effectiveDomainBypass(current?.bypassDomains.orEmpty(), networkCountryIso, settingsState.domainBypassEnabled, current?.bypassV2)
+        }
         TunnelRuntime.pendingStart = PendingTunnelStart(
             preferredEndpointId = preferredEndpointId,
             endpoints = orderedEndpoints,
-            bypassDomains = CountryBypassPresets.effectiveDomainBypass(current?.bypassDomains.orEmpty(), networkCountryIso, settingsState.domainBypassEnabled, current?.bypassV2),
+            bypassDomains = splitTunnelDomains,
+            splitTunnelMode = splitTunnelMode,
         )
         val intent = Intent(this@MainActivity, PlexusVpnService::class.java).setAction(PlexusVpnService.ActionStart)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

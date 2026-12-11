@@ -1,6 +1,7 @@
 package ing.plexus.vpn.ui
 
 import androidx.compose.ui.graphics.ImageBitmap
+import ing.plexus.vpn.core.domain.SplitTunnelMode
 
 enum class SettingsPage {
     Home,
@@ -85,7 +86,12 @@ data class VpnSettingsUiState(
     val themeMode: PlexusThemeMode = PlexusThemeMode.System,
     val language: PlexusLanguage = PlexusLanguage.System,
     val splitTunnelEnabled: Boolean = false,
+    val splitTunnelMode: SplitTunnelMode = SplitTunnelMode.Exclude,
     val splitTunnelExclusions: Set<String> = emptySet(),
+    val splitTunnelInclusions: Set<String> = emptySet(),
+    val splitTunnelExcludeDomainAtoms: List<String>? = null,
+    val splitTunnelIncludeDomainAtoms: List<String>? = null,
+    val splitTunnelSyncEnabled: Boolean = false,
     val countryPresetEnabled: Boolean = false,
     val domainBypassEnabled: Boolean = true,
     val splitTunnelApps: List<SplitTunnelAppChoice> = emptyList(),

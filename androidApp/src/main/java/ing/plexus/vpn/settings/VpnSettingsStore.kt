@@ -2,6 +2,8 @@ package ing.plexus.vpn.settings
 
 import android.content.Context
 import android.content.SharedPreferences
+import ing.plexus.vpn.core.domain.SplitTunnelMode
+import ing.plexus.vpn.core.domain.SplitTunnelV3
 import ing.plexus.vpn.ui.PlexusLanguage
 import ing.plexus.vpn.ui.PlexusThemeMode
 import ing.plexus.vpn.ui.VpnSettingsUiState
@@ -18,7 +20,12 @@ class VpnSettingsStore(context: Context) {
             ?.let { runCatching { PlexusLanguage.valueOf(it) }.getOrNull() }
             ?: PlexusLanguage.System,
         splitTunnelEnabled = preferences.getBoolean(KeySplitTunnelEnabled, false),
+        splitTunnelMode = splitTunnelMode(),
         splitTunnelExclusions = effectiveSplitTunnelExclusions(),
+        splitTunnelInclusions = splitTunnelInclusions(),
+        splitTunnelExcludeDomainAtoms = splitTunnelExcludeDomainAtoms(),
+        splitTunnelIncludeDomainAtoms = splitTunnelIncludeDomainAtoms(),
+        splitTunnelSyncEnabled = splitTunnelSyncEnabled(),
         countryPresetEnabled = preferences.getBoolean(KeyCountryPresetEnabled, false),
         domainBypassEnabled = preferences.getBoolean(KeyDomainBypassEnabled, true),
         killSwitchEnabled = preferences.getBoolean(KeyKillSwitchEnabled, false),
@@ -54,6 +61,7 @@ class VpnSettingsStore(context: Context) {
             .putBoolean(KeySplitTunnelEnabled, enabled || preferences.getBoolean(KeySplitTunnelEnabled, false))
             .putStringSet(KeySplitTunnelExclusions, updated)
             .apply()
+        markSplitTunnelLocalEdited()
     }
 
     fun countryPresetEnabled(): Boolean = preferences.getBoolean(KeyCountryPresetEnabled, false)
@@ -83,6 +91,7 @@ class VpnSettingsStore(context: Context) {
         val updated = preferences.getStringSet(KeySplitTunnelExclusions, emptySet()).orEmpty().toMutableSet()
         if (excluded) updated.add(packageName) else updated.remove(packageName)
         preferences.edit().putStringSet(KeySplitTunnelExclusions, updated).apply()
+        markSplitTunnelLocalEdited()
     }
 
     fun splitTunnelExclusions(): Set<String> = effectiveSplitTunnelExclusions()
@@ -90,11 +99,104 @@ class VpnSettingsStore(context: Context) {
     private fun effectiveSplitTunnelExclusions(): Set<String> =
         preferences.getStringSet(KeySplitTunnelExclusions, emptySet()).orEmpty().toSet() - ownPackageName
 
+    fun splitTunnelInclusions(): Set<String> =
+        preferences.getStringSet(KeySplitTunnelInclusions, emptySet()).orEmpty().toSet() - ownPackageName
+
+    fun setSplitTunnelIncluded(packageName: String, included: Boolean) {
+        val updated = preferences.getStringSet(KeySplitTunnelInclusions, emptySet()).orEmpty().toMutableSet()
+        if (included) updated.add(packageName) else updated.remove(packageName)
+        updated.remove(ownPackageName)
+        preferences.edit().putStringSet(KeySplitTunnelInclusions, updated).apply()
+        markSplitTunnelLocalEdited()
+    }
+
+    fun splitTunnelMode(): SplitTunnelMode = preferences.getString(KeySplitTunnelMode, null)
+        ?.let { runCatching { SplitTunnelMode.valueOf(it) }.getOrNull() }
+        ?: SplitTunnelMode.Exclude
+
+    fun setSplitTunnelMode(mode: SplitTunnelMode) {
+        preferences.edit().putString(KeySplitTunnelMode, mode.name).apply()
+        markSplitTunnelLocalEdited()
+    }
+
+    /** Null means the account/local list was never set; for exclusion that
+     * preserves catalog behavior, while a present empty list is a deliberate
+     * clearing. The newline storage format is local-only and never logged. */
+    fun splitTunnelExcludeDomainAtoms(): List<String>? = domainAtoms(KeySplitTunnelExcludeDomains)
+
+    fun splitTunnelIncludeDomainAtoms(): List<String>? = domainAtoms(KeySplitTunnelIncludeDomains)
+
+    fun setSplitTunnelExcludeDomainAtoms(atoms: List<String>?) {
+        putDomainAtoms(KeySplitTunnelExcludeDomains, atoms)
+        markSplitTunnelLocalEdited()
+    }
+
+    fun setSplitTunnelIncludeDomainAtoms(atoms: List<String>?) {
+        putDomainAtoms(KeySplitTunnelIncludeDomains, atoms)
+        markSplitTunnelLocalEdited()
+    }
+
+    private fun domainAtoms(key: String): List<String>? {
+        if (!preferences.contains(key)) return null
+        return preferences.getString(key, null)
+            ?.lineSequence()
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.toList()
+    }
+
+    private fun putDomainAtoms(key: String, atoms: List<String>?) {
+        val editor = preferences.edit()
+        if (atoms == null) editor.remove(key) else editor.putString(key, atoms.joinToString("\n"))
+        editor.apply()
+    }
+
+    fun splitTunnelSyncEnabled(): Boolean = preferences.getBoolean(KeySplitTunnelSyncEnabled, false)
+
+    fun setSplitTunnelSyncEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KeySplitTunnelSyncEnabled, enabled).apply()
+    }
+
+    fun splitTunnelLocalUpdatedAt(): Long = preferences.getLong(KeySplitTunnelLocalUpdatedAt, 0L)
+
+    fun splitTunnelSyncedUpdatedAt(): Long = preferences.getLong(KeySplitTunnelSyncedUpdatedAt, 0L)
+
+    /** Applying an account state is not a local edit: both timestamps move to
+     * the account revision so the next sync pass does not immediately upload
+     * the just-downloaded value back. */
+    fun applySyncedSplitTunnelState(state: SplitTunnelV3) {
+        val editor = preferences.edit()
+            .putString(KeySplitTunnelMode, state.mode.name)
+            .putStringSet(KeySplitTunnelExclusions, state.excludeApps.toSet() - ownPackageName)
+            .putStringSet(KeySplitTunnelInclusions, state.includeApps.toSet() - ownPackageName)
+            .putBoolean(KeySplitTunnelSyncEnabled, true)
+            .putLong(KeySplitTunnelLocalUpdatedAt, state.updatedAtEpochMs)
+            .putLong(KeySplitTunnelSyncedUpdatedAt, state.updatedAtEpochMs)
+        putDomainAtoms(editor, KeySplitTunnelExcludeDomains, state.excludeDomains)
+        putDomainAtoms(editor, KeySplitTunnelIncludeDomains, state.includeDomains)
+        editor.apply()
+    }
+
+    fun markSplitTunnelSynced(updatedAtEpochMs: Long) {
+        preferences.edit()
+            .putLong(KeySplitTunnelLocalUpdatedAt, updatedAtEpochMs)
+            .putLong(KeySplitTunnelSyncedUpdatedAt, updatedAtEpochMs)
+            .apply()
+    }
+
+    private fun markSplitTunnelLocalEdited() {
+        preferences.edit().putLong(KeySplitTunnelLocalUpdatedAt, System.currentTimeMillis()).apply()
+    }
+
+    private fun putDomainAtoms(editor: SharedPreferences.Editor, key: String, atoms: List<String>?) {
+        if (atoms == null) editor.remove(key) else editor.putString(key, atoms.joinToString("\n"))
+    }
+
     fun splitTunnelEnabled(): Boolean = preferences.getBoolean(KeySplitTunnelEnabled, false)
 
     fun registerSplitTunnelChangeListener(onChanged: () -> Unit): SharedPreferences.OnSharedPreferenceChangeListener {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == KeySplitTunnelEnabled || key == KeySplitTunnelExclusions) onChanged()
+            if (key in SplitTunnelPreferenceKeys) onChanged()
         }
         preferences.registerOnSharedPreferenceChangeListener(listener)
         return listener
@@ -185,6 +287,13 @@ class VpnSettingsStore(context: Context) {
         private const val KeyLanguage = "language"
         private const val KeySplitTunnelEnabled = "split_tunnel_enabled"
         private const val KeySplitTunnelExclusions = "split_tunnel_exclusions"
+        private const val KeySplitTunnelInclusions = "split_tunnel_inclusions"
+        private const val KeySplitTunnelMode = "split_tunnel_mode"
+        private const val KeySplitTunnelExcludeDomains = "split_tunnel_exclude_domains"
+        private const val KeySplitTunnelIncludeDomains = "split_tunnel_include_domains"
+        private const val KeySplitTunnelSyncEnabled = "split_tunnel_sync_enabled"
+        private const val KeySplitTunnelLocalUpdatedAt = "split_tunnel_local_updated_at"
+        private const val KeySplitTunnelSyncedUpdatedAt = "split_tunnel_synced_updated_at"
         private const val KeyDomainBypassEnabled = "domain_bypass_enabled"
         private const val KeyCountryPresetEnabled = "country_preset_enabled"
         private const val KeyKillSwitchEnabled = "kill_switch_enabled"
@@ -194,6 +303,14 @@ class VpnSettingsStore(context: Context) {
         private const val KeyNightSaverEndMinute = "night_saver_end_minute"
         private const val KeyNightSaverTrafficLimitEnabled = "night_saver_traffic_limit_enabled"
         private const val KeyNightSaverAllowedApps = "night_saver_allowed_apps"
+        private val SplitTunnelPreferenceKeys = setOf(
+            KeySplitTunnelEnabled,
+            KeySplitTunnelExclusions,
+            KeySplitTunnelInclusions,
+            KeySplitTunnelMode,
+            KeySplitTunnelExcludeDomains,
+            KeySplitTunnelIncludeDomains,
+        )
         private val NightSaverPreferenceKeys = setOf(
             KeyNightSaverEnabled,
             KeyNightSaverStartMinute,
