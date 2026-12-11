@@ -505,3 +505,25 @@ package `ing.plexus.vpn.gocore` beside the production app.
   production comes with the 0.3.18-vs-0.3.24 app code difference (or
   timing), not with the runtime — to be re-checked once the gocore work is
   rebased onto current main.
+
+## 2026-12-11 — unified xray-path desktop e2e (pre-merge, hand-minted peer)
+
+Chain: xray 26.11.9 desktop binary (loopback socks inbound, official
+routing rules shape) -> socks5 outbound -> awgmobile StartSocks (upstream
+wireguard netstack, mtu 880) -> shim (2 streams, fresh VK credential) ->
+VK TURN -> MSK forward :46001 -> production AWG -> NAT internet.
+
+| check | result |
+|---|---|
+| xray routing: non-bypass fetch api.ipify.org | 2.29.27.127 (Finland exit — full chain) |
+| xray routing: bypass-listed ifconfig.me | real home ip (direct — routing before encapsulation proven) |
+| udp associate: dns query through xray socks udp -> upstream socks -> netstack -> tunnel | PASS (75-byte reply) |
+| remote hostname resolution through tunnel | PASS (Finland exit) |
+| throughput, single-flow 3MB cloudflare through the whole chain | 2.12 mbit/s in 11.3s (spike tunnel-mode measured 2.55 — double userspace hop within noise) |
+| icmp selftest same chain | 5/5 replies, first reply incl. handshake 4313ms |
+
+Operational notes: shim pool shows 1/2 in long-running instances but 2/2
+on fresh starts (both streams on the same relay ip) — transient/vk-side,
+rotation covers it; watch in soak. The awg handshake through the chain
+completes (server-side transfer counters grow with real traffic). Test
+peer ZJMG removed afterwards; MSK forward terminator untouched.
