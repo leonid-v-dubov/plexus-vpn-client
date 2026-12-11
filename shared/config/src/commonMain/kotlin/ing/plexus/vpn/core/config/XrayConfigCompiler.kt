@@ -101,7 +101,12 @@ object XrayConfigCompiler {
         return json.encodeToString(JsonObject.serializer(), config)
     }
 
-    fun androidTunConfig(clientConfigJson: String, tunFd: Int, blockedProcessUids: Set<Int> = emptySet()): String {
+    fun androidTunConfig(
+        clientConfigJson: String,
+        tunFd: Int,
+        blockedProcessUids: Set<Int> = emptySet(),
+        metricsPort: Int? = null,
+    ): String {
         val input = Json.parseToJsonElement(clientConfigJson).jsonObject
         val out = input.toMutableMap()
         val existingEnv = input["env"] as? JsonObject
@@ -118,6 +123,7 @@ object XrayConfigCompiler {
         out["log"] = JsonObject(log)
         out["inbounds"] = JsonArray(listOf(tunInbound(input)))
         hardenAgainstForcedTunBinding(input, out, blockedProcessUids)
+        if (metricsPort != null) injectTrafficMetrics(out, metricsPort)
         return json.encodeToString(JsonObject.serializer(), JsonObject(out))
     }
 
@@ -153,6 +159,25 @@ object XrayConfigCompiler {
         }
         routing["rules"] = JsonArray(rules)
         out["routing"] = JsonObject(routing)
+    }
+
+    /** Loopback-only xray metrics endpoint plus outbound byte counters. The
+     * metrics HTTP listener is bound to 127.0.0.1 by the engine itself and never
+     * enters the tunnel; it exposes only aggregate per-outbound byte counters
+     * (no destinations, no payload metadata) so the app can split local traffic
+     * consumption into proxied and direct classes. */
+    private fun injectTrafficMetrics(out: MutableMap<String, JsonElement>, metricsPort: Int) {
+        require(metricsPort in 1..65535) { "metrics port out of range" }
+        out["stats"] = buildJsonObject {}
+        out["policy"] = buildJsonObject {
+            put("system", buildJsonObject {
+                put("statsOutboundUplink", true)
+                put("statsOutboundDownlink", true)
+            })
+        }
+        out["metrics"] = buildJsonObject {
+            put("listen", "127.0.0.1:$metricsPort")
+        }
     }
 
     /** Uses the server renderer's atom normalization: bare atoms are promoted

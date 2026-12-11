@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.widget.Toast
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -29,6 +30,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -96,12 +99,19 @@ import ing.plexus.vpn.ui.PlexusVpnTheme
 import ing.plexus.vpn.ui.SettingsPage
 import ing.plexus.vpn.ui.SettingsScreen
 import ing.plexus.vpn.ui.SettingsScreenStrings
+import ing.plexus.vpn.core.control.TrafficBucket
+import ing.plexus.vpn.core.control.TrafficBuckets
+import ing.plexus.vpn.storage.TrafficStatsStore
 import ing.plexus.vpn.ui.SessionStatsUiState
 import ing.plexus.vpn.ui.SplitTunnelAppChoice
 import ing.plexus.vpn.ui.SpeedTestRowState
 import ing.plexus.vpn.ui.SubscriptionMetaItem
 import ing.plexus.vpn.ui.SubscriptionQuotaUiState
 import ing.plexus.vpn.ui.SubscriptionSettingsUiState
+import ing.plexus.vpn.ui.TrafficChartBar
+import ing.plexus.vpn.ui.TrafficMiniUiState
+import ing.plexus.vpn.ui.TrafficStatsScreen
+import ing.plexus.vpn.ui.TrafficStatsStrings
 import ing.plexus.vpn.ui.VpnSettingsUiState
 import ing.plexus.vpn.vpn.NightSaverController
 import ing.plexus.vpn.vpn.PendingTunnelStart
@@ -171,6 +181,12 @@ class MainActivity : ComponentActivity() {
     private var registrationSuccess by mutableStateOf(false)
     private var refreshError by mutableStateOf<SubscriptionError?>(null)
     private var settingsVisible by mutableStateOf(false)
+    private var trafficStatsVisible by mutableStateOf(false)
+    private var trafficQuarterHours by mutableStateOf<List<TrafficBucket>>(emptyList())
+    private var trafficDays by mutableStateOf<List<TrafficBucket>>(emptyList())
+    private var trafficMonths by mutableStateOf<List<TrafficBucket>>(emptyList())
+    private var trafficNowSec by mutableStateOf(System.currentTimeMillis() / 1000L)
+    private val trafficStatsStore by lazy { TrafficStatsStore.getInstance(applicationContext) }
     private var entrySplashVisible by mutableStateOf(false)
     private var settingsPage by mutableStateOf(SettingsPage.Home)
     private var settingsState by mutableStateOf(VpnSettingsUiState())
@@ -254,6 +270,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         entrySplashVisible = savedInstanceState == null
         settingsVisible = savedInstanceState?.getBoolean(StateSettingsVisible, false) ?: false
+        trafficStatsVisible = savedInstanceState?.getBoolean(StateTrafficStatsVisible, false) ?: false
         settingsPage = savedInstanceState?.getString(StateSettingsPage)
             ?.let { runCatching { SettingsPage.valueOf(it) }.getOrNull() }
             ?: SettingsPage.Home
@@ -368,12 +385,20 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             Box(modifier = Modifier.fillMaxSize()) {
-            BackHandler(enabled = settingsVisible) {
-                if (settingsPage == SettingsPage.Home) {
+            BackHandler(enabled = settingsVisible || trafficStatsVisible) {
+                if (trafficStatsVisible) {
+                    trafficStatsVisible = false
+                } else if (settingsPage == SettingsPage.Home) {
                     settingsVisible = false
                 } else {
                     settingsPage = SettingsPage.Home
                     subscriptionEditorVisible = false
+                }
+            }
+            LaunchedEffect(Unit) {
+                while (true) {
+                    refreshTrafficStats()
+                    delay(30_000L)
                 }
             }
             val connectGlyph = painterResource(R.drawable.ic_connect_tunnel)
@@ -667,6 +692,8 @@ class MainActivity : ComponentActivity() {
                 diagnosticsExportAction = stringResource(R.string.diagnostics_export_action),
                 supportTitle = stringResource(R.string.settings_support),
                 feedbackCaption = stringResource(R.string.feedback_caption),
+                trafficStatsRowTitle = stringResource(R.string.traffic_settings_row),
+                trafficStatsRowSummary = stringResource(R.string.traffic_settings_caption),
                 feedbackTitle = stringResource(R.string.feedback_title),
                 feedbackHomeSummary = stringResource(R.string.feedback_home_summary),
                 feedbackInputLabel = stringResource(R.string.feedback_input_label),
@@ -815,6 +842,44 @@ class MainActivity : ComponentActivity() {
                             null
                         },
                     )
+                } else if (trafficStatsVisible) {
+                    DisposableEffect(Unit) {
+                        val previousOrientation = requestedOrientation
+                        if (resources.configuration.smallestScreenWidthDp < 600) {
+                            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                        }
+                        onDispose { requestedOrientation = previousOrientation }
+                    }
+                    TrafficStatsScreen(
+                        strings = TrafficStatsStrings(
+                            title = stringResource(R.string.traffic_title),
+                            back = stringResource(R.string.back),
+                            vpnLabel = stringResource(R.string.traffic_vpn_label),
+                            bypassLabel = stringResource(R.string.traffic_bypass_label),
+                            emptyText = stringResource(R.string.traffic_empty),
+                            periodDay = stringResource(R.string.traffic_period_day),
+                            periodMonth = stringResource(R.string.traffic_period_month),
+                            periodQuarter = stringResource(R.string.traffic_period_quarter),
+                            periodAll = stringResource(R.string.traffic_period_all),
+                            erase = stringResource(R.string.traffic_erase),
+                            eraseConfirmTitle = stringResource(R.string.traffic_erase_confirm_title),
+                            eraseConfirmBody = stringResource(R.string.traffic_erase_confirm_body),
+                            eraseConfirmAction = stringResource(R.string.traffic_erase_confirm_action),
+                            cancel = stringResource(R.string.cancel),
+                            chartHint = stringResource(R.string.traffic_chart_hint),
+                            zoomIn = stringResource(R.string.traffic_zoom_in),
+                            zoomOut = stringResource(R.string.traffic_zoom_out),
+                        ),
+                        quarterHours = trafficQuarterHours,
+                        days = trafficDays,
+                        months = trafficMonths,
+                        nowEpochSec = trafficNowSec,
+                        formatBytes = ::formatBytes,
+                        formatTick = ::formatTrafficTick,
+                        formatRange = ::formatTrafficRange,
+                        onBack = { trafficStatsVisible = false },
+                        onErase = ::eraseTrafficStats,
+                    )
                 } else if (settingsVisible) {
                     SettingsScreen(
                         strings = settingsStrings,
@@ -850,6 +915,7 @@ class MainActivity : ComponentActivity() {
                         onNightSaverAppToggle = ::setNightSaverAppAllowed,
                         onDiagnosticsVerboseEnabledChange = ::setDiagnosticsVerboseEnabled,
                         onExportDiagnostics = ::exportDiagnosticsLog,
+                        onOpenTrafficStats = ::openTrafficStats,
                         feedbackState = feedbackState.copy(authenticated = authSignedIn),
                         onFeedbackTextChange = ::setFeedbackText,
                         onFeedbackAttachDiagnosticsChange = ::setFeedbackAttachDiagnostics,
@@ -893,6 +959,24 @@ class MainActivity : ComponentActivity() {
                         connectGlyph = connectGlyph,
                         activeFeatureText = activeFeatureText,
                         sessionStats = sessionStats,
+                        trafficMini = run {
+                            val nowSec = trafficNowSec
+                            val startSec = nowSec - 24L * 3600L
+                            val totals = TrafficBuckets.toChartBars(trafficQuarterHours, startSec, nowSec, 24)
+                            val proxySum = totals.fold(0L) { acc, t -> acc + t.proxyTotal }
+                            val bypassSum = totals.fold(0L) { acc, t -> acc + t.bypassTotal }
+                            TrafficMiniUiState(
+                                title = stringResource(R.string.traffic_mini_title),
+                                scaleText = formatBytes(totals.maxOf { it.proxyTotal + it.bypassTotal }),
+                                proxyText = formatBytes(proxySum),
+                                bypassText = formatBytes(bypassSum),
+                                emptyText = stringResource(R.string.traffic_empty),
+                                proxyLabel = stringResource(R.string.traffic_vpn_label),
+                                bypassLabel = stringResource(R.string.traffic_bypass_label),
+                                bars = totals.map { TrafficChartBar(it.proxyTotal, it.bypassTotal) },
+                            )
+                        },
+                        onTrafficClick = ::openTrafficStats,
                         appUpdateState = appUpdateState,
                         appUpdateStrings = appUpdateStrings,
                         batteryOptimizationExempt = batteryOptimizationExempt,
@@ -1076,6 +1160,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(StateSettingsVisible, settingsVisible)
+        outState.putBoolean(StateTrafficStatsVisible, trafficStatsVisible)
         outState.putString(StateSettingsPage, settingsPage.name)
         outState.putBoolean(StateSubscriptionEditorVisible, subscriptionEditorVisible)
     }
@@ -2801,6 +2886,63 @@ class MainActivity : ComponentActivity() {
         DateFormat.getDateInstance(DateFormat.SHORT, Locale.getDefault())
             .format(Date(epochSeconds * 1000L))
 
+    private fun refreshTrafficStats() {
+        val store = trafficStatsStore
+        scope.launch(Dispatchers.IO) {
+            val quarter = runCatching { store.quarterHours() }.getOrDefault(emptyList())
+            val days = runCatching { store.days() }.getOrDefault(emptyList())
+            val months = runCatching { store.months() }.getOrDefault(emptyList())
+            withContext(Dispatchers.Main) {
+                trafficQuarterHours = quarter
+                trafficDays = days
+                trafficMonths = months
+                trafficNowSec = System.currentTimeMillis() / 1000L
+            }
+        }
+    }
+
+    private fun eraseTrafficStats() {
+        val store = trafficStatsStore
+        scope.launch(Dispatchers.IO) {
+            runCatching { store.clear() }
+            refreshTrafficStats()
+        }
+    }
+
+    private fun openTrafficStats() {
+        settingsVisible = false
+        trafficStatsVisible = true
+        refreshTrafficStats()
+    }
+
+    private fun formatTrafficTime(startSec: Long, pattern: String): String =
+        java.time.Instant.ofEpochSecond(startSec)
+            .atZone(java.time.ZoneId.systemDefault())
+            .format(java.time.format.DateTimeFormatter.ofPattern(pattern, Locale.getDefault()))
+
+    private fun formatTrafficTick(startSec: Long, endSec: Long): String {
+        val span = endSec - startSec
+        return when {
+            span < 86_400L -> formatTrafficTime(startSec, "HH:mm")
+            span < 28L * 86_400L -> formatTrafficTime(startSec, "dd.MM")
+            else -> formatTrafficTime(startSec, "MM.yyyy")
+        }
+    }
+
+    private fun formatTrafficRange(startSec: Long, endSec: Long): String {
+        val span = endSec - startSec
+        return when {
+            span < 86_400L -> {
+                val day = formatTrafficTime(startSec, "dd.MM")
+                val from = formatTrafficTime(startSec, "HH:mm")
+                val to = formatTrafficTime(endSec, "HH:mm")
+                "$day, $from–$to"
+            }
+            span < 28L * 86_400L -> formatTrafficTime(startSec, "dd.MM")
+            else -> formatTrafficTime(startSec, "MM.yyyy")
+        }
+    }
+
     private fun formatBytes(bytes: Long): String {
         val abs = kotlin.math.abs(bytes.toDouble())
         return when {
@@ -2823,6 +2965,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val StateSettingsVisible = "settings_visible"
+        private const val StateTrafficStatsVisible = "traffic_stats_visible"
         private const val EndpointPingRefreshMs = 30_000L
         private const val TunnelFailureRefreshMinBackoffMs = 60_000L
         private const val NightTunnelFailureRefreshMinBackoffMs = 300_000L
