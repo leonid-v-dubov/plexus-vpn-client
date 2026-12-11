@@ -10,6 +10,8 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
 import android.os.Handler
@@ -1049,14 +1051,17 @@ class PlexusVpnService : VpnService() {
                 interfaceMtu == mtu && interfaceAddress == address
             if (settingsStore.killSwitchEnabled() && reusable) return@synchronized tunnel!!
             closeInterfaceLocked()
+            val ipv6Available = underlyingHasGlobalIpv6()
             val builder = Builder()
                 .setSession(text(R.string.app_name))
                 .setMtu(mtu)
                 .addAddress(address, prefixLength)
-                .addAddress("fd00::2", 128)
                 .addDnsServer("1.1.1.1")
                 .addRoute("0.0.0.0", 0)
-                .addRoute("::", 0)
+            if (ipv6Available) {
+                builder.addAddress("fd00::2", 128)
+                builder.addRoute("::", 0)
+            }
             applySplitTunneling(builder)
             val established = builder.establish() ?: throw IllegalStateException("vpn interface unavailable")
             tunnel = established
@@ -1068,6 +1073,38 @@ class PlexusVpnService : VpnService() {
                 null
             }
             established
+        }
+    }
+
+    /** True when the underlying physical network that will carry this tunnel's
+     *  protected sockets actually routes global IPv6. The tunnel must mirror
+     *  that capability exactly: advertising fd00::2 plus a ::/0 route on an
+     *  IPv4-only network makes browsers prefer AAAA answers and blackhole
+     *  every dual-stack bypassed destination inside xray's freedom dial,
+     *  because Chromium treats the VPN interface itself as IPv6-capable and
+     *  never falls back to IPv4 in time. Wi-Fi is preferred over cellular to
+     *  match Android's default-network ordering. */
+    private fun underlyingHasGlobalIpv6(): Boolean {
+        val manager = getSystemService(ConnectivityManager::class.java) ?: return false
+        val candidates = manager.allNetworks.mapNotNull { network ->
+            val capabilities = manager.getNetworkCapabilities(network) ?: return@mapNotNull null
+            if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return@mapNotNull null
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return@mapNotNull null
+            val preference = when {
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 0
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> 1
+                else -> 2
+            }
+            preference to manager.getLinkProperties(network)
+        }
+        val best = candidates.minByOrNull { it.first }?.second ?: return false
+        return best.linkAddresses.any { linkAddress ->
+            val address = linkAddress.address
+            address is java.net.Inet6Address &&
+                !address.isLinkLocalAddress &&
+                !address.isLoopbackAddress &&
+                !address.isMulticastAddress &&
+                (address.address[0].toInt() and 0xE0) == 0x20
         }
     }
 
