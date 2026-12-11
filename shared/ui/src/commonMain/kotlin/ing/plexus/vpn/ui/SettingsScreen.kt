@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -744,6 +745,11 @@ private fun SplitTunnelingSettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     var showPresetOverwriteWarning by remember { mutableStateOf(false) }
+    var appListMode by remember(state.splitTunnelMode) { mutableStateOf(state.splitTunnelMode) }
+    var showIncludePrepDialog by remember { mutableStateOf(false) }
+    var includeDomainEditTrigger by remember { mutableStateOf(0) }
+    val inclusionListEmpty = state.splitTunnelIncludeDomainAtoms.isNullOrEmpty() &&
+        state.splitTunnelInclusions.isEmpty()
     SettingsScaffold(
         title = strings.splitTunnelTitle,
         backContentDescription = strings.back,
@@ -777,7 +783,15 @@ private fun SplitTunnelingSettingsScreen(
                         SplitTunnelMode.Include to strings.splitTunnelModeInclude,
                     ),
                     selected = state.splitTunnelMode,
-                    onSelected = onSplitTunnelModeChange,
+                    onSelected = { mode ->
+                        if (mode == SplitTunnelMode.Include && inclusionListEmpty &&
+                            state.splitTunnelMode != SplitTunnelMode.Include
+                        ) {
+                            showIncludePrepDialog = true
+                        } else {
+                            onSplitTunnelModeChange(mode)
+                        }
+                    },
                 )
                 SettingsCaption(
                     text = if (state.splitTunnelMode == SplitTunnelMode.Include) {
@@ -883,6 +897,7 @@ private fun SplitTunnelingSettingsScreen(
                     saveText = strings.save,
                     cancelText = strings.cancel,
                     onSave = { raw -> onSplitTunnelDomainSave(SplitTunnelMode.Include, raw) },
+                    editTrigger = includeDomainEditTrigger,
                 )
                 if (state.splitTunnelIncludeDomainAtoms.isNullOrEmpty() && state.splitTunnelInclusions.isEmpty()) {
                     SettingsCaption(text = strings.splitTunnelIncludeRulesEmpty, emphasis = true)
@@ -890,7 +905,6 @@ private fun SplitTunnelingSettingsScreen(
             }
         }
         if (capabilities.perAppSplitTunneling) {
-            var appListMode by remember(state.splitTunnelMode) { mutableStateOf(state.splitTunnelMode) }
             val selectedPackages = if (appListMode == SplitTunnelMode.Include) {
                 state.splitTunnelInclusions
             } else {
@@ -924,6 +938,29 @@ private fun SplitTunnelingSettingsScreen(
                     },
                 )
             }
+        }
+        if (showIncludePrepDialog) {
+            PlexusAlertDialog(
+                onDismissRequest = { showIncludePrepDialog = false },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showIncludePrepDialog = false
+                        includeDomainEditTrigger += 1
+                    }) {
+                        Text(text = strings.splitTunnelIncludePrepDomains)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        showIncludePrepDialog = false
+                        appListMode = SplitTunnelMode.Include
+                    }) {
+                        Text(text = strings.splitTunnelIncludePrepApps)
+                    }
+                },
+                title = { Text(text = strings.splitTunnelIncludePrepTitle) },
+                text = { Text(text = strings.splitTunnelIncludePrepBody) },
+            )
         }
     }
 }
@@ -1502,10 +1539,17 @@ private fun DomainBypassRulesRow(
     saveText: String,
     cancelText: String,
     onSave: (String) -> Unit,
+    editTrigger: Int = 0,
 ) {
     val colors = plexusSemanticColors()
     var open by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
+    LaunchedEffect(editTrigger) {
+        if (editTrigger > 0) {
+            draft = atoms.joinToString("\n")
+            open = true
+        }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()

@@ -113,6 +113,10 @@
     <string name="split_tunnel_include_rules_title">Domains über das VPN</string>
     <string name="split_tunnel_include_rules_empty">Derzeit sind keine Einschluss-Domains ausgewählt.</string>
     <string name="split_tunnel_include_required">Fügen Sie mindestens eine Einschluss-Domain oder App hinzu, bevor Sie den Einschlussmodus aktivieren.</string>
+    <string name="split_tunnel_include_prep_title">Inklusion zuerst einrichten</string>
+    <string name="split_tunnel_include_prep_body">Im Inklusionsmodus verwenden nur ausgewählte Apps und Domains das VPN. Fügen Sie zuerst mindestens einen Eintrag hinzu — die Inklusionsliste lässt sich jetzt vorbereiten, ohne den Modus umzuschalten.</string>
+    <string name="split_tunnel_include_prep_domains">Domains hinzufügen</string>
+    <string name="split_tunnel_include_prep_apps">Apps auswählen</string>
     <string name="split_tunnel_sync_title">Mit Konto synchronisieren</string>
     <string name="split_tunnel_sync_description">Modus sowie App- und Domain-Listen auf Ihren angemeldeten Geräten identisch halten.</string>
     <string name="split_tunnel_sync_error">Split-Tunneling-Synchronisation ist nicht verfügbar. Prüfen Sie Verbindung und Anmeldung.</string>

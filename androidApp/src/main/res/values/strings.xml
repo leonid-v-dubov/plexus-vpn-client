@@ -113,6 +113,10 @@
     <string name="split_tunnel_include_rules_title">Domains using the VPN</string>
     <string name="split_tunnel_include_rules_empty">No inclusion domains are selected right now.</string>
     <string name="split_tunnel_include_required">Add at least one inclusion domain or app before enabling inclusion mode.</string>
+    <string name="split_tunnel_include_prep_title">Set up inclusion first</string>
+    <string name="split_tunnel_include_prep_body">Inclusion mode routes only the selected apps and domains through the VPN. Add at least one entry first — you can prepare the inclusion list right now without switching the mode.</string>
+    <string name="split_tunnel_include_prep_domains">Add domains</string>
+    <string name="split_tunnel_include_prep_apps">Select apps</string>
     <string name="split_tunnel_sync_title">Synchronize with account</string>
     <string name="split_tunnel_sync_description">Keep the mode and the application and domain lists identical on your signed-in devices.</string>
     <string name="split_tunnel_sync_error">Split tunneling synchronization is unavailable. Check the connection and sign-in state.</string>

@@ -113,6 +113,10 @@
     <string name="split_tunnel_include_rules_title">Домены через VPN</string>
     <string name="split_tunnel_include_rules_empty">Домены для включения пока не выбраны.</string>
     <string name="split_tunnel_include_required">Добавьте хотя бы один домен или приложение для включения, прежде чем включать режим включения.</string>
+    <string name="split_tunnel_include_prep_title">Сначала настройте включение</string>
+    <string name="split_tunnel_include_prep_body">В режиме включения через VPN идут только выбранные приложения и домены. Сначала добавьте хотя бы одну запись — список можно подготовить прямо сейчас, не переключая режим.</string>
+    <string name="split_tunnel_include_prep_domains">Добавить домены</string>
+    <string name="split_tunnel_include_prep_apps">Выбрать приложения</string>
     <string name="split_tunnel_sync_title">Синхронизировать с аккаунтом</string>
     <string name="split_tunnel_sync_description">Сохранять режим и списки приложений и доменов одинаковыми на ваших вошедших устройствах.</string>
     <string name="split_tunnel_sync_error">Синхронизация раздельного туннелирования недоступна. Проверьте соединение и вход в аккаунт.</string>
