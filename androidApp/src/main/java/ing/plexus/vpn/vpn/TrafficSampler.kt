@@ -6,9 +6,9 @@ import android.net.TrafficStats
 import ing.plexus.vpn.core.control.TrafficBucketTotals
 import ing.plexus.vpn.storage.TrafficStatsStore
 import org.json.JSONObject
-import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 
 /** Samples the traffic-accounting counters while the tunnel is up and folds
  * the deltas into the local bucket store. Two measurement planes feed the
@@ -81,14 +81,8 @@ class TrafficSampler(
     }
 
     private fun fetchOutboundCounters(metricsPort: Int): OutboundCounters? {
-        val url = URL("http://127.0.0.1:$metricsPort/debug/vars")
-        val connection = (url.openConnection() as HttpURLConnection).apply {
-            connectTimeout = MetricsTimeoutMs
-            readTimeout = MetricsTimeoutMs
-        }
+        val body = httpGetLoopback(metricsPort) ?: return null
         return try {
-            if (connection.responseCode != 200) return null
-            val body = connection.inputStream.bufferedReader().readText()
             val stats = JSONObject(body).optJSONObject("stats") ?: return null
             val outbound = stats.optJSONObject("outbound") ?: return null
             OutboundCounters(
@@ -97,14 +91,29 @@ class TrafficSampler(
                 directUp = outbound.counter("direct", "uplink"),
                 directDown = outbound.counter("direct", "downlink"),
             )
-        } catch (_: IOException) {
-            null
         } catch (_: org.json.JSONException) {
             null
-        } finally {
-            connection.disconnect()
         }
     }
+
+    /** Minimal HTTP/1.0 GET over a raw loopback socket. The xray metrics
+     * endpoint serves plaintext expvar on 127.0.0.1 only; a raw socket keeps
+     * the read independent of the platform cleartext policy, which otherwise
+     * silently blocks HttpURLConnection even for loopback. Nothing here ever
+     * leaves the device. Returns the response body on a 200 status, else null. */
+    private fun httpGetLoopback(metricsPort: Int): String? = runCatching {
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress(InetAddress.getByName("127.0.0.1"), metricsPort), MetricsTimeoutMs)
+            socket.soTimeout = MetricsTimeoutMs
+            val out = socket.getOutputStream()
+            out.write("GET /debug/vars HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n".toByteArray(Charsets.US_ASCII))
+            out.flush()
+            val raw = socket.getInputStream().readBytes().toString(Charsets.UTF_8)
+            val statusLine = raw.substringBefore("\r\n")
+            if (!statusLine.contains(" 200")) return@runCatching null
+            raw.substringAfter("\r\n\r\n", "").takeIf { it.isNotEmpty() }
+        }
+    }.getOrNull()
 
     private data class OutboundCounters(
         val proxyUp: Long,
