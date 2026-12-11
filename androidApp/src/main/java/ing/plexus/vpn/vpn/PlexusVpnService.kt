@@ -1150,6 +1150,9 @@ class PlexusVpnService : VpnService() {
                 !address.isLoopbackAddress &&
                 !address.isMulticastAddress &&
                 (address.address[0].toInt() and 0xE0) == 0x20
+        }
+    }
+
     /** Ephemeral loopback port for the xray metrics endpoint. The socket is
      * only probed to find a free port and released immediately; the engine
      * rebinds it for the local HTTP listener. */
