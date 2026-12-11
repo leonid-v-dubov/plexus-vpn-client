@@ -744,8 +744,16 @@ class MainActivity : ComponentActivity() {
                 ?.firstOrNull { it.id == snapshot.endpointId }
             val activeEndpointIsReserve = snapshot.phase.isTunnelActive() &&
                 activeSnapshotEndpoint?.let(TransportFailoverPolicy::isReserveTransport) == true
+            val activeIsVkturn = snapshot.phase.isTunnelActive() &&
+                TransportFailoverPolicy.isVkturnCandidateId(snapshot.endpointId)
             val activeFeatureText = listOfNotNull(
-                if (activeEndpointIsReserve) stringResource(R.string.reserve_transport_active) else null,
+                if (activeIsVkturn) {
+                    stringResource(R.string.vkturn_fallback_active)
+                } else if (activeEndpointIsReserve) {
+                    stringResource(R.string.reserve_transport_active)
+                } else {
+                    null
+                },
                 if (settingsState.splitTunnelEnabled && settingsState.splitTunnelExclusions.isNotEmpty()) {
                     stringResource(R.string.split_tunnel_active_short)
                 } else {

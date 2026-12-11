@@ -232,6 +232,7 @@
     <string name="update_permission_body">Android requires permission to install app updates. Allow it once for Plexus VPN, then return here.</string>
     <string name="update_permission_action">Open settings</string>
     <string name="reserve_transport_active">Reserve transport active</string>
+    <string name="vkturn_fallback_active">Censorship fallback channel active</string>
     <string name="registration_title">Create your account</string>
     <string name="registration_name">Display name (optional)</string>
     <string name="registration_handle">Handle (optional)</string>

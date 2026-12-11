@@ -89,6 +89,16 @@ class VkturnFailoverTest {
         assertEquals(setOf(direct.id, relay.id), primaries.map { it.id }.toSet())
     }
 
+    @Test
+    fun `vkturn candidate ids are detected for the ui notice`() {
+        val direct = endpoint("e1", EndpointRouteClass.Direct, "Finland")
+        val vkturn = TransportFailoverPolicy.vkturnCandidates(listOf(direct)).single()
+
+        assertTrue(TransportFailoverPolicy.isVkturnCandidateId(vkturn.id))
+        assertFalse(TransportFailoverPolicy.isVkturnCandidateId(direct.id))
+        assertFalse(TransportFailoverPolicy.isVkturnCandidateId(null))
+    }
+
     private fun endpoint(
         id: String,
         routeClass: EndpointRouteClass,

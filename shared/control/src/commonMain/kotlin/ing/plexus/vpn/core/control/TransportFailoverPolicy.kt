@@ -71,6 +71,13 @@ object TransportFailoverPolicy {
         return endpoints.filter { isPrimaryTransport(it) && sameExit(it, activeEndpoint) }
     }
 
+    /** Whether an endpoint id belongs to a synthetic vkturn fallback
+     * candidate. The ui needs this to surface the censorship-fallback notice:
+     * vkturn endpoints never appear in the subscription document, so a plain
+     * id lookup against the stored snapshot misses them. */
+    fun isVkturnCandidateId(endpointId: String?): Boolean =
+        endpointId != null && endpointId.endsWith(":vkturn")
+
     /** Synthetic vkturn fallback candidates: one per distinct exit in the
      * candidate list, sharing that exit's title so [sameExit] keeps them inside
      * the same-exit failover universe. The `<exit>:vkturn` id is stable across
