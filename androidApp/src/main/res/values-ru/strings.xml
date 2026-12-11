@@ -100,7 +100,6 @@
     <string name="country_preset_edit_sign_in">Войдите в аккаунт, которому принадлежит подписка, чтобы редактировать правила.</string>
     <string name="country_preset_save_success">Сохранено. Подписка сейчас обновится.</string>
     <string name="country_preset_save_error">Не удалось сохранить правила. Проверьте записи и права аккаунта.</string>
-    <string name="country_preset_rules_placeholder">*.ru&#10;avito.com</string>
     <string name="country_preset_overwrite_title">Заменить правила пресетом?</string>
     <string name="country_preset_overwrite_text">Текущий список отличается от пресета страны. При включении пресета ваши правки будут заменены.</string>
     <string name="country_preset_overwrite_confirm">Заменить</string>

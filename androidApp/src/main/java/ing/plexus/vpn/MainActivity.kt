@@ -590,7 +590,6 @@ class MainActivity : ComponentActivity() {
                 countryPresetEditSignIn = stringResource(R.string.country_preset_edit_sign_in),
                 countryPresetSaveSuccess = stringResource(R.string.country_preset_save_success),
                 countryPresetSaveError = stringResource(R.string.country_preset_save_error),
-                countryPresetRulesPlaceholder = stringResource(R.string.country_preset_rules_placeholder),
                 countryPresetOverwriteTitle = stringResource(R.string.country_preset_overwrite_title),
                 countryPresetOverwriteText = stringResource(R.string.country_preset_overwrite_text),
                 countryPresetOverwriteConfirm = stringResource(R.string.country_preset_overwrite_confirm),
@@ -1717,7 +1716,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun normalizeBypassInput(raw: String): List<String> =
-        raw.split(Regex("""[,;\s]+"""))
+        raw.lineSequence()
+            .map { it.substringBefore('#') }
+            .joinToString(" ")
+            .split(Regex("""[,;\s]+"""))
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .map(::normalizeBypassAtomInput)

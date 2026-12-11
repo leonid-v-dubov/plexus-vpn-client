@@ -100,7 +100,6 @@
     <string name="country_preset_edit_sign_in">Sign in with the account that owns this subscription to edit the rules.</string>
     <string name="country_preset_save_success">Saved. The subscription will refresh now.</string>
     <string name="country_preset_save_error">Could not save the rules. Check the entries and your account permission.</string>
-    <string name="country_preset_rules_placeholder">*.ru&#10;avito.com</string>
     <string name="country_preset_overwrite_title">Replace custom rules?</string>
     <string name="country_preset_overwrite_text">The current list differs from the country preset. Enabling the preset will overwrite your custom rules.</string>
     <string name="country_preset_overwrite_confirm">Replace</string>
