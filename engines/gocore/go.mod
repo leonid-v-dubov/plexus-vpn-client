@@ -8,6 +8,7 @@ require (
 	github.com/amnezia-vpn/amneziawg-go v1.0.4
 	github.com/leonid-v-dubov/plexus-vpn-client/engines/turnvk v0.0.0-00010101000000-000000000000
 	github.com/xtls/libxray v1.261109.0
+	golang.org/x/crypto v0.58.0
 	golang.org/x/mobile v0.0.0-20261011034528-197770444867
 )
 
@@ -56,7 +57,6 @@ require (
 	github.com/yuin/gopher-lua v1.1.2 // indirect
 	go.uber.org/atomic v1.11.0 // indirect
 	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb // indirect
-	golang.org/x/crypto v0.58.0 // indirect
 	golang.org/x/crypto/x509roots/fallback v0.0.0-20261105095718-a1058eb15227 // indirect
 	golang.org/x/exp v0.0.0-20261106192419-47ce03d25ef0 // indirect
 	golang.org/x/mod v0.42.0 // indirect
