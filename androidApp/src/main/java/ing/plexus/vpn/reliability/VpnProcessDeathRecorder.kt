@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
+import androidx.annotation.RequiresApi
 import ing.plexus.vpn.diagnostics.DiagnosticLog
 import ing.plexus.vpn.settings.VpnSettingsStore
 import org.json.JSONObject
@@ -38,10 +39,12 @@ object VpnProcessDeathRecorder {
             .commit()
     }
 
+    @RequiresApi(Build.VERSION_CODES.R)
     private fun hiddenSubReason(info: ApplicationExitInfo): Int? = runCatching {
         ApplicationExitInfo::class.java.getMethod("getSubReason").invoke(info) as? Int
     }.getOrNull()
 
+    @RequiresApi(Build.VERSION_CODES.R)
     private fun append(context: Context, info: ApplicationExitInfo) {
         val desiredConnected = VpnSettingsStore(context).vpnDesiredConnected()
         val description = info.description
