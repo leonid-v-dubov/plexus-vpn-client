@@ -1,6 +1,7 @@
 package ing.plexus.vpn.core.subscription
 
 import ing.plexus.vpn.core.domain.EndpointRouteClass
+import ing.plexus.vpn.core.domain.SplitTunnelMode
 import ing.plexus.vpn.core.domain.TransportProtocol
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -244,6 +245,69 @@ class LegacySubscriptionParserTest {
         val legacy = assertIs<SubscriptionParseResult.Success>(LegacySubscriptionParser.parseEndpoints(
             "#plexus-bypass: ru\n$realityLink\n"))
         assertNull(legacy.bypassV2, "a pre-v2 subscription carries no v2 state")
+    }
+
+    @Test
+    fun parsesTheV3SplitTunnelLine() {
+        val line = "#plexus-split-v3: v=1|mode=include|updated=1730000000000" +
+            "|excl=ru,vk.com|incl=example.com,geoip:private" +
+            "|exclapps=com.example.app|inclapps=org.foo,de.bar"
+        val success = assertIs<SubscriptionParseResult.Success>(
+            LegacySubscriptionParser.parseEndpoints("$line\n$realityLink\n"),
+        )
+        val split = success.splitTunnel!!
+        assertEquals(1, split.version)
+        assertEquals(SplitTunnelMode.Include, split.mode)
+        assertEquals(1730000000000L, split.updatedAtEpochMs)
+        assertEquals(listOf("ru", "vk.com"), split.excludeDomains)
+        assertEquals(listOf("example.com", "geoip:private"), split.includeDomains)
+        assertEquals(listOf("com.example.app"), split.excludeApps)
+        assertEquals(listOf("org.foo", "de.bar"), split.includeApps)
+    }
+
+    @Test
+    fun v3SplitTunnelPreservesAbsentAndClearedDomainStates() {
+        val absent = assertIs<SubscriptionParseResult.Success>(LegacySubscriptionParser.parseEndpoints(
+            "#plexus-split-v3: v=1|mode=exclude|updated=1730000000000\n$realityLink\n"))
+        val absentSplit = absent.splitTunnel!!
+        assertNull(absentSplit.excludeDomains, "absent excl keeps catalog semantics")
+        assertNull(absentSplit.includeDomains, "absent incl is unset")
+        assertEquals(emptyList(), absentSplit.excludeApps)
+        assertEquals(emptyList(), absentSplit.includeApps)
+
+        val cleared = assertIs<SubscriptionParseResult.Success>(LegacySubscriptionParser.parseEndpoints(
+            "#plexus-split-v3: v=1|mode=exclude|updated=1730000000000|excl=none|incl=none\n$realityLink\n"))
+        val clearedSplit = cleared.splitTunnel!!
+        assertEquals(emptyList(), clearedSplit.excludeDomains)
+        assertEquals(emptyList(), clearedSplit.includeDomains)
+    }
+
+    @Test
+    fun malformedV3SplitTunnelLinesAreDiscardedWholesale() {
+        val cases = listOf(
+            "v=2|mode=exclude|updated=1730000000000",
+            "v=1|updated=1730000000000",
+            "v=1|mode= sideways |updated=1730000000000",
+            "v=1|mode=exclude",
+            "v=1|mode=exclude|updated=0",
+            "v=1|mode=exclude|updated=1730000000000|excl=regexp:bad",
+            "v=1|mode=exclude|updated=1730000000000|inclapps=com.example-app",
+            "v=1|mode=include|updated=1730000000000",
+            "v=1|mode=include|updated=1730000000000|incl=none|inclapps=",
+        )
+        for (line in cases) {
+            val success = assertIs<SubscriptionParseResult.Success>(
+                LegacySubscriptionParser.parseEndpoints("#plexus-split-v3: $line\n$realityLink\n"),
+            )
+            assertNull(success.splitTunnel, "malformed v3 line must be discarded: $line")
+        }
+    }
+
+    @Test
+    fun v3SplitTunnelIgnoresUnknownKeysForForwardCompatibility() {
+        val success = assertIs<SubscriptionParseResult.Success>(LegacySubscriptionParser.parseEndpoints(
+            "#plexus-split-v3: v=1|mode=exclude|updated=1730000000000|future=yes\n$realityLink\n"))
+        assertEquals(SplitTunnelMode.Exclude, success.splitTunnel!!.mode)
     }
 
     @Test

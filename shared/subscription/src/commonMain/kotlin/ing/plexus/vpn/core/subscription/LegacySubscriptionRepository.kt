@@ -123,6 +123,7 @@ class LegacySubscriptionRepository(
             updateIntervalHours = SubscriptionMetadataParser.updateIntervalHours(headers),
             bypassDomains = parsed.bypassDomains,
             bypassV2 = parsed.bypassV2,
+            splitTunnel = parsed.splitTunnel,
             vkturn = parsed.vkturn,
         )
         return runCatching {

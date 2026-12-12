@@ -2,6 +2,7 @@ package ing.plexus.vpn.vpn
 
 import ing.plexus.vpn.core.control.ConnectionSnapshot
 import ing.plexus.vpn.core.domain.Endpoint
+import ing.plexus.vpn.core.domain.SplitTunnelMode
 
 /** In-process Android tunnel handoff. This is the deliberate Android
  * non-uniformity from the module architecture: unlike Windows, the privileged
@@ -9,12 +10,18 @@ import ing.plexus.vpn.core.domain.Endpoint
  * stays memory-only in this handoff and is never logged. */
 object TunnelRuntime {
     @Volatile var pendingStart: PendingTunnelStart? = null
+
+    /** The request currently owned by the service. MainActivity rewrites it
+     * through pendingStart when split-tunnel routing changes so the service's
+     * debounced rebuild does not reuse stale domain atoms. */
+    @Volatile var activeStart: PendingTunnelStart? = null
 }
 
 data class PendingTunnelStart(
     val preferredEndpointId: String,
     val endpoints: List<Endpoint>,
     val bypassDomains: List<String> = emptyList(),
+    val splitTunnelMode: SplitTunnelMode = SplitTunnelMode.Exclude,
 )
 
 data class TunnelSessionStatsBaseline(

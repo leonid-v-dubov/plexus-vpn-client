@@ -1,6 +1,7 @@
 package ing.plexus.vpn.core.config
 
 import ing.plexus.vpn.core.domain.Endpoint
+import ing.plexus.vpn.core.domain.SplitTunnelMode
 import ing.plexus.vpn.core.domain.TransportProtocol
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -19,7 +20,11 @@ import kotlinx.serialization.json.putJsonArray
 object XrayConfigCompiler {
     private val json = Json
 
-    fun clientConfig(endpoint: Endpoint, bypassDomains: List<String> = emptyList()): String {
+    fun clientConfig(
+        endpoint: Endpoint,
+        bypassDomains: List<String> = emptyList(),
+        splitTunnelMode: SplitTunnelMode = SplitTunnelMode.Exclude,
+    ): String {
         if (endpoint.server.isBlank() || endpoint.port !in 1..65535 || endpoint.uuid.isBlank()) {
             throw IllegalArgumentException("endpoint endpoint fields are incomplete")
         }
@@ -29,7 +34,11 @@ object XrayConfigCompiler {
             TransportProtocol.VlessXhttp -> xhttpOutbound(endpoint)
             else -> throw IllegalArgumentException("unsupported endpoint protocol")
         }
-        return clientConfigJson(endpoint.title, proxy, routingRules(bypassDomains))
+        return clientConfigJson(
+            endpoint.title,
+            proxy,
+            routingRules(bypassDomains, splitTunnelMode),
+        )
     }
 
     /** The vkturn unified-path variant: identical tun inbound, routing and
@@ -45,6 +54,7 @@ object XrayConfigCompiler {
         socksPort: Int,
         bypassDomains: List<String> = emptyList(),
         suppressBypass: Boolean = false,
+        splitTunnelMode: SplitTunnelMode = SplitTunnelMode.Exclude,
     ): String {
         if (socksPort !in 1..65535) {
             throw IllegalArgumentException("socks port out of range")
@@ -61,7 +71,12 @@ object XrayConfigCompiler {
                 }
             })
         }
-        val rules = routingRules(if (suppressBypass) emptyList() else bypassDomains)
+        val effectiveAtoms = if (suppressBypass && splitTunnelMode == SplitTunnelMode.Exclude) {
+            emptyList()
+        } else {
+            bypassDomains
+        }
+        val rules = routingRules(effectiveAtoms, splitTunnelMode)
         return clientConfigJson(endpoint.title, proxy, rules)
     }
 
@@ -105,6 +120,7 @@ object XrayConfigCompiler {
         clientConfigJson: String,
         tunFd: Int,
         blockedProcessUids: Set<Int> = emptySet(),
+        proxiedProcessUids: Set<Int> = emptySet(),
         metricsPort: Int? = null,
     ): String {
         val input = Json.parseToJsonElement(clientConfigJson).jsonObject
@@ -122,7 +138,7 @@ object XrayConfigCompiler {
         log["dnsLog"] = JsonPrimitive(false)
         out["log"] = JsonObject(log)
         out["inbounds"] = JsonArray(listOf(tunInbound(input)))
-        hardenAgainstForcedTunBinding(input, out, blockedProcessUids)
+        hardenAgainstForcedTunBinding(input, out, blockedProcessUids, proxiedProcessUids)
         if (metricsPort != null) injectTrafficMetrics(out, metricsPort)
         return json.encodeToString(JsonObject.serializer(), JsonObject(out))
     }
@@ -131,6 +147,7 @@ object XrayConfigCompiler {
         input: JsonObject,
         out: MutableMap<String, JsonElement>,
         blockedProcessUids: Set<Int>,
+        proxiedProcessUids: Set<Int>,
     ) {
         val outbounds = (input["outbounds"] as? JsonArray)?.toMutableList() ?: mutableListOf()
         outbounds += buildJsonObject {
@@ -155,6 +172,16 @@ object XrayConfigCompiler {
                     blockedProcessUids.sorted().forEach { uid -> add(JsonPrimitive(uid.toString())) }
                 }
                 put("outboundTag", "block")
+            })
+        }
+        if (proxiedProcessUids.isNotEmpty()) {
+            val insertionIndex = 1 + if (blockedProcessUids.isEmpty()) 0 else 1
+            rules.add(insertionIndex, buildJsonObject {
+                put("type", "field")
+                putJsonArray("process") {
+                    proxiedProcessUids.sorted().forEach { uid -> add(JsonPrimitive(uid.toString())) }
+                }
+                put("outboundTag", "proxy")
             })
         }
         routing["rules"] = JsonArray(rules)
@@ -183,8 +210,17 @@ object XrayConfigCompiler {
     /** Uses the server renderer's atom normalization: bare atoms are promoted
      * to domain: so they cover subdomains. Domain and geoip atoms stay in
      * separate rules because xray ANDs different condition fields inside one
-     * rule; malformed atoms never reach the engine config. */
-    private fun routingRules(bypassDomains: List<String>): JsonArray {
+     * rule; malformed atoms never reach the engine config. Exclusion mode keeps
+     * the historical shape — listed atoms go direct and xray's first outbound
+     * proxies everything else. Inclusion inverts both directions: listed atoms
+     * go proxy and an explicit terminal catch-all sends the rest direct.
+     * Android adds per-UID proxy rules for included applications before these
+     * rules, so app-only inclusion does not depend on xray's default outbound
+     * direction. */
+    private fun routingRules(
+        bypassDomains: List<String>,
+        mode: SplitTunnelMode,
+    ): JsonArray {
         val domains = mutableListOf<String>()
         val ips = mutableListOf<String>()
         val atomPattern = Regex("(domain:|geosite:|geoip:|full:|keyword:)?[a-z0-9*_.-]+")
@@ -194,16 +230,24 @@ object XrayConfigCompiler {
                 if (atom.startsWith("geoip:")) ips += atom else domains += if (atom.contains(':')) atom else "domain:$atom"
             }
         }
+        val listedTarget = if (mode == SplitTunnelMode.Include) "proxy" else "direct"
         val rules = mutableListOf<JsonObject>()
         if (domains.isNotEmpty()) rules += buildJsonObject {
             put("type", "field")
             put("domain", JsonArray(domains.distinct().map(::JsonPrimitive)))
-            put("outboundTag", "direct")
+            put("outboundTag", listedTarget)
         }
         if (ips.isNotEmpty()) rules += buildJsonObject {
             put("type", "field")
             put("ip", JsonArray(ips.distinct().map(::JsonPrimitive)))
-            put("outboundTag", "direct")
+            put("outboundTag", listedTarget)
+        }
+        if (mode == SplitTunnelMode.Include) {
+            rules += buildJsonObject {
+                put("type", "field")
+                put("network", "tcp,udp")
+                put("outboundTag", "direct")
+            }
         }
         return JsonArray(rules)
     }

@@ -6,6 +6,7 @@ import ing.plexus.vpn.core.api.SubscriptionTransport
 import ing.plexus.vpn.core.api.SubscriptionTransportFailureKind
 import ing.plexus.vpn.core.api.SubscriptionTransportResult
 import ing.plexus.vpn.core.domain.EndpointSelectionIds
+import ing.plexus.vpn.core.domain.SplitTunnelMode
 import ing.plexus.vpn.core.domain.SubscriptionSnapshot
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -61,6 +62,23 @@ class LegacySubscriptionRepositoryTest {
         assertEquals(46001, metadata.terminators.single().port)
         assertEquals(secret, metadata.secret)
         assertEquals(2, metadata.streams)
+    }
+
+    @Test
+    fun refreshCarriesSplitTunnelV3MetadataIntoTheSnapshot() {
+        val splitLine = "#plexus-split-v3: v=1|mode=include|updated=1730000000000" +
+            "|incl=example.com|inclapps=org.foo"
+        val transport = FakeTransport(successBody("$splitLine\n$first"))
+        val repository = repository(transport, FakeStore())
+
+        val result = repository.importSubscription(url)
+
+        assertTrue(result.success)
+        val split = result.snapshot!!.splitTunnel!!
+        assertEquals(SplitTunnelMode.Include, split.mode)
+        assertEquals(1730000000000L, split.updatedAtEpochMs)
+        assertEquals(listOf("example.com"), split.includeDomains)
+        assertEquals(listOf("org.foo"), split.includeApps)
     }
 
     @Test

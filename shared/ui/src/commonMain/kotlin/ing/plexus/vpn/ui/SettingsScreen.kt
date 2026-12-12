@@ -45,6 +45,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +59,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import ing.plexus.design.PlexusRadius
 import ing.plexus.design.PlexusTypography
+import ing.plexus.vpn.core.domain.SplitTunnelMode
 import ing.plexus.vpn.platform.PlatformCapabilities
 
 @Composable
@@ -69,18 +71,21 @@ fun SettingsScreen(
     onThemeModeChange: (PlexusThemeMode) -> Unit,
     onLanguageChange: (PlexusLanguage) -> Unit,
     onSplitTunnelEnabledChange: (Boolean) -> Unit,
-    onSplitTunnelAppToggle: (String, Boolean) -> Unit,
+    onSplitTunnelModeChange: (SplitTunnelMode) -> Unit,
+    onSplitTunnelAppToggle: (SplitTunnelMode, String, Boolean) -> Unit,
+    onSplitTunnelSyncEnabledChange: (Boolean) -> Unit,
     onCountryPresetChange: (Boolean) -> Unit,
     onDomainBypassChange: (Boolean) -> Unit,
     countryPresetAvailable: Boolean,
     domainBypassAtoms: List<String>,
+    includeDomainAtoms: List<String>,
     domainBypassEditable: Boolean,
     domainBypassSaving: Boolean,
     domainBypassSaveError: Boolean,
     domainBypassSaveSuccess: Boolean,
     domainPresetChecked: Boolean,
     domainPresetOverwriteNeeded: Boolean,
-    onDomainBypassSave: (String) -> Unit,
+    onSplitTunnelDomainSave: (SplitTunnelMode, String) -> Unit,
     onDomainPresetOverwrite: () -> Unit,
     onKillSwitchEnabledChange: (Boolean) -> Unit,
     onOpenSystemVpnSettings: () -> Unit,
@@ -142,18 +147,21 @@ fun SettingsScreen(
             capabilities = capabilities,
             onBack = { onPageChange(SettingsPage.Home) },
             onSplitTunnelEnabledChange = onSplitTunnelEnabledChange,
+            onSplitTunnelModeChange = onSplitTunnelModeChange,
             onSplitTunnelAppToggle = onSplitTunnelAppToggle,
+            onSplitTunnelSyncEnabledChange = onSplitTunnelSyncEnabledChange,
             onCountryPresetChange = onCountryPresetChange,
             onDomainBypassChange = onDomainBypassChange,
             countryPresetAvailable = countryPresetAvailable,
             domainBypassAtoms = domainBypassAtoms,
+            includeDomainAtoms = includeDomainAtoms,
             domainBypassEditable = domainBypassEditable,
             domainBypassSaving = domainBypassSaving,
             domainBypassSaveError = domainBypassSaveError,
             domainBypassSaveSuccess = domainBypassSaveSuccess,
             domainPresetChecked = domainPresetChecked,
             domainPresetOverwriteNeeded = domainPresetOverwriteNeeded,
-            onDomainBypassSave = onDomainBypassSave,
+            onSplitTunnelDomainSave = onSplitTunnelDomainSave,
             onDomainPresetOverwrite = onDomainPresetOverwrite,
             modifier = modifier,
         )
@@ -718,22 +726,30 @@ private fun SplitTunnelingSettingsScreen(
     capabilities: PlatformCapabilities,
     onBack: () -> Unit,
     onSplitTunnelEnabledChange: (Boolean) -> Unit,
-    onSplitTunnelAppToggle: (String, Boolean) -> Unit,
+    onSplitTunnelModeChange: (SplitTunnelMode) -> Unit,
+    onSplitTunnelAppToggle: (SplitTunnelMode, String, Boolean) -> Unit,
+    onSplitTunnelSyncEnabledChange: (Boolean) -> Unit,
     onCountryPresetChange: (Boolean) -> Unit,
     onDomainBypassChange: (Boolean) -> Unit,
     countryPresetAvailable: Boolean,
     domainBypassAtoms: List<String>,
+    includeDomainAtoms: List<String>,
     domainBypassEditable: Boolean,
     domainBypassSaving: Boolean,
     domainBypassSaveError: Boolean,
     domainBypassSaveSuccess: Boolean,
     domainPresetChecked: Boolean,
     domainPresetOverwriteNeeded: Boolean,
-    onDomainBypassSave: (String) -> Unit,
+    onSplitTunnelDomainSave: (SplitTunnelMode, String) -> Unit,
     onDomainPresetOverwrite: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var showPresetOverwriteWarning by remember { mutableStateOf(false) }
+    var appListMode by remember(state.splitTunnelMode) { mutableStateOf(state.splitTunnelMode) }
+    var showIncludePrepDialog by remember { mutableStateOf(false) }
+    var includeDomainEditTrigger by remember { mutableStateOf(0) }
+    val inclusionListEmpty = state.splitTunnelIncludeDomainAtoms.isNullOrEmpty() &&
+        state.splitTunnelInclusions.isEmpty()
     SettingsScaffold(
         title = strings.splitTunnelTitle,
         backContentDescription = strings.back,
@@ -759,6 +775,50 @@ private fun SplitTunnelingSettingsScreen(
             }
         }
         if (capabilities.perAppSplitTunneling) {
+            SettingsSection(title = null) {
+                SegmentedChoiceRow(
+                    label = strings.splitTunnelModeTitle,
+                    choices = listOf(
+                        SplitTunnelMode.Exclude to strings.splitTunnelModeExclude,
+                        SplitTunnelMode.Include to strings.splitTunnelModeInclude,
+                    ),
+                    selected = state.splitTunnelMode,
+                    onSelected = { mode ->
+                        if (mode == SplitTunnelMode.Include && inclusionListEmpty &&
+                            state.splitTunnelMode != SplitTunnelMode.Include
+                        ) {
+                            showIncludePrepDialog = true
+                        } else {
+                            onSplitTunnelModeChange(mode)
+                        }
+                    },
+                )
+                SettingsCaption(
+                    text = if (state.splitTunnelMode == SplitTunnelMode.Include) {
+                        strings.splitTunnelModeIncludeDescription
+                    } else {
+                        strings.splitTunnelModeExcludeDescription
+                    },
+                )
+            }
+            SettingsSection(title = null) {
+                FeatureSwitchRow(
+                    title = strings.splitTunnelSyncTitle,
+                    checked = state.splitTunnelSyncEnabled,
+                    enabled = !state.splitTunnelSyncBusy,
+                    onCheckedChange = onSplitTunnelSyncEnabledChange,
+                )
+                SettingsCaption(
+                    text = if (state.splitTunnelSyncError) {
+                        strings.splitTunnelSyncError
+                    } else {
+                        strings.splitTunnelSyncDescription
+                    },
+                    emphasis = state.splitTunnelSyncError,
+                )
+            }
+        }
+        if (capabilities.perAppSplitTunneling && state.splitTunnelMode == SplitTunnelMode.Exclude) {
             SettingsSection(title = strings.countryPresetTitle) {
                 if (countryPresetAvailable) {
                     CountryPresetRow(
@@ -795,7 +855,7 @@ private fun SplitTunnelingSettingsScreen(
                     saveErrorText = strings.countryPresetSaveError,
                     saveText = strings.save,
                     cancelText = strings.cancel,
-                    onSave = onDomainBypassSave,
+                    onSave = { raw -> onSplitTunnelDomainSave(SplitTunnelMode.Exclude, raw) },
                 )
                 if (showPresetOverwriteWarning) {
                     PlexusAlertDialog(
@@ -819,20 +879,88 @@ private fun SplitTunnelingSettingsScreen(
                 }
             }
         }
-        if (capabilities.perAppSplitTunneling && state.splitTunnelEnabled) {
+        if (capabilities.perAppSplitTunneling) {
+            SettingsSection(title = strings.splitTunnelIncludeRulesTitle) {
+                DomainBypassRulesRow(
+                    label = strings.splitTunnelIncludeRulesTitle,
+                    dialogTitle = strings.splitTunnelIncludeRulesTitle,
+                    syntaxNote = strings.countryPresetRulesSyntax,
+                    emptyText = strings.splitTunnelIncludeRulesEmpty,
+                    atoms = includeDomainAtoms,
+                    editable = true,
+                    saving = domainBypassSaving,
+                    saveError = domainBypassSaveError,
+                    saveSuccess = domainBypassSaveSuccess,
+                    signInHint = strings.countryPresetEditSignIn,
+                    saveSuccessText = strings.countryPresetSaveSuccess,
+                    saveErrorText = strings.countryPresetSaveError,
+                    saveText = strings.save,
+                    cancelText = strings.cancel,
+                    onSave = { raw -> onSplitTunnelDomainSave(SplitTunnelMode.Include, raw) },
+                    editTrigger = includeDomainEditTrigger,
+                )
+                if (state.splitTunnelIncludeDomainAtoms.isNullOrEmpty() && state.splitTunnelInclusions.isEmpty()) {
+                    SettingsCaption(text = strings.splitTunnelIncludeRulesEmpty, emphasis = true)
+                }
+            }
+        }
+        if (capabilities.perAppSplitTunneling) {
+            val selectedPackages = if (appListMode == SplitTunnelMode.Include) {
+                state.splitTunnelInclusions
+            } else {
+                state.splitTunnelExclusions
+            }
             SettingsSection(title = strings.splitTunnelAppsTitle) {
+                SegmentedChoiceRow(
+                    label = strings.splitTunnelModeTitle,
+                    choices = listOf(
+                        SplitTunnelMode.Exclude to strings.splitTunnelModeExclude,
+                        SplitTunnelMode.Include to strings.splitTunnelModeInclude,
+                    ),
+                    selected = appListMode,
+                    onSelected = { appListMode = it },
+                )
                 SettingsCaption(
-                    text = strings.splitTunnelSelectedSummary,
+                    text = if (appListMode == SplitTunnelMode.Include) {
+                        strings.splitTunnelIncludedSummary
+                    } else {
+                        strings.splitTunnelSelectedSummary
+                    },
                 )
                 SelectableAppPicker(
                     searchLabel = strings.splitTunnelSearchLabel,
                     noAppsText = strings.splitTunnelNoApps,
                     onlySelectedLabel = strings.splitTunnelOnlySelected,
                     apps = state.splitTunnelApps,
-                    selectedPackages = state.splitTunnelExclusions,
-                    onAppToggle = onSplitTunnelAppToggle,
+                    selectedPackages = selectedPackages,
+                    onAppToggle = { packageName, selected ->
+                        onSplitTunnelAppToggle(appListMode, packageName, selected)
+                    },
                 )
             }
+        }
+        if (showIncludePrepDialog) {
+            PlexusAlertDialog(
+                onDismissRequest = { showIncludePrepDialog = false },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showIncludePrepDialog = false
+                        includeDomainEditTrigger += 1
+                    }) {
+                        Text(text = strings.splitTunnelIncludePrepDomains)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        showIncludePrepDialog = false
+                        appListMode = SplitTunnelMode.Include
+                    }) {
+                        Text(text = strings.splitTunnelIncludePrepApps)
+                    }
+                },
+                title = { Text(text = strings.splitTunnelIncludePrepTitle) },
+                text = { Text(text = strings.splitTunnelIncludePrepBody) },
+            )
         }
     }
 }
@@ -1411,10 +1539,17 @@ private fun DomainBypassRulesRow(
     saveText: String,
     cancelText: String,
     onSave: (String) -> Unit,
+    editTrigger: Int = 0,
 ) {
     val colors = plexusSemanticColors()
     var open by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
+    LaunchedEffect(editTrigger) {
+        if (editTrigger > 0) {
+            draft = atoms.joinToString("\n")
+            open = true
+        }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()

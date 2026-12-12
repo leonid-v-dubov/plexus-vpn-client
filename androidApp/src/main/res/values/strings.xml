@@ -104,7 +104,26 @@
     <string name="split_tunnel_title">Split tunneling</string>
     <string name="enable_split_tunneling">Enable split tunneling</string>
     <string name="split_tunnel_apps_title">Applications</string>
-    <string name="split_tunnel_description">Selected apps bypass the VPN and use the normal network. Domain bypass rules from the subscription are applied automatically; app and domain bypasses stay active even when the kill switch is enabled.</string>
+    <string name="split_tunnel_description">Choose whether selected apps and domains bypass the VPN or are the only traffic using it. App and domain routing stays active even when the kill switch is enabled.</string>
+    <string name="split_tunnel_mode_title">Mode</string>
+    <string name="split_tunnel_mode_exclude">Exclusion</string>
+    <string name="split_tunnel_mode_include">Inclusion</string>
+    <string name="split_tunnel_mode_exclude_description">Selected apps and domains bypass the VPN; everything else uses it.</string>
+    <string name="split_tunnel_mode_include_description">Only selected apps and domains use the VPN; everything else goes directly.</string>
+    <string name="split_tunnel_include_rules_title">Domains using the VPN</string>
+    <string name="split_tunnel_include_rules_empty">No inclusion domains are selected right now.</string>
+    <string name="split_tunnel_include_required">Add at least one inclusion domain or app before enabling inclusion mode.</string>
+    <string name="split_tunnel_include_prep_title">Set up inclusion first</string>
+    <string name="split_tunnel_include_prep_body">Inclusion mode routes only the selected apps and domains through the VPN. Add at least one entry first — you can prepare the inclusion list right now without switching the mode.</string>
+    <string name="split_tunnel_include_prep_domains">Add domains</string>
+    <string name="split_tunnel_include_prep_apps">Select apps</string>
+    <string name="split_tunnel_sync_title">Synchronize with account</string>
+    <string name="split_tunnel_sync_description">Keep the mode and the application and domain lists identical on your signed-in devices.</string>
+    <string name="split_tunnel_sync_error">Split tunneling synchronization is unavailable. Check the connection and sign-in state.</string>
+    <string name="split_tunnel_sync_conflict_title">Choose split tunneling data</string>
+    <string name="split_tunnel_sync_conflict_body">This device and the account both contain split tunneling settings. Choose which copy should win; the other copy will be replaced.</string>
+    <string name="split_tunnel_sync_download">Use account copy</string>
+    <string name="split_tunnel_sync_upload">Use device copy</string>
     <string name="country_preset_title">Country presets</string>
     <string name="country_preset_current">Current country — %1$s</string>
     <string name="country_preset_unsupported">Current country — %1$s. Presets are not supported for this country yet.</string>
@@ -117,8 +136,8 @@
     <string name="country_preset_rules_syntax">Examples: *.ru, avito.com. Both forms cover the domain itself and all its subdomains.</string>
     <string name="country_preset_rules_empty">Nothing is bypassed right now — all traffic goes through the VPN.</string>
     <string name="country_preset_edit_sign_in">Sign in with the account that owns this subscription to edit the rules.</string>
-    <string name="country_preset_save_success">Saved. The subscription will refresh now.</string>
-    <string name="country_preset_save_error">Could not save the rules. Check the entries and your account permission.</string>
+    <string name="country_preset_save_success">Saved.</string>
+    <string name="country_preset_save_error">Could not save the rules. Check the entries and the connection.</string>
     <string name="country_preset_overwrite_title">Replace custom rules?</string>
     <string name="country_preset_overwrite_text">The current list differs from the country preset. Enabling the preset will overwrite your custom rules.</string>
     <string name="country_preset_overwrite_confirm">Replace</string>
@@ -130,6 +149,10 @@
     <plurals name="split_tunnel_selected_summary">
         <item quantity="one">%1$d app bypasses the VPN</item>
         <item quantity="other">%1$d apps bypass the VPN</item>
+    </plurals>
+    <plurals name="split_tunnel_included_summary">
+        <item quantity="one">%1$d app uses the VPN</item>
+        <item quantity="other">%1$d apps use the VPN</item>
     </plurals>
     <string name="kill_switch_title">Kill switch</string>
     <string name="enable_kill_switch">Enable kill switch</string>

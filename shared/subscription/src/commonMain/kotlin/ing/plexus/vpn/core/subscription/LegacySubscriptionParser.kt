@@ -3,6 +3,8 @@ package ing.plexus.vpn.core.subscription
 import ing.plexus.vpn.core.domain.BypassCatalogV2
 import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.core.domain.EndpointRouteClass
+import ing.plexus.vpn.core.domain.SplitTunnelMode
+import ing.plexus.vpn.core.domain.SplitTunnelV3
 import ing.plexus.vpn.core.domain.TransportProtocol
 import ing.plexus.vpn.core.domain.VkturnMetadata
 import ing.plexus.vpn.core.domain.VkturnTerminator
@@ -20,7 +22,9 @@ object LegacySubscriptionParser {
     private val bypassAtomPattern = Regex("(domain:|geosite:|geoip:|full:|keyword:)?[a-z0-9*_.-]+")
     private const val BypassMetadataPrefix = "#plexus-bypass:"
     private const val BypassV2MetadataPrefix = "#plexus-bypass-v2:"
+    private const val SplitTunnelV3MetadataPrefix = "#plexus-split-v3:"
     private const val VkturnMetadataPrefix = "#plexus-vkturn:"
+    private val splitTunnelAppPattern = Regex("[A-Za-z0-9_.]+")
     private val vkturnTermIdPattern = Regex("[a-z0-9-]+")
     private val vkturnIpv4Pattern = Regex("""(\d{1,3}\.){3}\d{1,3}""")
     private val vkturnHostnamePattern = Regex(
@@ -51,6 +55,9 @@ object LegacySubscriptionParser {
         val bypassV2 = lines.firstOrNull { it.startsWith(BypassV2MetadataPrefix) }
             ?.substringAfter(BypassV2MetadataPrefix)
             ?.let(::parseBypassV2)
+        val splitTunnel = lines.firstOrNull { it.startsWith(SplitTunnelV3MetadataPrefix) }
+            ?.substringAfter(SplitTunnelV3MetadataPrefix)
+            ?.let(::parseSplitTunnelV3)
         val vkturn = lines.firstOrNull { it.startsWith(VkturnMetadataPrefix) }
             ?.substringAfter(VkturnMetadataPrefix)
             ?.let(::parseVkturnMetadata)
@@ -64,6 +71,7 @@ object LegacySubscriptionParser {
             endpoints.distinctBy { it.id },
             bypassDomains,
             bypassV2,
+            splitTunnel,
             vkturn,
         )
     }
@@ -102,6 +110,86 @@ object LegacySubscriptionParser {
             }
         }
         return BypassCatalogV2(catalog, custom)
+    }
+
+    /** The `#plexus-split-v3` line is pipe-separated `k=v` pairs:
+     * `v=1|mode=exclude|updated=<epochMs>|excl=..|incl=..|exclapps=..|inclapps=..`.
+     * Unknown keys are ignored for forward compatibility and a duplicated key
+     * keeps its first occurrence, exactly like vkturn metadata. Unlike the v2
+     * catalog line the v3 line flips routing semantics, so malformed required
+     * fields or list atoms discard the whole line: falling back to v2
+     * exclusion behavior is safer than applying a partial inversion. */
+    internal fun parseSplitTunnelV3(raw: String): SplitTunnelV3? {
+        val fields = linkedMapOf<String, String>()
+        for (pair in raw.trim().split('|')) {
+            val key = pair.substringBefore('=').trim()
+            val value = pair.substringAfter('=', "").trim()
+            if (key.isNotEmpty() && key !in fields) fields[key] = value
+        }
+        if (fields["v"]?.toIntOrNull() != 1) return null
+        val mode = when (fields["mode"]) {
+            "exclude" -> SplitTunnelMode.Exclude
+            "include" -> SplitTunnelMode.Include
+            else -> return null
+        }
+        val updatedAt = fields["updated"]?.toLongOrNull()?.takeIf { it > 0L } ?: return null
+        val excludeDomains = if ("excl" in fields) {
+            parseSplitTunnelDomains(fields["excl"]) ?: return null
+        } else {
+            null
+        }
+        val includeDomains = if ("incl" in fields) {
+            parseSplitTunnelDomains(fields["incl"]) ?: return null
+        } else {
+            null
+        }
+        val excludeApps = parseSplitTunnelApps(fields["exclapps"]) ?: return null
+        val includeApps = parseSplitTunnelApps(fields["inclapps"]) ?: return null
+        if (mode == SplitTunnelMode.Include && includeDomains.isNullOrEmpty() && includeApps.isEmpty()) {
+            return null
+        }
+        return SplitTunnelV3(
+            version = 1,
+            mode = mode,
+            updatedAtEpochMs = updatedAt,
+            excludeDomains = excludeDomains,
+            includeDomains = includeDomains,
+            excludeApps = excludeApps,
+            includeApps = includeApps,
+        )
+    }
+
+    /** Null key absence is meaningful for domain lists: exclusion then keeps
+     * catalog behavior. `none` (and a present-but-empty value, which the server
+     * never emits) is the deliberately cleared list. Any malformed atom rejects
+     * the whole v3 line rather than silently narrowing an inversion. */
+    private fun parseSplitTunnelDomains(raw: String?): List<String>? {
+        if (raw == null) return null
+        if (raw == "none" || raw.isBlank()) return emptyList()
+        val out = linkedSetOf<String>()
+        for (entry in raw.split(Regex("""[,;\s]+"""))) {
+            val atom = entry.trim().removePrefix("*.").lowercase()
+            if (atom.isEmpty()) continue
+            if (atom.length > 120 || out.size >= 100 || !bypassAtomPattern.matches(atom)) return null
+            out += atom
+        }
+        return out.toList()
+    }
+
+    /** App package names are opaque strings mirrored from the account state;
+     * absent and empty both mean no apps. Validation matches the server exactly
+     * enough to reject foreign or corrupted inversion metadata wholesale. */
+    private fun parseSplitTunnelApps(raw: String?): List<String>? {
+        if (raw.isNullOrBlank()) return emptyList()
+        val out = linkedSetOf<String>()
+        for (entry in raw.split(Regex("""[,;\s]+"""))) {
+            val app = entry.trim()
+            if (app.isEmpty()) continue
+            if (app.length > 120 || out.size >= 200 || !splitTunnelAppPattern.matches(app)) return null
+            out += app
+        }
+        if (out.joinToString(",").length > 8000) return null
+        return out.toList()
     }
 
     /** The `#plexus-vkturn` line is pipe-separated `k=v` pairs:
@@ -365,6 +453,7 @@ sealed interface SubscriptionParseResult {
         val endpoints: List<Endpoint>,
         val bypassDomains: List<String> = emptyList(),
         val bypassV2: BypassCatalogV2? = null,
+        val splitTunnel: SplitTunnelV3? = null,
         val vkturn: VkturnMetadata? = null,
     ) : SubscriptionParseResult
     data class Failure(val error: SubscriptionParseError) : SubscriptionParseResult

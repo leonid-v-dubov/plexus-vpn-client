@@ -1,5 +1,7 @@
 package ing.plexus.vpn.auth
 
+import ing.plexus.vpn.core.domain.SplitTunnelMode
+import ing.plexus.vpn.core.domain.SplitTunnelV3
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -75,6 +77,29 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
     }
 
     data class VpnConfig(val id: Long, val proto: String, val label: String, val bypassDomains: String?)
+
+    /** Account split-tunnel state as exposed by the owner API. Domain nulls
+     * preserve the unset/catalog distinction; app lists have no such
+     * distinction and therefore always materialize as lists. */
+    data class SplitTunnelAccountState(
+        val mode: SplitTunnelMode,
+        val excludeDomains: List<String>?,
+        val includeDomains: List<String>?,
+        val excludeApps: List<String>,
+        val includeApps: List<String>,
+        val syncEnabled: Boolean,
+        val updatedAtEpochMs: Long,
+    ) {
+        fun asV3(): SplitTunnelV3 = SplitTunnelV3(
+            version = 1,
+            mode = mode,
+            updatedAtEpochMs = updatedAtEpochMs,
+            excludeDomains = excludeDomains,
+            includeDomains = includeDomains,
+            excludeApps = excludeApps,
+            includeApps = includeApps,
+        )
+    }
 
     sealed interface FeedbackResult {
         data object Success : FeedbackResult
@@ -193,6 +218,61 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
         val body = JSONObject().put("bypassDomains", domains).toString()
         val response = requestDetailed("PATCH", "/vpn/configs/$id", body, csrf = true) ?: return false
         return response.code in 200..299
+    }
+
+    /** Reads the account-owned split tunneling state. Null means transport or
+     * authentication trouble rather than the implicit default: callers must not
+     * overwrite local state on an ambiguous read. */
+    fun splitTunnel(): SplitTunnelAccountState? {
+        ensureBearer()
+        val body = request("GET", "/vpn/split-tunnel", null, csrf = false) ?: return null
+        return parseSplitTunnelState(body)
+    }
+
+    /** Whole-state account write. The server owns the resulting updatedAt
+     * timestamp, so callers must persist the returned revision rather than
+     * assuming their local edit time won the last-write-wins comparison. */
+    fun writeSplitTunnel(state: SplitTunnelV3, syncEnabled: Boolean): SplitTunnelAccountState? {
+        ensureBearer()
+        csrf()
+        val body = JSONObject()
+            .put("mode", state.mode.name.lowercase())
+            .put("excludeDomains", state.excludeDomains?.joinToString(",") ?: JSONObject.NULL)
+            .put("includeDomains", state.includeDomains?.joinToString(",") ?: JSONObject.NULL)
+            .put("excludeApps", state.excludeApps.joinToString(","))
+            .put("includeApps", state.includeApps.joinToString(","))
+            .put("syncEnabled", syncEnabled)
+            .toString()
+        val response = requestDetailed("PUT", "/vpn/split-tunnel", body, csrf = true) ?: return null
+        return response.body?.let(::parseSplitTunnelState)
+    }
+
+    private fun parseSplitTunnelState(body: String): SplitTunnelAccountState? = runCatching {
+        val json = JSONObject(body)
+        val mode = when (json.optString("mode")) {
+            "exclude" -> SplitTunnelMode.Exclude
+            "include" -> SplitTunnelMode.Include
+            else -> return null
+        }
+        SplitTunnelAccountState(
+            mode = mode,
+            excludeDomains = splitTunnelDomainList(json, "excludeDomains"),
+            includeDomains = splitTunnelDomainList(json, "includeDomains"),
+            excludeApps = splitTunnelAppList(json, "excludeApps"),
+            includeApps = splitTunnelAppList(json, "includeApps"),
+            syncEnabled = json.optBoolean("syncEnabled", false),
+            updatedAtEpochMs = json.optLong("updatedAt", 0L),
+        )
+    }.getOrNull()
+
+    private fun splitTunnelDomainList(json: JSONObject, key: String): List<String>? {
+        if (!json.has(key) || json.isNull(key)) return null
+        return json.optString(key).split(',').map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    private fun splitTunnelAppList(json: JSONObject, key: String): List<String> {
+        if (!json.has(key) || json.isNull(key)) return emptyList()
+        return json.optString(key).split(',').map { it.trim() }.filter { it.isNotEmpty() }
     }
 
     /** Sends user-initiated feedback through the VPN-namespaced core row. The
