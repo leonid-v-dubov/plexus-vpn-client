@@ -27,14 +27,18 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
@@ -141,6 +145,9 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.ui.unit.dp
+import kotlin.math.pow
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -1131,29 +1138,33 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 if (showPauseDialog) {
-                    val pauseOptions = listOf(
-                        15L * 60_000L to resources.getQuantityString(R.plurals.pause_minutes, 15, 15),
-                        30L * 60_000L to resources.getQuantityString(R.plurals.pause_minutes, 30, 30),
-                        60L * 60_000L to resources.getQuantityString(R.plurals.pause_hours, 1, 1),
-                        8L * 3_600_000L to resources.getQuantityString(R.plurals.pause_hours, 8, 8),
-                    )
+                    var pauseFraction by remember { mutableFloatStateOf(0.5f) }
+                    val pauseMinutes = (5.0 * 96.0.pow(pauseFraction.toDouble())).roundToInt().coerceIn(5, 480)
                     PlexusAlertDialog(
                         onDismissRequest = { showPauseDialog = false },
                         title = { Text(stringResource(R.string.pause_vpn_title)) },
                         text = {
                             Column {
                                 Text(stringResource(R.string.pause_vpn_body))
-                                pauseOptions.forEach { (durationMs, label) ->
-                                    TextButton(onClick = {
-                                        showPauseDialog = false
-                                        pauseTunnel(System.currentTimeMillis() + durationMs)
-                                    }) {
-                                        Text(label)
-                                    }
-                                }
+                                Text(
+                                    text = formatPauseDuration(pauseMinutes),
+                                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                                )
+                                Slider(
+                                    value = pauseFraction,
+                                    onValueChange = { pauseFraction = it },
+                                    valueRange = 0f..1f,
+                                )
                             }
                         },
-                        confirmButton = {},
+                        confirmButton = {
+                            TextButton(onClick = {
+                                showPauseDialog = false
+                                pauseTunnel(System.currentTimeMillis() + pauseMinutes * 60_000L)
+                            }) {
+                                Text(stringResource(R.string.pause))
+                            }
+                        },
                         dismissButton = {
                             TextButton(onClick = { showPauseDialog = false }) {
                                 Text(stringResource(R.string.cancel))
@@ -3291,6 +3302,17 @@ class MainActivity : ComponentActivity() {
     private fun formatDateEpochSeconds(epochSeconds: Long): String =
         DateFormat.getDateInstance(DateFormat.SHORT, Locale.getDefault())
             .format(Date(epochSeconds * 1000L))
+
+    private fun formatPauseDuration(minutes: Int): String {
+        val hours = minutes / 60
+        val rest = minutes % 60
+        return when {
+            hours <= 0 -> resources.getQuantityString(R.plurals.pause_minutes, rest, rest)
+            rest == 0 -> resources.getQuantityString(R.plurals.pause_hours, hours, hours)
+            else -> resources.getQuantityString(R.plurals.pause_hours, hours, hours) + " " +
+                resources.getQuantityString(R.plurals.pause_minutes, rest, rest)
+        }
+    }
 
     private fun formatTimeOfDay(epochMs: Long): String =
         DateFormat.getTimeInstance(DateFormat.SHORT, Locale.getDefault())
