@@ -54,6 +54,8 @@ import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
 import ing.plexus.vpn.net.DirectRuReachabilityProber
 import ing.plexus.vpn.net.PrimaryTransportProber
 import ing.plexus.vpn.net.protectTcpSocketBeforeConnect
+import ing.plexus.vpn.reliability.TunnelStartRestorer
+import ing.plexus.vpn.reliability.VpnReliabilityController
 import ing.plexus.vpn.settings.VpnSettingsStore
 import ing.plexus.vpn.storage.EncryptedSubscriptionStore
 import ing.plexus.vpn.storage.InstallationIdentityStore
@@ -123,6 +125,7 @@ class PlexusVpnService : VpnService() {
     private var endpointId: String? = null
     @Volatile private var generation = 0
     private var activeRequest: PendingTunnelStart? = null
+    private var ephemeralTunnel = false
     private var activeNetworkKey = "unknown"
     private var lastMonitorTrafficBytes = -1L
     private var connectedEndpoint: Endpoint? = null
@@ -165,13 +168,24 @@ class PlexusVpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ActionStop -> stopTunnel()
-            else -> startTunnel()
+            ActionStop -> {
+                if (intent.getBooleanExtra(ExtraMarkDesiredOff, true)) {
+                    VpnReliabilityController.markUserDisconnected(applicationContext)
+                }
+                stopTunnel()
+            }
+            else -> startTunnel(
+                ephemeral = intent?.getBooleanExtra(ExtraEphemeralTunnel, false) == true,
+            )
         }
-        return START_NOT_STICKY
+        // Explicit stops call stopSelf, so stickiness only covers process death:
+        // stock Android may then recreate the service with a null intent, while
+        // the JobScheduler watchdog remains the cross-OEM fallback.
+        return START_STICKY
     }
 
     override fun onRevoke() {
+        VpnReliabilityController.markUserDisconnected(applicationContext)
         val revokeGeneration = generation
         mainHandler.post {
             if (revokeGeneration != generation) return@post
@@ -202,11 +216,17 @@ class PlexusVpnService : VpnService() {
         super.onDestroy()
     }
 
-    private fun startTunnel() {
+    private fun startTunnel(ephemeral: Boolean? = null) {
+        ephemeral?.let { ephemeralTunnel = it }
         mainHandler.removeCallbacks(splitTunnelRestartRunnable)
         val pending = TunnelRuntime.pendingStart
         if (pending != null) TunnelRuntime.pendingStart = null
-        val request = pending ?: activeRequest
+        val request = pending ?: activeRequest ?:
+            if (settingsStore.vpnDesiredConnected() && settingsStore.vpnSessionWasConnected()) {
+                TunnelStartRestorer.pendingStart(applicationContext)
+            } else {
+                null
+            }
         if (request == null) {
             stateMachine.failed(endpointId, TunnelErrorCodes.MissingClientConfig)
             publishState()
@@ -237,6 +257,7 @@ class PlexusVpnService : VpnService() {
             if (startGeneration != generation) return@launch
             when (result) {
                 is ConnectRunResult.Success -> {
+                    if (!ephemeralTunnel) VpnReliabilityController.markConnected(applicationContext)
                     connectedEndpoint = result.endpoint
                     endpointId = result.endpoint.id
                     stateMachine.connected(
@@ -839,6 +860,7 @@ class PlexusVpnService : VpnService() {
         stateMachine.failed(endpoint?.id, errorCode, title, result.failureClass, detail)
         TunnelStateBus.publishSessionStatsBaseline(null)
         publishState()
+        VpnReliabilityController.markConnectFailure(applicationContext)
         if (!preserveBlackhole) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -852,6 +874,7 @@ class PlexusVpnService : VpnService() {
         stateMachine.failed(endpointId, TunnelErrorCodes.NoEndpoints)
         TunnelStateBus.publishSessionStatsBaseline(null)
         publishState()
+        VpnReliabilityController.markConnectFailure(applicationContext)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -1313,6 +1336,8 @@ class PlexusVpnService : VpnService() {
 
         const val ActionStart = "ing.plexus.vpn.action.START"
         const val ActionStop = "ing.plexus.vpn.action.STOP"
+        const val ExtraMarkDesiredOff = "ing.plexus.vpn.extra.MARK_DESIRED_OFF"
+        const val ExtraEphemeralTunnel = "ing.plexus.vpn.extra.EPHEMERAL_TUNNEL"
         private const val NotificationId = 42
         private const val NotificationChannelId = "vpn-status"
         private const val ProofLogTag = "PlexusVpnProof"
