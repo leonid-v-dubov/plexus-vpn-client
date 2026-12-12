@@ -34,9 +34,11 @@ ready for the desktop workstreams.
   Terms consent; sign-in via Google Credential Manager or email/password.
   Sessions persist as sliding bearer tokens that renew on use, so active
   users are never logged out by a fixed expiry wall.
-- **Self-hosted updates** — the `full` flavor polls a signed-size+SHA-256
+- **Self-hosted updates** — the `full` flavor polls a size+SHA-256-verified
   manifest on the first-party hosts and installs exact ABI artifacts through
-  the system installer; the `play` flavor carries no update machinery at all.
+  the system installer, staged inside the app-private sandbox so verified
+  bytes cannot be substituted before the installer reads them; the `play`
+  flavor carries no update machinery at all.
 
 ## Modules
 
