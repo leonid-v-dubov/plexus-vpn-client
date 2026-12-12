@@ -9,6 +9,7 @@ package turnvkmobile
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/leonid-v-dubov/plexus-vpn-client/engines/turnvk/internal/client"
+	"github.com/leonid-v-dubov/plexus-vpn-client/engines/turnvk/internal/wire"
 )
 
 // SocketProtector excludes a socket from the VPN interface, typically via
@@ -48,6 +50,14 @@ type ShimConfig struct {
 	Username   string `json:"user"`
 	Password   string `json:"pass"`
 	Secret     string `json:"secret"`
+	// Kid is the protocol-v2 key locator as 16 lowercase hex chars (8 bytes),
+	// empty selects the legacy v1 measurement-harness hello.
+	Kid string `json:"kid"`
+	// CertFP pins the terminator media certificate: SHA-256 of the leaf DER
+	// as lowercase hex, exactly as the subscription metadata publishes it.
+	// Empty keeps the measurement harness unpinned; production configs built
+	// from v2 subscription metadata always carry it.
+	CertFP     string `json:"certfp"`
 	Peer       string `json:"peer"`
 	Streams    int    `json:"streams"`
 	UseTLS     bool   `json:"turn_tls"`
@@ -88,6 +98,22 @@ func Start(configJSON string, protector SocketProtector, credentials CredentialS
 	if cfg.Secret == "" || cfg.Peer == "" {
 		return nil, errors.New("shim config requires secret and peer")
 	}
+	var kid [wire.KidSize]byte
+	if cfg.Kid != "" {
+		raw, err := hex.DecodeString(cfg.Kid)
+		if err != nil || len(raw) != wire.KidSize {
+			return nil, fmt.Errorf("kid must be %d lowercase hex chars", wire.KidSize*2)
+		}
+		copy(kid[:], raw)
+	}
+	var certFP []byte
+	if cfg.CertFP != "" {
+		raw, err := hex.DecodeString(cfg.CertFP)
+		if err != nil || len(raw) != 32 {
+			return nil, errors.New("certfp must be 64 lowercase hex chars (SHA-256)")
+		}
+		certFP = raw
+	}
 	if !directUDP && cfg.TURNServer == "" {
 		return nil, errors.New("shim config requires turn for the turn carrier")
 	}
@@ -110,6 +136,8 @@ func Start(configJSON string, protector SocketProtector, credentials CredentialS
 		Username:       cfg.Username,
 		Password:       cfg.Password,
 		Secret:         cfg.Secret,
+		Kid:            kid,
+		CertFP:         certFP,
 		ServerAddr:     serverAddr,
 		ListenAddr:     &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)},
 		StreamCount:    cfg.Streams,

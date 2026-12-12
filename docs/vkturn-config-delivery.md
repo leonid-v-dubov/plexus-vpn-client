@@ -111,25 +111,60 @@ The plaintext subscription document gains one metadata comment line before
 the links, in the existing `#plexus-bypass-v2` style:
 
 ```
-#plexus-vkturn: v=1|term=msk1:198.51.100.23:46001|secret=<base64>|streams=2
+#plexus-vkturn: v=2|term=msk1:198.51.100.23:46001@<certfp-hex>|kid=<16hex>|usec=<base64>|streams=2
 ```
 
-- `term` entries are `<id>:<host>:<port>`; several are comma-separated. Each
-  terminator forwards to its upstream server-side; clients pick by policy.
-- `secret` is the shared terminator secret. It is not a new attack surface:
-  the document already carries full working VPN credentials, and the
-  terminator only forwards to our own VPN ingress. Possession of the secret
-  without a valid VK TURN credential and AWG peer yields nothing.
+- `term` entries are `<id>:<host>:<port>@<certfp>`; several are
+  comma-separated. Each terminator forwards to its upstream server-side;
+  clients pick by policy. `certfp` is the SHA-256 of that terminator's
+  stable media certificate (DER, lowercase hex) — the client pins it during
+  the media handshake, so a relay-path attacker cannot terminate the session
+  even while holding a leaked user secret.
+- `kid`/`usec` replace the v1 fleet-wide `secret` — see D8 below. A leaked
+  document now compromises exactly its own owner.
 - Third-party clients ignore `#` lines by construction, so the metadata is
   served unconditionally — no UA negotiation.
 - The line is absent when the fleet has no terminator configured, which
   cleanly disables the feature client-side.
+- v=1 lines are hard-rejected by v2 parsers: the fleet-secret shape must
+  never be enabled again. The cutover is hard because the only v1 consumers
+  were pre-release dogfood builds.
 
-Rotation: the terminator authenticates each session by HMAC proof bound to
-the DTLS exporter; verifying a hello costs one HMAC per candidate secret, so
-multi-secret support (overlap window during rotation, or even per-user
-secrets later) is a terminator-local change requiring no protocol or client
-change. Fleet-wide single secret is the initial deployment shape.
+### D8 — per-user terminator secrets derived from a fleet master key (protocol v2, supersedes the v1 fleet secret)
+
+The v1 design shipped one fleet-wide shared secret in every subscription:
+any single leaked document authorized transport-layer session establishment
+(and termination) for the entire fleet. v2 replaces it with a derivation
+chain:
+
+- `master` — one fleet master key (32 random bytes), provisioned to the
+  subscription renderer (mind) and to every terminator. It never appears in
+  any subscription document.
+- `kid = HMAC-SHA256(master, "turnvk-kid-v1"  ‖ subscription-token)[:8]` —
+  the key locator, hex-encoded in the line. Stable per subscription token,
+  so resetting the token re-keys the user.
+- `usecret = HMAC-SHA256(master, "turnvk-usec-v1" ‖ kid)` — the per-user
+  secret the client proves with, base64-encoded in the line.
+
+The terminator holds only the master key: a v2 hello carries the kid in the
+clear, the terminator re-derives the user secret locally and verifies the
+HMAC proof exactly as before — no per-user state is ever synchronized to the
+fleet. Derivation is one-way, so a leaked document yields nothing about
+other users or the master key.
+
+Cryptographic authentication of the terminator itself no longer depends on
+any shared secret at all: the provisioned stable media certificate is pinned
+by fingerprint (`certfp`), so the media session cannot be terminated by a
+replayed or MITM'd endpoint lacking the certificate private key. The
+symmetric HELLO/ACK proofs remain as the client-authorization layer
+(anti-abuse) and session binding.
+
+Rotation: subscription-token rotation re-keys one user; master-key rotation
+re-keys the fleet (a deliberate ops event, terminators and the renderer
+updated together). Certificate rotation invalidates published fingerprints
+and therefore rides a subscription refresh cycle. Legacy v1 acceptance on
+the terminator is a transition-only configuration and is removed once the
+fleet speaks v2.
 
 ### D7 — harvested TURN credentials stay client-side
 
@@ -155,13 +190,17 @@ hint later (`turntransport=tls` etc.); v1 clients use their own policy.
   `EncryptedSubscriptionStore` on the device.
 - No endpoint, token, key or secret values in logs or diagnostics — client
   and server log peer ids / device ids / lengths only.
-- The terminator secret in the subscription document is bearer material
-  exactly like the vless UUIDs beside it; document handling rules
-  (`no-store`, encrypted storage, no log) already cover it.
+- The per-user terminator secret in the subscription document is bearer
+  material exactly like the vless UUIDs beside it; document handling rules
+  (`no-store`, encrypted storage, no log) already cover it. Unlike the v1
+  fleet secret, its blast radius is exactly one subscription.
+- The fleet master key never appears in any document or client artifact: it
+  lives only in the renderer environment and the terminator secret files.
 
 ## Out of scope here
 
 - Terminator production hardening/systemd/secret rotation runbook (P6).
 - `amneziawg-go` watchdog on the edge (P6).
 - `PlexusVpnService` runtime integration (P5), failover evidence wiring (P5).
-- Multi-secret terminator support (backward-compatible later change).
+- Terminator-side per-user revocation beyond ban/token-rotation (a kid
+  denylist is an optional later ops feature).
