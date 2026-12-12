@@ -238,6 +238,20 @@ do not erode those boundaries inside this repository.
 - `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` is declared in the full flavor
   only; the play flavor relies on the settings-list fallback, like the
   self-update permission split.
+- Desired-state restore is service/background-owned, not activity-owned: the
+  explicit connect path synchronously persists `vpn_desired_connected`, while
+  explicit stop/revoke/profile deletion clears it. Only a desired-state session
+  that previously reached a verified tunnel is eligible for automatic restore;
+  a first attempt that never connected must not retry silently behind an error
+  screen. Speed-test measurement tunnels are ephemeral and must never set that
+  user intent. `PlexusVpnService` is sticky for stock-Android process restart,
+  `TunnelStartRestorer` rebuilds the memory-only start handoff from the encrypted
+  subscription, and JobScheduler plus `BOOT_COMPLETED` are the cross-OEM fallback.
+  Restore jobs perform no keepalive polling themselves; they only evaluate local
+  durable intent and start the foreground service, with exponential backoff after
+  restore-connect failures. Process-death forensics use `ApplicationExitInfo` on
+  API 30+ and store only platform process metadata — never endpoint ids, hosts,
+  subscription material, network names or credentials.
 
 ## Session statistics
 
