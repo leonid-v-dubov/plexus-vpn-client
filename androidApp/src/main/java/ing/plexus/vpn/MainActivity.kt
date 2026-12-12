@@ -24,9 +24,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
@@ -96,6 +99,7 @@ import ing.plexus.vpn.ui.PauseSliderField
 import ing.plexus.vpn.ui.PauseSliderScale
 import ing.plexus.vpn.ui.PauseValuePill
 import ing.plexus.vpn.ui.PlexusAlertDialog
+import ing.plexus.vpn.vkturnharvest.VkTurnHarvesterProviders
 import ing.plexus.vpn.ui.ConnectScreenStrings
 import ing.plexus.vpn.ui.EntrySplashOverlay
 import ing.plexus.vpn.ui.CountryBypassPresets
@@ -219,6 +223,10 @@ class MainActivity : ComponentActivity() {
     private var showVpnDisclosure by mutableStateOf(false)
     private var showPauseDialog by mutableStateOf(false)
     private var pausedUntilEpochMs by mutableLongStateOf(0L)
+    private var experimentalRevealed by mutableStateOf(false)
+    private var vkturnOptIn by mutableStateOf(false)
+    private var showVkturnConsent by mutableStateOf(false)
+    private var vkturnConsentChecked by mutableStateOf(false)
     private var appUpdateDialogVisible by mutableStateOf(false)
     private var networkCountryIso by mutableStateOf<String?>(null)
     private var speedTestStates by mutableStateOf<Map<String, SpeedTestRowState>>(emptyMap())
@@ -339,6 +347,8 @@ class MainActivity : ComponentActivity() {
         }
         snapshot = TunnelStateBus.lastSnapshot ?: ConnectionSnapshot()
         pausedUntilEpochMs = settingsStore.vpnPauseUntil()
+        experimentalRevealed = settingsStore.experimentalRevealed()
+        vkturnOptIn = settingsStore.vkturnOptInEnabled()
         VpnReliabilityController.evaluate(applicationContext, "activity-start")
         sessionStatsBaseline = TunnelStateBus.sessionStatsBaseline
         updateSessionStats()
@@ -766,6 +776,10 @@ class MainActivity : ComponentActivity() {
                 accountTitle = stringResource(R.string.settings_account),
                 deleteAccountTitle = stringResource(R.string.delete_account),
                 deleteAccountSummary = stringResource(R.string.delete_account_summary),
+                experimentalTitle = stringResource(R.string.experimental_title),
+                experimentalCaption = stringResource(R.string.experimental_caption),
+                vkturnTitle = stringResource(R.string.vkturn_transport_title),
+                vkturnSummary = stringResource(R.string.vkturn_transport_summary),
                 signOutTitle = stringResource(R.string.sign_out),
                 signOutSummary = stringResource(R.string.sign_out_summary),
                 diagnosticsTitle = stringResource(R.string.settings_diagnostics),
@@ -1044,6 +1058,10 @@ class MainActivity : ComponentActivity() {
                         },
                         versionText = "Plexus VPN " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")",
                         onVersionClick = ::checkForAppUpdateManually,
+                        vkturnOptInVisible = VkTurnHarvesterProviders.present && experimentalRevealed,
+                        vkturnOptInChecked = vkturnOptIn,
+                        onVkturnOptInClick = ::onVkturnOptInClick,
+                        onVersionLongClick = ::onVersionLongClick,
                     )
                 } else {
                     MainConnectScreen(
@@ -1168,6 +1186,47 @@ class MainActivity : ComponentActivity() {
                         dismissButton = {
                             TextButton(onClick = ::dismissVpnDisclosure) {
                                 Text(stringResource(R.string.vpn_disclosure_not_now))
+                            }
+                        },
+                    )
+                }
+                if (showVkturnConsent) {
+                    PlexusAlertDialog(
+                        onDismissRequest = { showVkturnConsent = false },
+                        title = { Text(stringResource(R.string.vkturn_consent_title)) },
+                        text = {
+                            Column {
+                                Text(stringResource(R.string.vkturn_consent_body))
+                                Row(
+                                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { vkturnConsentChecked = !vkturnConsentChecked }
+                                        .padding(top = 8.dp),
+                                ) {
+                                    androidx.compose.material3.Checkbox(
+                                        checked = vkturnConsentChecked,
+                                        onCheckedChange = { vkturnConsentChecked = it },
+                                    )
+                                    Text(stringResource(R.string.vkturn_consent_checkbox))
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            Button(
+                                enabled = vkturnConsentChecked,
+                                onClick = {
+                                    vkturnOptIn = true
+                                    settingsStore.setVkturnOptInEnabled(true)
+                                    showVkturnConsent = false
+                                },
+                            ) {
+                                Text(stringResource(R.string.vkturn_enable))
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showVkturnConsent = false }) {
+                                Text(stringResource(R.string.cancel))
                             }
                         },
                     )
@@ -3204,6 +3263,27 @@ class MainActivity : ComponentActivity() {
                     beginVpnConsent()
                 }
             }
+        }
+    }
+
+    /** Long-press on the settings version row reveals/hides the experimental
+     *  section. The vkturn row itself only exists when the private harvester
+     *  artifact is compiled into this build (VkTurnHarvesterProviders.present),
+     *  so release builds never surface it at all. */
+    private fun onVersionLongClick() {
+        experimentalRevealed = !experimentalRevealed
+        settingsStore.setExperimentalRevealed(experimentalRevealed)
+    }
+
+    /** Switching the opt-in off is immediate; switching it on always goes
+     *  through the explicit risk-consent dialog first. */
+    private fun onVkturnOptInClick() {
+        if (vkturnOptIn) {
+            vkturnOptIn = false
+            settingsStore.setVkturnOptInEnabled(false)
+        } else {
+            vkturnConsentChecked = false
+            showVkturnConsent = true
         }
     }
 

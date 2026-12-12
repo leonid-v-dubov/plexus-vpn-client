@@ -177,6 +177,10 @@ data class SettingsScreenStrings(
     val feedbackErrorRateLimited: String,
     val feedbackSignInRequired: String,
     val feedbackSignInAction: String,
+    val experimentalTitle: String,
+    val experimentalCaption: String,
+    val vkturnTitle: String,
+    val vkturnSummary: String,
     val enabled: String,
     val disabled: String,
 )

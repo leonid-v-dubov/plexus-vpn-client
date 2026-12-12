@@ -378,6 +378,22 @@ class VpnSettingsStore(context: Context) {
             .apply()
     }
 
+    /** Hidden opt-in for the vkturn relay transport: off by default, only
+     *  meaningful on builds that carry the private harvester artifact. */
+    fun vkturnOptInEnabled(): Boolean = preferences.getBoolean(KeyVkturnOptIn, false)
+
+    fun setVkturnOptInEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KeyVkturnOptIn, enabled).apply()
+    }
+
+    /** Whether the experimental settings section has been revealed
+     *  (long-press on the version row). */
+    fun experimentalRevealed(): Boolean = preferences.getBoolean(KeyExperimentalRevealed, false)
+
+    fun setExperimentalRevealed(revealed: Boolean) {
+        preferences.edit().putBoolean(KeyExperimentalRevealed, revealed).apply()
+    }
+
     companion object {
         private const val PreferencesName = "vpn_settings"
         private const val KeyThemeMode = "theme_mode"
@@ -404,6 +420,8 @@ class VpnSettingsStore(context: Context) {
         private const val KeyVpnSessionWasConnected = "vpn_session_was_connected"
         private const val KeyVpnPauseUntil = "vpn_pause_until"
         private const val KeyAutomaticSubscriptionRefreshAttemptAt = "automatic_subscription_refresh_attempt_at"
+        private const val KeyVkturnOptIn = "vkturn_opt_in"
+        private const val KeyExperimentalRevealed = "experimental_revealed"
         private const val KeyNightSaverEnabled = "night_saver_enabled"
         private const val KeyNightSaverStartMinute = "night_saver_start_minute"
         private const val KeyNightSaverEndMinute = "night_saver_end_minute"

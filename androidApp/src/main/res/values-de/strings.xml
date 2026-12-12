@@ -392,4 +392,12 @@
     <string name="settings_support_diagnostics">Support &amp; Diagnose</string>
     <string name="sign_out_confirm_title">Abmelden?</string>
     <string name="sign_out_confirm_body">VPN-Profil und Anmeldesitzung werden von diesem Gerät entfernt.</string>
+    <string name="experimental_title">Experimentell</string>
+    <string name="experimental_caption">Verborgene Funktionen in der Prüfung — keine Stabilitätsgarantie.</string>
+    <string name="vkturn_transport_title">VK-Relay-Reserve-Transport</string>
+    <string name="vkturn_transport_summary">Leitet Tunnelverkehr über fremde VK-Server weiter, wenn aktiv.</string>
+    <string name="vkturn_consent_title">VK-Relay-Transport aktivieren?</string>
+    <string name="vkturn_consent_body">Dieser Transport leitet VPN-Verkehr über TURN-Server von VK/mail.ru weiter. Der Relay-Betreiber sieht Verbindungsmetadaten: Ihre IP, die IP des Tunnelservers, Volumen und Zeitpunkte — niemals Inhalte, die Ende-zu-Ende verschlüsselt bleiben. Er nutzt einen inoffiziellen API-Zugang, der jederzeit ausfallen kann und die Nutzungsbedingungen des Betreibers verletzen kann. Ein Reservepfad für stark eingeschränkte Netze, kein Haupttransport.</string>
+    <string name="vkturn_consent_checkbox">Ich verstehe und akzeptiere diese Risiken</string>
+    <string name="vkturn_enable">Aktivieren</string>
 </resources>
