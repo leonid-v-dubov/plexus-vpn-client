@@ -230,7 +230,9 @@ do not erode those boundaries inside this repository.
 - The background-operation row mirrors the battery-optimization exemption
   state (`PowerManager.isIgnoringBatteryOptimizations`, refreshed in
   `onResume`) and opens the Reliability settings page. That page explains
-  why exemption keeps the tunnel alive overnight, offers the system
+  why exemption keeps the tunnel alive overnight and why Android 12+ background
+  restoration depends on it (battery exemption is the stock-Android exception
+  that permits relaunching the VPN foreground service from a job), offers the system
   exemption dialog through `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`
   with a fallback to the battery-optimization settings list, and deep-links
   `Settings.ACTION_VPN_SETTINGS` for the manual always-on VPN toggle (there
