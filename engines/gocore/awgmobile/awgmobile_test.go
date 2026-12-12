@@ -62,3 +62,16 @@ func TestUAPIConfigConvertsKeysAndObfuscation(t *testing.T) {
 		t.Error("expected an error for malformed keys")
 	}
 }
+
+// TestSelfTestAcceptsCIDRAddress pins the minted device-state shape: the
+// address arrives as "ip/prefix" exactly like the production tunnel config,
+// so the selftest must not reject it at parse time.
+func TestSelfTestAcceptsCIDRAddress(t *testing.T) {
+	cfg := `{"private_key":"7dT3zMJpCnSy8qZzwP+FjOjGktAkGwokkr5Uog7oXPA=",` +
+		`"address":"10.9.9.4/32","server_pub":"l6rE6nnJiwflEVL3Z7pta85HHwDAf6MSVUihP5Z5SFI=",` +
+		`"endpoint":"127.0.0.1:19305"}`
+	report := SelfTest(cfg, "127.0.0.1", 300)
+	if strings.Contains(report, "tunnel address") {
+		t.Fatalf("cidr-shaped minted address rejected: %s", report)
+	}
+}
