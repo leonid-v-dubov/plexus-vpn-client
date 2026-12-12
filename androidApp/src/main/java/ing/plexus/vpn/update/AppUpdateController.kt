@@ -344,20 +344,23 @@ class AppUpdateController(private val context: Context) {
      * substitute it before the installer reads. */
     fun stageVerifiedDownload(file: File, sha256: String, sizeBytes: Long): File? {
         val staged = stagedInstallFile()
+        val partial = File(staged.parentFile ?: return null, StagedApkName + PartialSuffix)
         staged.parentFile?.let { parent ->
             if (!parent.exists() && !parent.mkdirs()) return null
         }
+        partial.delete()
         val copied = runCatching {
             file.inputStream().buffered().use { input ->
-                staged.outputStream().buffered().use { output -> input.copyTo(output) }
+                partial.outputStream().buffered().use { output -> input.copyTo(output) }
             }
         }.isSuccess
-        if (!copied) {
-            staged.delete()
+        if (!copied || !verifyDownload(partial, sha256, sizeBytes)) {
+            partial.delete()
             return null
         }
-        if (!verifyDownload(staged, sha256, sizeBytes)) {
-            staged.delete()
+        staged.delete()
+        if (!partial.renameTo(staged)) {
+            partial.delete()
             return null
         }
         file.delete()
@@ -372,7 +375,10 @@ class AppUpdateController(private val context: Context) {
     private fun stagedInstallFile(): File = File(File(context.filesDir, StagedInstallDir), StagedApkName)
 
     private fun deleteStagedInstall() {
-        runCatching { stagedInstallFile().delete() }
+        runCatching {
+            stagedInstallFile().delete()
+            File(stagedInstallFile().parentFile, StagedApkName + PartialSuffix).delete()
+        }
     }
 
     fun clearStoredDownload() {
@@ -478,6 +484,7 @@ class AppUpdateController(private val context: Context) {
         private const val UpdateProviderSuffix = ".updates.provider"
         private const val StagedInstallDir = "install"
         private const val StagedApkName = "update.apk"
+        private const val PartialSuffix = ".partial"
         private const val MaxManifestBytes = 64 * 1024
         private const val DefaultDownloadBaseUrl = "https://api.plexus.ing$DownloadsPath"
         private val UpdateHosts = listOf("https://api.plexus.ing", "https://ru.api.plexus.ing")

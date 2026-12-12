@@ -2928,9 +2928,10 @@ class MainActivity : ComponentActivity() {
             totalBytes = stored.sizeBytes,
         )
         val verified = withContext(Dispatchers.IO) {
-            updateController.targetFile(stored.fileName)?.let { file ->
-                updateController.stageVerifiedDownload(file, stored.sha256, stored.sizeBytes)
-            } != null
+            updateController.stagedInstall() != null ||
+                updateController.targetFile(stored.fileName)?.let { file ->
+                    updateController.stageVerifiedDownload(file, stored.sha256, stored.sizeBytes)
+                } != null
         }
         if (verified) {
             appUpdateState = AppUpdateUiState(
