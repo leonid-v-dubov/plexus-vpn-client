@@ -1,0 +1,217 @@
+# DNS filtering
+
+Status: Android MVP design and implementation contract. DNS filtering is a
+local, default-on client feature in the direct-distribution `full` flavor. It
+is not a server-side filtering policy and it is not an antivirus product. The
+user can disable it or add local exceptions, but no setup step is required.
+
+Distribution boundary: the feature is available only in the direct-distribution
+`full` flavor. Google Play's Device and Network Abuse policy prohibits apps
+that block or interfere with another app displaying ads, so the `play` flavor
+must not expose the controls, enforce migrated local preferences or bundle the
+filter artifact. A threat-only Play variant is a separate future policy/product
+decision, not part of this MVP.
+
+## Goals and non-goals
+
+The feature blocks resolution of known advertising/tracking and malicious
+domains for applications whose traffic enters the Android VPN interface. It is
+intended to reduce unwanted third-party requests and common malware/phishing
+infrastructure without moving DNS trust to a third-party filtering resolver.
+
+It does not:
+
+- inspect TLS or application payloads;
+- remove ads served from the same domain as the wanted service (YouTube,
+  Instagram and most in-app feed ads therefore remain);
+- catch applications that use their own encrypted DNS resolver or hard-code
+  resolver IP behavior outside system DNS;
+- protect traffic of applications excluded from the VPN at Android level;
+- replace browser isolation, patching or malware scanning.
+
+The UI must state these limits honestly. In particular, "blocked" means a DNS
+answer was refused at the client resolver layer, not that the destination was
+proved malicious in the current connection context.
+
+## Runtime architecture
+
+The implementation uses stock xray-core mechanisms; no custom xray patch and
+no separate DNS daemon are required.
+
+1. Android continues to advertise the existing VPN DNS addresses. Applications
+   therefore keep sending plaintext UDP/TCP DNS into the TUN interface.
+2. When filtering is enabled, xray receives a root `dns` configuration whose
+   upstream resolvers are the existing Cloudflare resolvers. Those internal
+   queries carry the dedicated inbound tag `dns-vpn`.
+3. The routing table sends `inboundTag: dns-vpn` to the `proxy` outbound. This
+   rule is required in both split-tunnel modes: internal resolver traffic must
+   stay inside the selected tunnel even when inclusion mode otherwise ends in
+   a direct catch-all.
+4. A second routing rule sends all TUN `tcp,udp` traffic with destination port
+   53 to the `dns-filter` outbound. The rule is deliberately separate from the
+   internal-resolver rule.
+5. `dns-filter` evaluates its rules in order:
+   1. user allowlist domains: `direct`;
+   2. `ext:plexus-filter.dat:ADTRACK`, when the category is enabled:
+      `return` with RCODE 3 (NXDOMAIN);
+   3. `ext:plexus-filter.dat:THREAT`, when the category is enabled:
+      `return` with RCODE 3 (NXDOMAIN);
+   4. A/AAAA (`qType` 1 and 28): `hijack` into the xray internal DNS client;
+   5. every other query: `direct`.
+6. `direct` in the DNS outbound rewrites the upstream destination to
+   `1.1.1.1:53` and has `streamSettings.sockopt.dialerProxy: proxy`. This is a
+   leak invariant, not an optimization: forwarded non-A/AAAA and allowlisted
+   queries must be chained through the already selected proxy handler rather
+   than dialed on the physical network.
+7. `hijack` resolves through the internal client. Because that client's
+   queries are tagged `dns-vpn` and routed to `proxy`, resolution remains in
+   the tunnel for both vless transports and the vkturn loopback-socks path.
+
+NXDOMAIN is deliberate. Dropping blocked queries causes application retry
+storms, while REFUSED can encourage resolver failover. NXDOMAIN is false in a
+strict DNS-semantics sense, but it is the least surprising failure signal for
+client applications and is already widely used by DNS filtering products.
+
+## Routing-order invariant
+
+`androidTunConfig` prepends the forced-TUN ownership rules before the base
+client rules. The effective order must remain:
+
+1. `INVALID_UID` (`-1`) blackhole;
+2. night-saver blocked application UID blackhole, when active;
+3. `inboundTag: dns-vpn -> proxy`;
+4. `network: tcp,udp` + `port: 53 -> dns-filter`;
+5. inclusion-mode proxied application UID rule, when present;
+6. split-tunnel domain/ip rules;
+7. inclusion-mode terminal `tcp,udp -> direct` catch-all, when present.
+
+Do not move the DNS interception rule behind the inclusion UID rule, behind
+bypass rules or behind the terminal direct rule: non-blocked DNS still exits
+through `proxy`, so interception does not change the intended route, while
+putting the UID rule first would let inclusion-mode applications bypass the
+filter entirely. Do not move interception in front of the two blackhole rules;
+that would weaken the forced-TUN/night-saver boundary. The internal-resolver
+rule must stay immediately before the port-53 rule because those upstream
+queries themselves target port 53.
+
+## Filter artifact
+
+`plexus-filter.dat` is a standard xray geosite protobuf file with exactly two
+Plexus-owned category codes:
+
+- `ADTRACK` — advertising, tracking and telemetry domains;
+- `THREAT` — malware, phishing, scam and unwanted-software domains.
+
+The APK carries `plexus-filter.datgz` plus a small line-oriented manifest in
+`androidApp/src/full/assets/dns-filter/`. The suffix is deliberately not `.gz`:
+AAPT silently decompresses `.gz` assets and strips that extension while
+packaging, which would remove the exact compressed bytes whose hash the manifest
+authenticates. At tunnel start the app verifies the
+manifest hash, decompresses the asset into private storage, structurally
+validates the protobuf and required non-empty categories, and only then passes
+the asset directory to xray through `xray.location.asset`. Extraction uses a
+temporary file and same-directory rename; a missing, corrupt, truncated or
+semantically invalid artifact disables filtering for that connect attempt and
+the tunnel continues without it. Filtering must fail open for connectivity,
+never crash or prevent the VPN from starting.
+
+The bundled artifact is the MVP distribution channel. It updates with client
+releases. A later first-party artifact endpoint should add signed manifests,
+incremental/conditional download and rollback; xray's built-in geodata
+downloader is useful evidence for the hot-reload design but is not sufficient
+as the production update contract by itself.
+
+### Current sources
+
+The build tool is `scripts/build_dns_filter.py`. It downloads pinned-at-build
+inputs and emits a deterministic gzip payload plus hashes and attribution:
+
+- Loyalsoldier `v2ray-rules-dat` `geosite.dat`, extracting
+  `CATEGORY-ADS-ALL` into `ADTRACK` (upstream license: GPL-3.0);
+- ShadowWhisperer BlockLists `Lists/Malware` and `Lists/Scam` at a resolved
+  commit, merged into `THREAT` (upstream license: Unlicense).
+
+The application itself is GPL-3.0-only. Attribution must stay bundled in
+`NOTICE.txt` and the exact source versions/hashes must stay in the generated
+manifest/provenance data. Do not replace these inputs with a license-incompatible
+or unattributed list.
+
+To update the artifact deliberately, run `python scripts/build_dns_filter.py`
+and review the new manifest/hashes as part of the client change. To reproduce
+the currently bundled inputs, pass the manifest's versions explicitly:
+`--adtrack-release-tag <adTrackSourceVersion>` and
+`--shadowwhisperer-commit <threatSourceVersion>`. Unpinned runs intentionally
+track the current upstream inputs and are therefore update operations, not
+reproducibility checks. `python -m unittest scripts.test_build_dns_filter`
+covers the encoder/parser and normalization contract.
+
+Artifact entries preserve the upstream xray semantics: `Domain` entries cover
+their subdomains, while `Full` entries remain exact-host matches. The user
+allowlist always uses parent-domain behavior and is evaluated before block
+categories.
+
+## Settings ownership
+
+The MVP is device-local only:
+
+- master enable, defaulting on in `full` Android builds so filtering works
+  without a settings visit while an explicit off choice persists as the local
+  opt-out;
+- ads/trackers category enable, defaulting on;
+- security-threat category enable, defaulting on;
+- user allowlist.
+
+These values are not part of split-tunnel account synchronization and must not
+be encoded into existing subscription metadata. Account synchronization, if
+wanted later, is a separate settings model and server contract.
+
+Changing any filtering value restarts an active tunnel through the existing
+debounced settings restart path. There are no per-domain logs and no blocked
+query counters in the MVP: even aggregate counters can become a sensitive
+usage signal and are not required for the first release.
+
+## Split tunneling and transport interactions
+
+- Exclusion-mode application bypass is handled by Android before TUN. A fully
+  excluded application's DNS never enters xray and is not filtered.
+- Inclusion-mode app capture remains a union with domain inclusion. DNS
+  filtering does not widen the set of applications entering the tunnel, but it
+  does apply to port-53 traffic of included applications before their broader
+  proxy UID rule.
+- Domain bypass/inclusion still depends on SNI/Host sniffing. DNS filtering is
+  different: it acts at the resolution step and therefore also affects
+  connections that would otherwise arrive as bare IPs.
+- vkturn keeps xray in charge of TUN. The `proxy` outbound is the loopback
+  socks hop into the AmneziaWG netstack, so the same DNS rules apply, but UDP
+  forwarding through that path is a mandatory dynamic test.
+- Night-saver blocked UIDs are evaluated before DNS interception, so blocked
+  applications must not receive filtered or proxied DNS service.
+- Android Private DNS is outside system plaintext DNS and can bypass this
+  feature. This is a limitation to document, not something the VPN should
+  attack or break.
+
+## Dynamic verification gate
+
+Before release, prove at minimum:
+
+1. no plaintext DNS leaves the physical network when A/AAAA, allowlisted and
+   non-A/AAAA queries are made through vless reality/xhttp;
+2. the same proof on a vkturn carrier, or an explicit documented carrier
+   limitation;
+3. Exclude and Include split modes, including the terminal direct catch-all;
+4. night-saver blocked applications remain blackholed;
+5. hard-coded resolver IPs still get intercepted at port 53;
+6. `A`, `AAAA`, `HTTPS/SVCB`, `TXT` and at least one less common query type;
+7. RU bypass services still resolve and connect (bank/government/payment
+   smoke set);
+8. missing/corrupt artifact starts the tunnel unfiltered;
+9. startup latency, retained memory and battery cost on a physical phone with
+   the full bundled list;
+10. hot settings changes restart the tunnel once and do not flap;
+11. distribution: the `full` build enables filtering without a settings visit
+    unless the user explicitly opted out, while the `play` build has no
+    DNS-filter row, does not enforce a migrated enabled preference and does not
+    package `assets/dns-filter/`.
+
+Static compiler tests are necessary but not sufficient for items involving
+`dialerProxy`, UDP forwarding and Android owner-UID resolution.

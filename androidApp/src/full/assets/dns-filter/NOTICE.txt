@@ -1,0 +1,21 @@
+Plexus VPN DNS filter data
+
+Generated: 2026-12-12T12:29:15Z
+
+ADTRACK is extracted from the CATEGORY-ADS-ALL category of
+Loyalsoldier/v2ray-rules-dat (202612112204), licensed GPL-3.0:
+https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612112204/geosite.dat
+Source SHA-256: 593c8b7bc379ca8eebf068fb5b2abebe18a5e5e5283ab118e1a077e77d05f6b0
+CATEGORY-ADS-ALL itself aggregates advertising/tracking domain intelligence from
+EasyList/EasyListChina, the AdGuard DNS filter, Peter Lowe's adservers list,
+Dan Pollock's hosts file and Loyalsoldier additions/removals. Rights in those
+upstream materials remain with their respective authors.
+
+THREAT combines ShadowWhisperer BlockLists Lists/Malware and Lists/Scam at
+commit 3bfcbd4c573f3f1703b296d1ccb3b321cb23d0bf (2026-12-11T07:57:33Z), licensed under the Unlicense:
+https://github.com/ShadowWhisperer/BlockLists
+Combined source SHA-256: 1a9c21372b60dd9ff7d8827473cc2a35308d53f2db8987326b0ea768f87fdb01
+
+The data is distributed as part of the GPL-3.0-only Plexus VPN client. Upstream
+list licenses and upstream attribution are retained here; Plexus does not claim
+authorship of the underlying domain intelligence.

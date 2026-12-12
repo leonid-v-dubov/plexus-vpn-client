@@ -16,6 +16,8 @@ local.properties
 Thumbs.db
 *.log
 *.tmp
+__pycache__/
+*.pyc
 
 # Secrets and proof-only runtime material
 *.pem

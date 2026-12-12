@@ -53,4 +53,32 @@ class VpnSettingsStoreTest {
         store.setVpnPauseUntil(null)
         assertEquals(0L, store.vpnPauseUntil())
     }
+    @Test
+    fun `dns filtering defaults on with both categories enabled`() {
+        val config = store.dnsFilterConfig()
+
+        assertTrue(config.enabled)
+        assertTrue(store.load().dnsFilterEnabled)
+        assertTrue(config.blockAdsTrackers)
+        assertTrue(config.blockThreats)
+        assertTrue(config.allowlist.isEmpty())
+    }
+
+    @Test
+    fun `dns filtering opt out and settings persist`() {
+        store.setDnsFilterEnabled(false)
+        store.setDnsFilterAdsTrackersEnabled(false)
+        store.setDnsFilterThreatsEnabled(true)
+        store.setDnsFilterAllowlist(listOf("example.com", "api.example.org"))
+
+        val loaded = store.load()
+        val config = store.dnsFilterConfig()
+        assertFalse(loaded.dnsFilterEnabled)
+        assertFalse(config.enabled)
+        assertFalse(loaded.dnsFilterAdsTrackersEnabled)
+        assertTrue(loaded.dnsFilterThreatsEnabled)
+        assertEquals(listOf("example.com", "api.example.org"), loaded.dnsFilterAllowlist)
+        assertEquals(loaded.dnsFilterAllowlist, config.allowlist)
+    }
+
 }

@@ -1,5 +1,6 @@
 package ing.plexus.vpn.core.config
 
+import ing.plexus.vpn.core.domain.DnsFilterConfig
 import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.core.domain.SplitTunnelMode
 import ing.plexus.vpn.core.domain.TransportProtocol
@@ -24,6 +25,7 @@ object XrayConfigCompiler {
         endpoint: Endpoint,
         bypassDomains: List<String> = emptyList(),
         splitTunnelMode: SplitTunnelMode = SplitTunnelMode.Exclude,
+        dnsFilter: DnsFilterConfig = DnsFilterConfig(),
     ): String {
         if (endpoint.server.isBlank() || endpoint.port !in 1..65535 || endpoint.uuid.isBlank()) {
             throw IllegalArgumentException("endpoint endpoint fields are incomplete")
@@ -37,7 +39,8 @@ object XrayConfigCompiler {
         return clientConfigJson(
             endpoint.title,
             proxy,
-            routingRules(bypassDomains, splitTunnelMode),
+            routingRules(bypassDomains, splitTunnelMode, dnsFilter),
+            dnsFilter,
         )
     }
 
@@ -55,6 +58,7 @@ object XrayConfigCompiler {
         bypassDomains: List<String> = emptyList(),
         suppressBypass: Boolean = false,
         splitTunnelMode: SplitTunnelMode = SplitTunnelMode.Exclude,
+        dnsFilter: DnsFilterConfig = DnsFilterConfig(),
     ): String {
         if (socksPort !in 1..65535) {
             throw IllegalArgumentException("socks port out of range")
@@ -76,16 +80,31 @@ object XrayConfigCompiler {
         } else {
             bypassDomains
         }
-        val rules = routingRules(effectiveAtoms, splitTunnelMode)
-        return clientConfigJson(endpoint.title, proxy, rules)
+        val rules = routingRules(effectiveAtoms, splitTunnelMode, dnsFilter)
+        return clientConfigJson(endpoint.title, proxy, rules, dnsFilter)
     }
 
-    private fun clientConfigJson(remarks: String, proxy: JsonObject, rules: JsonArray): String {
+    private fun clientConfigJson(
+        remarks: String,
+        proxy: JsonObject,
+        rules: JsonArray,
+        dnsFilter: DnsFilterConfig,
+    ): String {
         val config = buildJsonObject {
             put("remarks", remarks)
             put("log", buildJsonObject {
                 put("loglevel", "warning")
             })
+            if (dnsFilter.enabled) {
+                put("dns", buildJsonObject {
+                    put("tag", "dns-vpn")
+                    put("queryStrategy", "UseIP")
+                    putJsonArray("servers") {
+                        add(JsonPrimitive("1.1.1.1"))
+                        add(JsonPrimitive("1.0.0.1"))
+                    }
+                })
+            }
             putJsonArray("inbounds") {
                 add(buildJsonObject {
                     put("listen", "127.0.0.1")
@@ -103,6 +122,7 @@ object XrayConfigCompiler {
             }
             putJsonArray("outbounds") {
                 add(proxy)
+                if (dnsFilter.enabled) add(dnsFilterOutbound(dnsFilter))
                 add(buildJsonObject {
                     put("protocol", "freedom")
                     put("tag", "direct")
@@ -122,6 +142,7 @@ object XrayConfigCompiler {
         blockedProcessUids: Set<Int> = emptySet(),
         proxiedProcessUids: Set<Int> = emptySet(),
         metricsPort: Int? = null,
+        dnsFilterAssetDir: String? = null,
     ): String {
         val input = Json.parseToJsonElement(clientConfigJson).jsonObject
         val out = input.toMutableMap()
@@ -129,6 +150,9 @@ object XrayConfigCompiler {
         val env = existingEnv?.toMutableMap() ?: mutableMapOf()
         env.remove("XRAY_TUN_FD")
         env["xray.tun.fd"] = JsonPrimitive(tunFd.toString())
+        if (!dnsFilterAssetDir.isNullOrBlank()) {
+            env["xray.location.asset"] = JsonPrimitive(dnsFilterAssetDir)
+        }
         out["env"] = JsonObject(env)
         val existingLog = input["log"] as? JsonObject
         val log = existingLog?.toMutableMap() ?: mutableMapOf()
@@ -158,6 +182,7 @@ object XrayConfigCompiler {
 
         val routing = (input["routing"] as? JsonObject)?.toMutableMap() ?: mutableMapOf()
         val rules = (routing["rules"] as? JsonArray)?.toMutableList() ?: mutableListOf()
+        val dnsInterceptionRuleCount = if (hasDnsInterceptionRulePair(rules)) 2 else 0
         rules.add(0, buildJsonObject {
             put("type", "field")
             putJsonArray("process") {
@@ -175,8 +200,8 @@ object XrayConfigCompiler {
             })
         }
         if (proxiedProcessUids.isNotEmpty()) {
-            val insertionIndex = 1 + if (blockedProcessUids.isEmpty()) 0 else 1
-            rules.add(insertionIndex, buildJsonObject {
+            val securityRuleCount = 1 + if (blockedProcessUids.isEmpty()) 0 else 1
+            rules.add(securityRuleCount + dnsInterceptionRuleCount, buildJsonObject {
                 put("type", "field")
                 putJsonArray("process") {
                     proxiedProcessUids.sorted().forEach { uid -> add(JsonPrimitive(uid.toString())) }
@@ -186,6 +211,17 @@ object XrayConfigCompiler {
         }
         routing["rules"] = JsonArray(rules)
         out["routing"] = JsonObject(routing)
+    }
+
+    private fun hasDnsInterceptionRulePair(rules: List<JsonElement>): Boolean {
+        val resolverRule = rules.getOrNull(0) as? JsonObject ?: return false
+        val port53Rule = rules.getOrNull(1) as? JsonObject ?: return false
+        val resolverTag = (resolverRule["outboundTag"] as? JsonPrimitive)?.content
+        val resolverInboundTags = resolverRule["inboundTag"] as? JsonArray
+        val port53Tag = (port53Rule["outboundTag"] as? JsonPrimitive)?.content
+        val port = (port53Rule["port"] as? JsonPrimitive)?.content
+        return resolverTag == "proxy" && port53Tag == "dns-filter" && port == "53" &&
+            resolverInboundTags?.any { (it as? JsonPrimitive)?.content == "dns-vpn" } == true
     }
 
     /** Loopback-only xray metrics endpoint plus outbound byte counters. The
@@ -207,6 +243,67 @@ object XrayConfigCompiler {
         }
     }
 
+    private fun dnsFilterOutbound(dnsFilter: DnsFilterConfig): JsonObject {
+        val rules = mutableListOf<JsonObject>()
+        val allowlist = dnsFilter.allowlist.mapNotNull(::normalizeDnsFilterAllowlistDomain).distinct()
+        if (allowlist.isNotEmpty()) {
+            rules += buildJsonObject {
+                put("action", "direct")
+                put("domain", JsonArray(allowlist.map(::JsonPrimitive)))
+            }
+        }
+        if (dnsFilter.blockAdsTrackers) {
+            rules += dnsFilterBlockRule("ext:plexus-filter.dat:ADTRACK")
+        }
+        if (dnsFilter.blockThreats) {
+            rules += dnsFilterBlockRule("ext:plexus-filter.dat:THREAT")
+        }
+        rules += buildJsonObject {
+            put("action", "hijack")
+            put("qType", "1,28")
+        }
+        rules += buildJsonObject {
+            put("action", "direct")
+        }
+        return buildJsonObject {
+            put("protocol", "dns")
+            put("tag", "dns-filter")
+            put("settings", buildJsonObject {
+                put("rewriteAddress", "1.1.1.1")
+                put("rewritePort", 53)
+                put("rules", JsonArray(rules))
+            })
+            put("streamSettings", buildJsonObject {
+                put("sockopt", buildJsonObject {
+                    put("dialerProxy", "proxy")
+                })
+            })
+        }
+    }
+
+    private fun isAsciiLetterOrDigit(character: Char): Boolean =
+        character in 'a'..'z' || character in '0'..'9'
+
+    private fun dnsFilterBlockRule(domain: String): JsonObject = buildJsonObject {
+        put("action", "return")
+        put("rCode", 3)
+        put("domain", JsonArray(listOf(JsonPrimitive(domain))))
+    }
+
+    /** User allowlist entries are plain parent domains, not xray routing-rule
+     * syntax. Explicitly prefixing with domain: keeps substring semantics out
+     * of user input and gives subdomains the expected exception. */
+    private fun normalizeDnsFilterAllowlistDomain(raw: String): String? {
+        val atom = raw.trim().removePrefix("*.").removeSuffix(".").lowercase()
+        if (atom.isEmpty() || atom.length > 253) return null
+        val valid = atom.split('.').all { label ->
+            label.isNotEmpty() && label.length <= 63 &&
+                isAsciiLetterOrDigit(label.first()) && isAsciiLetterOrDigit(label.last()) &&
+                label.all { character -> isAsciiLetterOrDigit(character) || character == '-' }
+        }
+        return if (valid) "domain:$atom" else null
+    }
+
     /** Uses the server renderer's atom normalization: bare atoms are promoted
      * to domain: so they cover subdomains. Domain and geoip atoms stay in
      * separate rules because xray ANDs different condition fields inside one
@@ -220,6 +317,7 @@ object XrayConfigCompiler {
     private fun routingRules(
         bypassDomains: List<String>,
         mode: SplitTunnelMode,
+        dnsFilter: DnsFilterConfig = DnsFilterConfig(),
     ): JsonArray {
         val domains = mutableListOf<String>()
         val ips = mutableListOf<String>()
@@ -232,6 +330,19 @@ object XrayConfigCompiler {
         }
         val listedTarget = if (mode == SplitTunnelMode.Include) "proxy" else "direct"
         val rules = mutableListOf<JsonObject>()
+        if (dnsFilter.enabled) {
+            rules += buildJsonObject {
+                put("type", "field")
+                put("inboundTag", JsonArray(listOf(JsonPrimitive("dns-vpn"))))
+                put("outboundTag", "proxy")
+            }
+            rules += buildJsonObject {
+                put("type", "field")
+                put("network", "tcp,udp")
+                put("port", "53")
+                put("outboundTag", "dns-filter")
+            }
+        }
         if (domains.isNotEmpty()) rules += buildJsonObject {
             put("type", "field")
             put("domain", JsonArray(domains.distinct().map(::JsonPrimitive)))
