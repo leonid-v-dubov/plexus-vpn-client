@@ -248,6 +248,14 @@ do not erode those boundaries inside this repository.
   connect time the only network dependency is a fresh harvested VK TURN
   credential plus a lazy mint fallback. vkturn control-plane traffic (mint,
   harvest) is bound to the underlying physical network, never to the tunnel.
+  The credential harvester itself is NOT in this repo: the implementation
+  (VK Teams/OK Calls API chain, WebView fallback, third-party client keys)
+  lives in the private `plexus-vpn-vkturn` repo and is compiled in only via
+  `-Pplexus.vkturnAar=<path-to-aar>` on dogfood builds. The app keeps only
+  the benign seam (`vkturnharvest/VkTurn*` API types, credential store/cache)
+  and resolves `vkturnharvest.impl.VkTurnHarvesterProviderImpl` by reflection
+  exactly like `GocoreRuntime`; builds without the artifact keep a working
+  `@directudp` carrier and fail `@turn` connects cleanly.
 - Android per-app exclusion is not a complete TUN boundary by itself: excluded
   apps and other Android users can explicitly bind sockets to the visible TUN
   interface. The xray Android config therefore registers connection-owner
