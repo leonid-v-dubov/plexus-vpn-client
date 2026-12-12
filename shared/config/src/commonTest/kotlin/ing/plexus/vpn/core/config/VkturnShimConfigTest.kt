@@ -15,29 +15,29 @@ class VkturnShimConfigTest {
     fun `prefers plain udp turn urls`() {
         val target = VkturnShimConfig.selectTurnTarget(
             listOf(
-                "turn:10.0.0.1:19302?transport=tcp",
-                "turn:10.0.0.2:19302",
+                "turn:91.231.135.91:19302?transport=tcp",
+                "turn:91.231.135.146:19302",
             ),
         )
-        assertEquals(VkturnShimConfig.TurnTarget(server = "10.0.0.2:19302"), target)
+        assertEquals(VkturnShimConfig.TurnTarget(server = "91.231.135.146:19302"), target)
     }
 
     @Test
     fun `falls back to tcp transport when no udp url exists`() {
         val target = VkturnShimConfig.selectTurnTarget(
-            listOf("turns:relay.example:443", "turn:10.0.0.1:19302?transport=tcp"),
+            listOf("turns:193.203.43.33:443", "turn:91.231.135.91:19302?transport=tcp"),
         )
         assertEquals(
-            VkturnShimConfig.TurnTarget(server = "10.0.0.1:19302", useTcp = true),
+            VkturnShimConfig.TurnTarget(server = "91.231.135.91:19302", useTcp = true),
             target,
         )
     }
 
     @Test
     fun `turns urls select tls with sni`() {
-        val target = VkturnShimConfig.selectTurnTarget(listOf("turns:relay.example:443"))
+        val target = VkturnShimConfig.selectTurnTarget(listOf("turns:193.203.43.33:443"))
         assertEquals(
-            VkturnShimConfig.TurnTarget(server = "relay.example:443", useTls = true, sni = "relay.example"),
+            VkturnShimConfig.TurnTarget(server = "193.203.43.33:443", useTls = true, sni = "193.203.43.33"),
             target,
         )
     }
@@ -48,6 +48,43 @@ class VkturnShimConfigTest {
         assertNull(VkturnShimConfig.selectTurnTarget(emptyList()))
         assertNull(VkturnShimConfig.selectTurnTarget(listOf("turn:host:notaport")))
         assertNull(VkturnShimConfig.selectTurnTarget(listOf("turn:host:99999")))
+    }
+
+    @Test
+    fun `rejects relays outside vk operated space`() {
+        // attacker-controlled relay: plausible shape, foreign network
+        assertNull(VkturnShimConfig.selectTurnTarget(listOf("turn:203.0.113.99:3478")))
+        // hostnames are unverifiable at this layer and never observed in harvests
+        assertNull(VkturnShimConfig.selectTurnTarget(listOf("turn:relay.example:3478")))
+        assertNull(VkturnShimConfig.selectTurnTarget(listOf("turns:relay.example:443")))
+        // just outside the observed /22 families
+        assertNull(VkturnShimConfig.selectTurnTarget(listOf("turn:91.231.136.1:19302")))
+        assertNull(VkturnShimConfig.selectTurnTarget(listOf("turn:193.203.44.1:19302")))
+        assertNull(VkturnShimConfig.selectTurnTarget(listOf("turn:91.231.131.255:19302")))
+        // octal-style leading zeros must not smuggle a different interpretation
+        assertNull(VkturnShimConfig.selectTurnTarget(listOf("turn:091.231.135.91:19302")))
+        // ipv6 literals are not part of the measured surface
+        assertNull(VkturnShimConfig.selectTurnTarget(listOf("turn:[2a00::1]:3478")))
+    }
+
+    @Test
+    fun `accepts both vk relay families including prefix edges`() {
+        assertEquals(
+            VkturnShimConfig.TurnTarget(server = "91.231.132.1:19302"),
+            VkturnShimConfig.selectTurnTarget(listOf("turn:91.231.132.1:19302")),
+        )
+        assertEquals(
+            VkturnShimConfig.TurnTarget(server = "91.231.135.255:19302"),
+            VkturnShimConfig.selectTurnTarget(listOf("turn:91.231.135.255:19302")),
+        )
+        assertEquals(
+            VkturnShimConfig.TurnTarget(server = "193.203.40.1:19302"),
+            VkturnShimConfig.selectTurnTarget(listOf("turn:193.203.40.1:19302")),
+        )
+        assertEquals(
+            VkturnShimConfig.TurnTarget(server = "193.203.43.255:19302"),
+            VkturnShimConfig.selectTurnTarget(listOf("turn:193.203.43.255:19302")),
+        )
     }
 
     @Test
