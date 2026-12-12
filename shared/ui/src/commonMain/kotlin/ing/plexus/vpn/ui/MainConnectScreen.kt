@@ -84,6 +84,8 @@ fun MainConnectScreen(
     onSpeedTestSizeChange: (Long) -> Unit,
     onStartSpeedTest: (String) -> Unit,
     onConnectClick: () -> Unit,
+    pausedUntilText: String?,
+    onPauseClick: () -> Unit,
     onSelectEndpoint: (String) -> Unit,
     onOpenSubscriptionSettings: () -> Unit,
     onRefreshSubscription: () -> Unit,
@@ -108,20 +110,36 @@ fun MainConnectScreen(
         -> activeEndpoint ?: selectedEndpoint
         else -> selectedEndpoint
     }
-    val buttonLabel = when (snapshot.phase) {
-        ConnectionPhase.Connected, ConnectionPhase.Degraded -> strings.stop
-        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting, ConnectionPhase.Selecting -> strings.connecting
+    val tunnelActive = when (snapshot.phase) {
+        ConnectionPhase.Connected,
+        ConnectionPhase.Connecting,
+        ConnectionPhase.Degraded,
+        ConnectionPhase.Reconnecting,
+        ConnectionPhase.Selecting,
+        -> true
+        else -> false
+    }
+    val paused = !tunnelActive && pausedUntilText != null
+    val buttonLabel = when {
+        paused -> strings.resume
+        snapshot.phase == ConnectionPhase.Connected || snapshot.phase == ConnectionPhase.Degraded -> strings.stop
+        snapshot.phase == ConnectionPhase.Connecting || snapshot.phase == ConnectionPhase.Reconnecting ||
+            snapshot.phase == ConnectionPhase.Selecting -> strings.connecting
         else -> strings.connect
     }
-    val heroStatus = when (snapshot.phase) {
-        ConnectionPhase.Connected -> strings.connected
-        ConnectionPhase.Degraded -> strings.degraded
-        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting, ConnectionPhase.Selecting -> strings.connectingTo
-        ConnectionPhase.Error -> strings.connectionFailed
+    val heroStatus = when {
+        paused -> strings.paused
+        snapshot.phase == ConnectionPhase.Connected -> strings.connected
+        snapshot.phase == ConnectionPhase.Degraded -> strings.degraded
+        snapshot.phase == ConnectionPhase.Connecting || snapshot.phase == ConnectionPhase.Reconnecting ||
+            snapshot.phase == ConnectionPhase.Selecting -> strings.connectingTo
+        snapshot.phase == ConnectionPhase.Error -> strings.connectionFailed
         else -> strings.disconnected
     }
-    val heroDetail = when (snapshot.phase) {
-        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting, ConnectionPhase.Selecting -> ""
+    val heroDetail = when {
+        paused -> pausedUntilText.orEmpty()
+        snapshot.phase == ConnectionPhase.Connecting || snapshot.phase == ConnectionPhase.Reconnecting ||
+            snapshot.phase == ConnectionPhase.Selecting -> ""
         else -> snapshot.detail.orEmpty()
     }
     val connectEnabled = selectedEndpoint != null && selectedEndpoint.protocol != TransportProtocol.Unsupported
@@ -222,6 +240,16 @@ fun MainConnectScreen(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (snapshot.phase == ConnectionPhase.Connected || snapshot.phase == ConnectionPhase.Degraded) {
+                TextButton(onClick = onPauseClick) {
+                    Text(
+                        text = strings.pause,
+                        color = colors.accentPrimary,
+                        fontSize = PlexusTypography.Caption.fontSize,
+                        lineHeight = PlexusTypography.Caption.lineHeight,
+                    )
+                }
+            }
             Box(
                 modifier = Modifier
                     .height(33.dp)
