@@ -87,6 +87,18 @@ enum class SplitTunnelMode {
     Include,
 }
 
+/** Device-local DNS filtering input for the xray compiler. The master switch
+ * controls whether plaintext DNS is intercepted at all; the category switches
+ * only select which block rules are present. Allowlist atoms are normalized
+ * parent domains without a `domain:` prefix. This state is local-only and is
+ * not part of subscription or split-tunnel account synchronization. */
+data class DnsFilterConfig(
+    val enabled: Boolean = false,
+    val blockAdsTrackers: Boolean = true,
+    val blockThreats: Boolean = true,
+    val allowlist: List<String> = emptyList(),
+)
+
 /** Account-owned bidirectional split-tunnel state parsed off the
  * `#plexus-split-v3` subscription line. The line exists only when the owner
  * opted into account synchronization; older servers and sync-disabled accounts

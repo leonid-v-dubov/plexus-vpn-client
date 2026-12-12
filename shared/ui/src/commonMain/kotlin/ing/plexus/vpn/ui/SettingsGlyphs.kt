@@ -12,6 +12,26 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 
+
+/** Funnel glyph for the local DNS-filtering row. */
+@Composable
+fun DnsFilterGlyph(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.size(20.dp)) {
+        val unit = size.minDimension / 20f
+        val stroke = Stroke(width = unit * 1.55f, cap = StrokeCap.Round)
+        val funnel = androidx.compose.ui.graphics.Path().apply {
+            moveTo(unit * 3.6f, unit * 4f)
+            lineTo(unit * 16.4f, unit * 4f)
+            lineTo(unit * 11.6f, unit * 10f)
+            lineTo(unit * 11.6f, unit * 15.2f)
+            lineTo(unit * 8.4f, unit * 17.1f)
+            lineTo(unit * 8.4f, unit * 10f)
+            close()
+        }
+        drawPath(funnel, color = tint, style = stroke)
+    }
+}
+
 /** Battery glyph for the night-saver row; material-icons-core has no battery. */
 @Composable
 fun NightSaverGlyph(tint: Color, modifier: Modifier = Modifier) {

@@ -46,6 +46,7 @@ import ing.plexus.vpn.core.control.ThroughputSampleSource
 import ing.plexus.vpn.core.config.VkturnShimConfig
 import ing.plexus.vpn.core.control.TransportFailoverPolicy
 import ing.plexus.vpn.core.control.TunnelOperations
+import ing.plexus.vpn.core.domain.DnsFilterConfig
 import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.core.domain.EndpointRouteClass
 import ing.plexus.vpn.core.domain.SplitTunnelMode
@@ -105,6 +106,8 @@ class PlexusVpnService : VpnService() {
     private var connectJob: Job? = null
     private var splitTunnelSettingsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
     private var nightSaverSettingsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    private var dnsFilterSettingsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    private val dnsFilterArtifactStore by lazy { DnsFilterArtifactStore(applicationContext) }
     @Volatile private var appliedNightSaverActive = false
     @Volatile private var cachedNightBlockedProcessUids: Set<Int>? = null
     private val nightSaverEnvironmentReceiver = object : BroadcastReceiver() {
@@ -156,6 +159,7 @@ class PlexusVpnService : VpnService() {
         )
         splitTunnelSettingsListener = settingsStore.registerSplitTunnelChangeListener(::scheduleSplitTunnelRestart)
         nightSaverSettingsListener = settingsStore.registerNightSaverChangeListener(::scheduleNightSaverSettingsRestart)
+        dnsFilterSettingsListener = settingsStore.registerDnsFilterChangeListener(::scheduleSplitTunnelRestart)
         ContextCompat.registerReceiver(
             this,
             nightSaverEnvironmentReceiver,
@@ -206,6 +210,7 @@ class PlexusVpnService : VpnService() {
         mainHandler.removeCallbacks(splitTunnelRestartRunnable)
         splitTunnelSettingsListener?.let(settingsStore::unregisterSplitTunnelChangeListener)
         nightSaverSettingsListener?.let(settingsStore::unregisterPreferenceChangeListener)
+        dnsFilterSettingsListener?.let(settingsStore::unregisterPreferenceChangeListener)
         runCatching { unregisterReceiver(nightSaverEnvironmentReceiver) }
         generation++
         connectJob?.cancel()
@@ -1080,6 +1085,30 @@ class PlexusVpnService : VpnService() {
         TunnelStateBus.publish(stateMachine.snapshot)
     }
 
+    private data class PreparedDnsFilter(
+        val config: DnsFilterConfig,
+        val assetDirectory: String?,
+    )
+
+    /** Filtering is additive protection, never a connectivity dependency.
+     * A missing or corrupt artifact therefore compiles the same tunnel shape
+     * as the disabled setting; the sanitized diagnostic event carries only the
+     * failure class, never list contents. */
+    private fun prepareDnsFilter(): PreparedDnsFilter {
+        val settings = if (BuildConfig.FLAVOR == "full") {
+            settingsStore.dnsFilterConfig()
+        } else {
+            DnsFilterConfig(enabled = false)
+        }
+        if (!settings.enabled) return PreparedDnsFilter(settings, assetDirectory = null)
+        val prepared = runCatching { dnsFilterArtifactStore.prepare() }.getOrNull()
+        if (prepared == null) {
+            DiagnosticLog(applicationContext).basic("dnsfilter.artifact.unavailable")
+            return PreparedDnsFilter(settings.copy(enabled = false), assetDirectory = null)
+        }
+        return PreparedDnsFilter(settings, prepared.assetDirectory.absolutePath)
+    }
+
     private inner class AndroidTunnelOperations(
         private val bypassDomains: List<String>,
         private val splitTunnelMode: SplitTunnelMode,
@@ -1112,10 +1141,18 @@ class PlexusVpnService : VpnService() {
                 if (endpoint.protocol == TransportProtocol.AmneziaWg) {
                     return@withContext startVkturnTunnel(endpoint)
                 }
-                val clientConfig = runCatching { XrayConfigCompiler.clientConfig(endpoint, bypassDomains, splitTunnelMode = splitTunnelMode) }.getOrElse {
+                val dnsFilter = prepareDnsFilter()
+                val clientConfig = runCatching {
+                    XrayConfigCompiler.clientConfig(
+                        endpoint,
+                        bypassDomains,
+                        splitTunnelMode = splitTunnelMode,
+                        dnsFilter = dnsFilter.config,
+                    )
+                }.getOrElse {
                     return@withContext StageResult(false, ConnectFailureClass.ConfigInvalid)
                 }
-                startEngineWithInterface(endpoint, clientConfig)
+                startEngineWithInterface(endpoint, clientConfig, dnsFilter.assetDirectory)
             }
 
         override suspend fun verifyTunnel(endpoint: Endpoint, timeoutMs: Long): StageResult =
@@ -1167,6 +1204,7 @@ class PlexusVpnService : VpnService() {
             } catch (failure: Throwable) {
                 return StageResult(false, ConnectFailureClass.EngineCrash)
             }
+            val dnsFilter = prepareDnsFilter()
             val clientConfig = runCatching {
                 XrayConfigCompiler.vkturnClientConfig(
                     endpoint = endpoint,
@@ -1174,12 +1212,13 @@ class PlexusVpnService : VpnService() {
                     bypassDomains = bypassDomains,
                     suppressBypass = directReachabilityRepository.bypassSuppressed(activeNetworkKey),
                     splitTunnelMode = splitTunnelMode,
+                    dnsFilter = dnsFilter.config,
                 )
             }.getOrElse {
                 runCatching { session.stop() }
                 return StageResult(false, ConnectFailureClass.ConfigInvalid)
             }
-            val result = startEngineWithInterface(endpoint, clientConfig)
+            val result = startEngineWithInterface(endpoint, clientConfig, dnsFilter.assetDirectory)
             if (result.success) {
                 synchronized(tunnelLock) {
                     vkturnSession?.stop()
@@ -1191,7 +1230,11 @@ class PlexusVpnService : VpnService() {
             return result
         }
 
-        private fun startEngineWithInterface(endpoint: Endpoint, clientConfig: String): StageResult {
+        private fun startEngineWithInterface(
+            endpoint: Endpoint,
+            clientConfig: String,
+            dnsFilterAssetDirectory: String?,
+        ): StageResult {
             val reusedBlackhole = settingsStore.killSwitchEnabled() && tunnel != null
             val first = runCatching {
                 synchronized(tunnelLock) { stopVkturnSessionLocked() }
@@ -1203,6 +1246,7 @@ class PlexusVpnService : VpnService() {
                     blockedProcessUids = currentNightBlockedProcessUids(),
                     proxiedProcessUids = currentSplitTunnelProxiedProcessUids(),
                     metricsPort = metricsPort,
+                    dnsFilterAssetDir = dnsFilterAssetDirectory,
                 )
                 engine.start(EngineStartRequest(compiled) { fd -> protect(fd) })
                 metricsPort
@@ -1224,6 +1268,7 @@ class PlexusVpnService : VpnService() {
                     blockedProcessUids = currentNightBlockedProcessUids(),
                     proxiedProcessUids = currentSplitTunnelProxiedProcessUids(),
                     metricsPort = metricsPort,
+                    dnsFilterAssetDir = dnsFilterAssetDirectory,
                 )
                 engine.start(EngineStartRequest(compiled) { fd -> protect(fd) })
                 metricsPort

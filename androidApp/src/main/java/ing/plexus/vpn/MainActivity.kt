@@ -144,6 +144,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.IDN
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
@@ -163,6 +164,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var updateController: AppUpdateController
     private lateinit var diagnosticLog: DiagnosticLog
     private val appUpdatesEnabled = BuildConfig.FLAVOR == "full"
+    private val dnsFilteringAvailable = BuildConfig.FLAVOR == "full"
     private var appUpdateState by mutableStateOf<AppUpdateUiState?>(null)
     private var currentAppUpdate: AppUpdateController.Update? = null
     private var appUpdateJob: kotlinx.coroutines.Job? = null
@@ -207,6 +209,9 @@ class MainActivity : ComponentActivity() {
     private var domainBypassSaving by mutableStateOf(false)
     private var domainBypassSaveError by mutableStateOf(false)
     private var domainBypassSaveSuccess by mutableStateOf(false)
+    private var dnsFilterAllowlistSaving by mutableStateOf(false)
+    private var dnsFilterAllowlistSaveError by mutableStateOf(false)
+    private var dnsFilterAllowlistSaveSuccess by mutableStateOf(false)
     private var splitTunnelSyncBusy by mutableStateOf(false)
     private var splitTunnelSyncError by mutableStateOf(false)
     private var splitTunnelConflictState by mutableStateOf<VpnAuthClient.SplitTunnelAccountState?>(null)
@@ -311,6 +316,7 @@ class MainActivity : ComponentActivity() {
         healthRecords = healthStore.load()
         settingsState = settingsStore.load().copy(
             diagnosticsVerboseEnabled = diagnosticLog.verboseEnabled,
+            dnsFilteringAvailable = dnsFilteringAvailable,
         )
         applySystemBarAppearance(settingsState.themeMode)
         loadSplitTunnelApps()
@@ -679,6 +685,23 @@ class MainActivity : ComponentActivity() {
                 countryPresetOverwriteTitle = stringResource(R.string.country_preset_overwrite_title),
                 countryPresetOverwriteText = stringResource(R.string.country_preset_overwrite_text),
                 countryPresetOverwriteConfirm = stringResource(R.string.country_preset_overwrite_confirm),
+                dnsFilterTitle = stringResource(R.string.dns_filter_title),
+                enableDnsFiltering = stringResource(R.string.enable_dns_filtering),
+                dnsFilterDescription = stringResource(R.string.dns_filter_description),
+                dnsFilterActiveTunnelNotice = stringResource(R.string.dns_filter_active_notice),
+                dnsFilterCategoriesTitle = stringResource(R.string.dns_filter_categories_title),
+                dnsFilterAdsTitle = stringResource(R.string.dns_filter_ads_title),
+                dnsFilterAdsDescription = stringResource(R.string.dns_filter_ads_description),
+                dnsFilterThreatsTitle = stringResource(R.string.dns_filter_threats_title),
+                dnsFilterThreatsDescription = stringResource(R.string.dns_filter_threats_description),
+                dnsFilterAllowlistTitle = stringResource(R.string.dns_filter_allowlist_title),
+                dnsFilterAllowlistSyntax = stringResource(R.string.dns_filter_allowlist_syntax),
+                dnsFilterAllowlistEmpty = stringResource(R.string.dns_filter_allowlist_empty),
+                dnsFilterAllowlistSaveError = stringResource(R.string.dns_filter_allowlist_save_error),
+                dnsFilterLimitsTitle = stringResource(R.string.dns_filter_limits_title),
+                dnsFilterLimitsDescription = stringResource(R.string.dns_filter_limits_description),
+                dnsFilterSourcesTitle = stringResource(R.string.dns_filter_sources_title),
+                dnsFilterSourcesDescription = stringResource(R.string.dns_filter_sources_description),
                 killSwitchTitle = stringResource(R.string.kill_switch_title),
                 enableKillSwitch = stringResource(R.string.enable_kill_switch),
                 killSwitchDescription = stringResource(R.string.kill_switch_description),
@@ -968,6 +991,13 @@ class MainActivity : ComponentActivity() {
                         onSplitTunnelSyncEnabledChange = ::setSplitTunnelSyncEnabled,
                         onCountryPresetChange = ::setCountryPresetEnabled,
                         onDomainBypassChange = ::setDomainBypassEnabled,
+                        onDnsFilterEnabledChange = ::setDnsFilterEnabled,
+                        onDnsFilterAdsTrackersEnabledChange = ::setDnsFilterAdsTrackersEnabled,
+                        onDnsFilterThreatsEnabledChange = ::setDnsFilterThreatsEnabled,
+                        dnsFilterAllowlistSaving = dnsFilterAllowlistSaving,
+                        dnsFilterAllowlistSaveError = dnsFilterAllowlistSaveError,
+                        dnsFilterAllowlistSaveSuccess = dnsFilterAllowlistSaveSuccess,
+                        onDnsFilterAllowlistSave = ::saveDnsFilterAllowlist,
                         countryPresetAvailable = countryPresetAvailableNow,
                         domainBypassAtoms = domainBypassAtomsDisplay,
                         includeDomainAtoms = includeDomainAtomsDisplay,
@@ -2328,6 +2358,57 @@ class MainActivity : ComponentActivity() {
         settingsState = settingsState.copy(domainBypassEnabled = enabled)
         if (snapshot.phase.isTunnelActive()) {
             connectTunnel()
+        }
+    }
+
+    private fun setDnsFilterEnabled(enabled: Boolean) {
+        if (!dnsFilteringAvailable) return
+        settingsStore.setDnsFilterEnabled(enabled)
+        settingsState = settingsState.copy(dnsFilterEnabled = enabled)
+    }
+
+    private fun setDnsFilterAdsTrackersEnabled(enabled: Boolean) {
+        if (!dnsFilteringAvailable) return
+        settingsStore.setDnsFilterAdsTrackersEnabled(enabled)
+        settingsState = settingsState.copy(dnsFilterAdsTrackersEnabled = enabled)
+    }
+
+    private fun setDnsFilterThreatsEnabled(enabled: Boolean) {
+        if (!dnsFilteringAvailable) return
+        settingsStore.setDnsFilterThreatsEnabled(enabled)
+        settingsState = settingsState.copy(dnsFilterThreatsEnabled = enabled)
+    }
+
+    private fun saveDnsFilterAllowlist(raw: String) {
+        if (!dnsFilteringAvailable || dnsFilterAllowlistSaving) return
+        val tokens = raw.lineSequence()
+            .map { it.substringBefore('#') }
+            .joinToString(" ")
+            .split(Regex("""[,;\s]+"""))
+            .map { it.trim().removePrefix("*.").removeSuffix(".") }
+            .filter { it.isNotEmpty() }
+        val converted = tokens.map { atom -> runCatching { IDN.toASCII(atom).lowercase() }.getOrNull() }
+        if (tokens.size > 100 || converted.any { it == null || invalidDnsAllowlistAtom(it) }) {
+            dnsFilterAllowlistSaveError = true
+            dnsFilterAllowlistSaveSuccess = false
+            return
+        }
+        val atoms = converted.filterNotNull().distinct()
+        dnsFilterAllowlistSaving = true
+        settingsStore.setDnsFilterAllowlist(atoms)
+        dnsFilterAllowlistSaving = false
+        dnsFilterAllowlistSaveError = false
+        dnsFilterAllowlistSaveSuccess = true
+        settingsState = settingsState.copy(dnsFilterAllowlist = atoms)
+    }
+
+    private fun invalidDnsAllowlistAtom(atom: String): Boolean {
+        if (atom.isEmpty() || atom.length > 253) return true
+        val labels = atom.split('.')
+        return labels.any { label ->
+            label.isEmpty() || label.length > 63 ||
+                !label.first().isLetterOrDigit() || !label.last().isLetterOrDigit() ||
+                label.any { character -> !character.isLetterOrDigit() && character != '-' }
         }
     }
 

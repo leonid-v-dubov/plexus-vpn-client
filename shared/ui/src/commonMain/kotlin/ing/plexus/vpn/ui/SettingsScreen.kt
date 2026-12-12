@@ -77,6 +77,13 @@ fun SettingsScreen(
     onSplitTunnelSyncEnabledChange: (Boolean) -> Unit,
     onCountryPresetChange: (Boolean) -> Unit,
     onDomainBypassChange: (Boolean) -> Unit,
+    onDnsFilterEnabledChange: (Boolean) -> Unit,
+    onDnsFilterAdsTrackersEnabledChange: (Boolean) -> Unit,
+    onDnsFilterThreatsEnabledChange: (Boolean) -> Unit,
+    dnsFilterAllowlistSaving: Boolean,
+    dnsFilterAllowlistSaveError: Boolean,
+    dnsFilterAllowlistSaveSuccess: Boolean,
+    onDnsFilterAllowlistSave: (String) -> Unit,
     countryPresetAvailable: Boolean,
     domainBypassAtoms: List<String>,
     includeDomainAtoms: List<String>,
@@ -128,6 +135,7 @@ fun SettingsScreen(
             onThemeModeChange = onThemeModeChange,
             onLanguageChange = onLanguageChange,
             onOpenSplitTunneling = { onPageChange(SettingsPage.SplitTunneling) },
+            onOpenDnsFiltering = { onPageChange(SettingsPage.DnsFiltering) },
             onOpenKillSwitch = { onPageChange(SettingsPage.KillSwitch) },
             onOpenNightSaver = { onPageChange(SettingsPage.NightSaver) },
             onOpenReliability = { onPageChange(SettingsPage.Reliability) },
@@ -164,6 +172,19 @@ fun SettingsScreen(
             domainPresetOverwriteNeeded = domainPresetOverwriteNeeded,
             onSplitTunnelDomainSave = onSplitTunnelDomainSave,
             onDomainPresetOverwrite = onDomainPresetOverwrite,
+            modifier = modifier,
+        )
+        SettingsPage.DnsFiltering -> DnsFilteringSettingsScreen(
+            strings = strings,
+            state = state,
+            onBack = { onPageChange(SettingsPage.Home) },
+            onDnsFilterEnabledChange = onDnsFilterEnabledChange,
+            onDnsFilterAdsTrackersEnabledChange = onDnsFilterAdsTrackersEnabledChange,
+            onDnsFilterThreatsEnabledChange = onDnsFilterThreatsEnabledChange,
+            allowlistSaving = dnsFilterAllowlistSaving,
+            allowlistSaveError = dnsFilterAllowlistSaveError,
+            allowlistSaveSuccess = dnsFilterAllowlistSaveSuccess,
+            onAllowlistSave = onDnsFilterAllowlistSave,
             modifier = modifier,
         )
         SettingsPage.KillSwitch -> KillSwitchSettingsScreen(
@@ -236,6 +257,7 @@ private fun SettingsHomeScreen(
     onThemeModeChange: (PlexusThemeMode) -> Unit,
     onLanguageChange: (PlexusLanguage) -> Unit,
     onOpenSplitTunneling: () -> Unit,
+    onOpenDnsFiltering: () -> Unit,
     onOpenKillSwitch: () -> Unit,
     onOpenNightSaver: () -> Unit,
     onOpenReliability: () -> Unit,
@@ -306,6 +328,15 @@ private fun SettingsHomeScreen(
                 enabled = capabilities.perAppSplitTunneling,
                 onClick = onOpenSplitTunneling,
             )
+            if (state.dnsFilteringAvailable) {
+                IconNavigationRow(
+                    icon = { DnsFilterGlyph(tint = plexusSemanticColors().accentBrand) },
+                    title = strings.dnsFilterTitle,
+                    summary = if (state.dnsFilterEnabled) strings.enabled else strings.disabled,
+                    enabled = true,
+                    onClick = onOpenDnsFiltering,
+                )
+            }
             val killSummary = when {
                 !capabilities.softKillSwitch -> strings.killSwitchUnsupported
                 state.hardLockdownEnabled == true -> strings.killSwitchHomeHardOn
@@ -964,6 +995,82 @@ private fun SplitTunnelingSettingsScreen(
                 title = { Text(text = strings.splitTunnelIncludePrepTitle) },
                 text = { Text(text = strings.splitTunnelIncludePrepBody) },
             )
+        }
+    }
+}
+
+@Composable
+private fun DnsFilteringSettingsScreen(
+    strings: SettingsScreenStrings,
+    state: VpnSettingsUiState,
+    onBack: () -> Unit,
+    onDnsFilterEnabledChange: (Boolean) -> Unit,
+    onDnsFilterAdsTrackersEnabledChange: (Boolean) -> Unit,
+    onDnsFilterThreatsEnabledChange: (Boolean) -> Unit,
+    allowlistSaving: Boolean,
+    allowlistSaveError: Boolean,
+    allowlistSaveSuccess: Boolean,
+    onAllowlistSave: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    SettingsScaffold(
+        title = strings.dnsFilterTitle,
+        backContentDescription = strings.back,
+        onBack = onBack,
+        modifier = modifier,
+    ) {
+        SettingsSection(title = null) {
+            FeatureSwitchRow(
+                title = strings.enableDnsFiltering,
+                checked = state.dnsFilterEnabled,
+                enabled = true,
+                onCheckedChange = onDnsFilterEnabledChange,
+            )
+            SettingsCaption(text = strings.dnsFilterDescription)
+            if (state.tunnelActive) {
+                SettingsCaption(text = strings.dnsFilterActiveTunnelNotice, emphasis = true)
+            }
+        }
+        SettingsSection(title = strings.dnsFilterCategoriesTitle) {
+            FeatureSwitchRow(
+                title = strings.dnsFilterAdsTitle,
+                checked = state.dnsFilterAdsTrackersEnabled,
+                enabled = state.dnsFilterEnabled,
+                onCheckedChange = onDnsFilterAdsTrackersEnabledChange,
+            )
+            SettingsCaption(text = strings.dnsFilterAdsDescription)
+            FeatureSwitchRow(
+                title = strings.dnsFilterThreatsTitle,
+                checked = state.dnsFilterThreatsEnabled,
+                enabled = state.dnsFilterEnabled,
+                onCheckedChange = onDnsFilterThreatsEnabledChange,
+            )
+            SettingsCaption(text = strings.dnsFilterThreatsDescription)
+        }
+        SettingsSection(title = strings.dnsFilterAllowlistTitle) {
+            DomainBypassRulesRow(
+                label = strings.dnsFilterAllowlistTitle,
+                dialogTitle = strings.dnsFilterAllowlistTitle,
+                syntaxNote = strings.dnsFilterAllowlistSyntax,
+                emptyText = strings.dnsFilterAllowlistEmpty,
+                atoms = state.dnsFilterAllowlist,
+                editable = true,
+                saving = allowlistSaving,
+                saveError = allowlistSaveError,
+                saveSuccess = allowlistSaveSuccess,
+                signInHint = "",
+                saveSuccessText = strings.countryPresetSaveSuccess,
+                saveErrorText = strings.dnsFilterAllowlistSaveError,
+                saveText = strings.save,
+                cancelText = strings.cancel,
+                onSave = onAllowlistSave,
+            )
+        }
+        SettingsSection(title = strings.dnsFilterLimitsTitle) {
+            SettingsCaption(text = strings.dnsFilterLimitsDescription)
+        }
+        SettingsSection(title = strings.dnsFilterSourcesTitle) {
+            SettingsCaption(text = strings.dnsFilterSourcesDescription)
         }
     }
 }
