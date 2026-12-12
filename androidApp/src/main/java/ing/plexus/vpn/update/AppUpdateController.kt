@@ -333,7 +333,50 @@ class AppUpdateController(private val context: Context) {
         return actual.equals(sha256, ignoreCase = true)
     }
 
+    /** Install-time staging into the application-private internal directory.
+     * The downloaded candidate lives in the app-specific external directory,
+     * which legacy-storage holders can still write on older platforms: any
+     * verification performed there is a time-of-check only, and the package
+     * installer re-reads the file asynchronously afterwards — the classic
+     * time-of-use gap. The only sound boundary is bytes the sandbox itself
+     * controls, so the candidate is copied into filesDir and the copy is what
+     * gets verified; afterwards nothing short of a sandbox compromise can
+     * substitute it before the installer reads. */
+    fun stageVerifiedDownload(file: File, sha256: String, sizeBytes: Long): File? {
+        val staged = stagedInstallFile()
+        staged.parentFile?.let { parent ->
+            if (!parent.exists() && !parent.mkdirs()) return null
+        }
+        val copied = runCatching {
+            file.inputStream().buffered().use { input ->
+                staged.outputStream().buffered().use { output -> input.copyTo(output) }
+            }
+        }.isSuccess
+        if (!copied) {
+            staged.delete()
+            return null
+        }
+        if (!verifyDownload(staged, sha256, sizeBytes)) {
+            staged.delete()
+            return null
+        }
+        file.delete()
+        return staged
+    }
+
+    /** The staged internal copy, when an earlier verification already placed
+     * it there — installing from it needs no re-verification because the
+     * sandbox is the trust boundary for the window that matters. */
+    fun stagedInstall(): File? = stagedInstallFile().takeIf { it.isFile }
+
+    private fun stagedInstallFile(): File = File(File(context.filesDir, StagedInstallDir), StagedApkName)
+
+    private fun deleteStagedInstall() {
+        runCatching { stagedInstallFile().delete() }
+    }
+
     fun clearStoredDownload() {
+        deleteStagedInstall()
         preferences.edit()
             .remove(KeyDownloadId)
             .remove(KeyVersion)
@@ -433,6 +476,8 @@ class AppUpdateController(private val context: Context) {
         private const val DownloadsPath = "/downloads"
         private const val ApkMimeType = "application/vnd.android.package-archive"
         private const val UpdateProviderSuffix = ".updates.provider"
+        private const val StagedInstallDir = "install"
+        private const val StagedApkName = "update.apk"
         private const val MaxManifestBytes = 64 * 1024
         private const val DefaultDownloadBaseUrl = "https://api.plexus.ing$DownloadsPath"
         private val UpdateHosts = listOf("https://api.plexus.ing", "https://ru.api.plexus.ing")

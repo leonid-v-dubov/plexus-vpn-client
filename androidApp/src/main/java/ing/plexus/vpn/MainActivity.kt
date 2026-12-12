@@ -2929,8 +2929,8 @@ class MainActivity : ComponentActivity() {
         )
         val verified = withContext(Dispatchers.IO) {
             updateController.targetFile(stored.fileName)?.let { file ->
-                updateController.verifyDownload(file, stored.sha256, stored.sizeBytes)
-            } == true
+                updateController.stageVerifiedDownload(file, stored.sha256, stored.sizeBytes)
+            } != null
         }
         if (verified) {
             appUpdateState = AppUpdateUiState(
@@ -3023,9 +3023,10 @@ class MainActivity : ComponentActivity() {
         }
         scope.launch {
             val file = withContext(Dispatchers.IO) {
-                updateController.targetFile(stored.fileName)?.takeIf {
-                    updateController.verifyDownload(it, stored.sha256, stored.sizeBytes)
-                }
+                updateController.stagedInstall()
+                    ?: updateController.targetFile(stored.fileName)?.let { candidate ->
+                        updateController.stageVerifiedDownload(candidate, stored.sha256, stored.sizeBytes)
+                    }
             }
             if (file == null) {
                 showUpdateFailure(stored)
