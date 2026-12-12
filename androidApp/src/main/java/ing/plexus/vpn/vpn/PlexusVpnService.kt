@@ -631,6 +631,18 @@ class PlexusVpnService : VpnService() {
             val boundaryMs = nightSaverController.millisUntilScheduleBoundary()
             delay(if (boundaryMs == null) intervalMs else minOf(intervalMs, boundaryMs))
             if (startGeneration != generation) return
+            // The system lockdown flag can flip in either direction while the
+            // tunnel stays up (the user toggles it in the system settings), and
+            // establish() only samples it once per interface. Re-reading it
+            // here costs one local binder call per monitor tick and keeps the
+            // kill-switch UI from advertising a stale protection state.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val lockdownNow = isLockdownEnabled
+                if (lockdownNow != TunnelStateBus.hardLockdownEnabled) {
+                    TunnelStateBus.hardLockdownEnabled = lockdownNow
+                    settingsStore.setLastKnownHardLockdown(lockdownNow)
+                }
+            }
             // Traffic accounting rides the monitor loop because it is the one
             // reliably alive context on long-running tunnels. Sampling is a
             // loopback-only HTTP read plus Android counters, so it costs no
@@ -1251,11 +1263,13 @@ class PlexusVpnService : VpnService() {
             tunnel = established
             interfaceMtu = mtu
             interfaceAddress = address
-            TunnelStateBus.hardLockdownEnabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val lockdownEnabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 isLockdownEnabled
             } else {
                 null
             }
+            TunnelStateBus.hardLockdownEnabled = lockdownEnabled
+            lockdownEnabled?.let(settingsStore::setLastKnownHardLockdown)
             established
         }
     }

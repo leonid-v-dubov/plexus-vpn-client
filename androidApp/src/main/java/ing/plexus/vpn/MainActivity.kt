@@ -379,7 +379,7 @@ class MainActivity : ComponentActivity() {
                 }
                 settingsState = settingsState.copy(
                     tunnelActive = serviceSnapshot.phase.isTunnelActive(),
-                    hardLockdownEnabled = TunnelStateBus.hardLockdownEnabled,
+                    hardLockdownEnabled = currentHardLockdownState(),
                     batteryOptimizationExempt = batteryOptimizationExempt,
                 )
                 when (serviceSnapshot.phase) {
@@ -672,6 +672,10 @@ class MainActivity : ComponentActivity() {
                 hardKillSwitchEnabled = stringResource(R.string.hard_kill_switch_enabled),
                 hardKillSwitchDisabled = stringResource(R.string.hard_kill_switch_disabled),
                 hardKillSwitchUnknown = stringResource(R.string.hard_kill_switch_unknown),
+                hardKillSwitchWarning = stringResource(R.string.hard_kill_switch_warning),
+                hardKillSwitchSplitNote = stringResource(R.string.hard_kill_switch_split_note),
+                killSwitchHomeHardOn = stringResource(R.string.kill_switch_home_hard_on),
+                killSwitchHomeSoftOnly = stringResource(R.string.kill_switch_home_soft_only),
                 openSystemVpnSettings = stringResource(R.string.open_system_vpn_settings),
                 reliabilityTitle = stringResource(R.string.reliability_title),
                 reliabilityBatteryUnrestricted = stringResource(R.string.reliability_battery_unrestricted),
@@ -933,7 +937,7 @@ class MainActivity : ComponentActivity() {
                         strings = settingsStrings,
                         state = settingsState.copy(
                             tunnelActive = snapshot.phase.isTunnelActive(),
-                            hardLockdownEnabled = TunnelStateBus.hardLockdownEnabled,
+                            hardLockdownEnabled = currentHardLockdownState(),
                             batteryOptimizationExempt = batteryOptimizationExempt,
                             splitTunnelSyncBusy = splitTunnelSyncBusy,
                             splitTunnelSyncError = splitTunnelSyncError,
@@ -1045,7 +1049,7 @@ class MainActivity : ComponentActivity() {
                         onReliabilityClick = {
                             settingsState = settingsState.copy(
                                 tunnelActive = snapshot.phase.isTunnelActive(),
-                                hardLockdownEnabled = TunnelStateBus.hardLockdownEnabled,
+                                hardLockdownEnabled = currentHardLockdownState(),
                                 batteryOptimizationExempt = batteryOptimizationExempt,
                             )
                             settingsPage = SettingsPage.Reliability
@@ -1080,7 +1084,7 @@ class MainActivity : ComponentActivity() {
                         onSettingsClick = {
                             settingsState = settingsState.copy(
                                 tunnelActive = snapshot.phase.isTunnelActive(),
-                                hardLockdownEnabled = TunnelStateBus.hardLockdownEnabled,
+                                hardLockdownEnabled = currentHardLockdownState(),
                                 batteryOptimizationExempt = batteryOptimizationExempt,
                             )
                             settingsPage = SettingsPage.Home
@@ -2504,6 +2508,11 @@ class MainActivity : ComponentActivity() {
     private fun openSystemVpnSettings() {
         runCatching { startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) }
     }
+
+    /** Live lockdown state is only answerable while the VPN service runs; between
+     *  sessions the UI falls back to the last value the service observed. */
+    private fun currentHardLockdownState(): Boolean? =
+        TunnelStateBus.hardLockdownEnabled ?: settingsStore.lastKnownHardLockdown()
 
     private fun refreshBatteryOptimizationState() {
         batteryOptimizationExempt = runCatching {
