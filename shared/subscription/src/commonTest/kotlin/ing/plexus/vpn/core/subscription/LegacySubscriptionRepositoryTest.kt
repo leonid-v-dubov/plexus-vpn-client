@@ -50,7 +50,7 @@ class LegacySubscriptionRepositoryTest {
     @Test
     fun refreshCarriesVkturnMetadataIntoTheSnapshot() {
         val secret = Base64.encode(ByteArray(24) { it.toByte() })
-        val vkturnLine = "#plexus-vkturn: v=1|term=msk1:157.228.138.103:46001|secret=$secret|streams=2"
+        val vkturnLine = "#plexus-vkturn: v=1|term=msk1:192.0.2.10:46001|secret=$secret|streams=2"
         val transport = FakeTransport(successBody("$vkturnLine\n$first"))
         val repository = repository(transport, FakeStore())
 

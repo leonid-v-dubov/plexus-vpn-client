@@ -29,7 +29,7 @@ func TestLoopbackEndpoint(t *testing.T) {
 	for endpoint, want := range map[string]bool{
 		"127.0.0.1:19305":   true,
 		"[::1]:19305":       true,
-		"2.29.27.127:51820": false,
+		"203.0.113.10:51820": false,
 		"example.org:51820": false,
 		"garbage":           false,
 	} {

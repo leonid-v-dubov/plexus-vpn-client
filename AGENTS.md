@@ -1,7 +1,7 @@
 # plexus-vpn-client
 
 Compose Multiplatform Plexus VPN client monorepo. The normative module
-architecture lives in `C:/projects/plexus-vpn-project/module-architecture.md`;
+architecture lives in `plexus-vpn-project/module-architecture.md`;
 do not erode those boundaries inside this repository.
 
 ## Commands
@@ -99,7 +99,7 @@ do not erode those boundaries inside this repository.
   egress geography.
 - User-visible endpoint rows are logical exits, not transport mechanics. Direct
   paths, country relays and the xhttp reserve of the same exit collapse into one
-  row; users never choose firstbyte/Beget/xhttp manually. Manual selection pins
+  row; users never choose the underlying relay or transport manually. Manual selection pins
   the exit only, while transport choice inside it is automatic.
 - The endpoint picker also exposes the local pseudo-selection sentinel
   `automatic:fastest-eu` (`EndpointSelectionIds.AutomaticFastestEu`). It is

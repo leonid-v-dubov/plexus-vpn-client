@@ -152,7 +152,7 @@ new machinery.
    datacenter connectivity is not consumer filtering, and worst case that
    one flow can ride its own fallback transport. Cost: RF jurisdiction
    exposure (the host forwards opaque encrypted UDP), RF VPS cost; the
-   existing MSK firstbyte host is a theoretical co-location candidate with
+   existing MSK host is a theoretical co-location candidate with
    the usual production-inventory trade-off.
 4. **Measurement service on UDP 46000: conditional close** — if no further
    tests are pending, stop the service and close the firewall port, but

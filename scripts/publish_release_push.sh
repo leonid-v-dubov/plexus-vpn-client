@@ -19,9 +19,9 @@ if ! printf '%s' "$VERSION_CODE" | grep -Eq '^[0-9]+$' || [ "$VERSION_CODE" -lt 
   exit 2
 fi
 
-SSH_TARGET="${SSH_TARGET:-deploy@2.29.27.127}"
-SSH_KEY="${SSH_KEY:-$HOME/.ssh/id_ed25519_plexus}"
-CONTAINER="${PUSH_CONTAINER:-plexus-plexus-push-1}"
+SSH_TARGET="${SSH_TARGET:?set SSH_TARGET to the deploy user@host}"
+SSH_KEY="${SSH_KEY:?set SSH_KEY to the deploy private key path}"
+CONTAINER="${PUSH_CONTAINER:?set PUSH_CONTAINER to the push service container name}"
 PAYLOAD="$(printf '{"version":"%s","versionCode":%s}' "$VERSION" "$VERSION_CODE")"
 
 printf '%s' "$PAYLOAD" | ssh -i "$SSH_KEY" -o BatchMode=yes "$SSH_TARGET" \
