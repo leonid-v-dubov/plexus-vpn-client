@@ -18,12 +18,10 @@ import ing.plexus.vpn.core.subscription.VkturnDeviceStore
 import ing.plexus.vpn.core.subscription.VkturnKeygen
 import ing.plexus.vpn.diagnostics.DiagnosticLog
 import ing.plexus.vpn.storage.EncryptedSubscriptionStore
-import ing.plexus.vpn.vkturnharvest.FallbackVkTurnHarvester
 import ing.plexus.vpn.vkturnharvest.HarvestOutcome
-import ing.plexus.vpn.vkturnharvest.HttpVkTurnHarvester
-import ing.plexus.vpn.vkturnharvest.UrlConnectionHarvestTransport
+import ing.plexus.vpn.vkturnharvest.HarvestUrlOpener
 import ing.plexus.vpn.vkturnharvest.VkTurnCredentialCache
-import ing.plexus.vpn.vkturnharvest.WebViewVkTurnHarvester
+import ing.plexus.vpn.vkturnharvest.VkTurnHarvesterProviders
 import ing.plexus.vpn.vkturnharvest.toShimCredentialJson
 import kotlinx.coroutines.runBlocking
 import java.io.IOException
@@ -135,10 +133,7 @@ object VkturnRuntime {
         if (peer.error != null) diagnosticLog.verbose("vkturn.peer.error", "kind" to peer.error)
 
         val cache = VkTurnCredentialCache(
-            FallbackVkTurnHarvester(
-                HttpVkTurnHarvester(UrlConnectionHarvestTransport { url -> network.openConnection(url) }),
-                WebViewVkTurnHarvester(),
-            ),
+            VkTurnHarvesterProviders.harvesterOrAbsent(HarvestUrlOpener { url -> network.openConnection(url) }),
             store = store,
         )
         // The relayed carrier needs a fresh TURN allocation credential before
