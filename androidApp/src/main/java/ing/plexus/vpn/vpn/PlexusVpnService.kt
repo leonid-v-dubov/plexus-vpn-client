@@ -48,6 +48,7 @@ import ing.plexus.vpn.core.control.TransportFailoverPolicy
 import ing.plexus.vpn.core.control.TunnelOperations
 import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.core.domain.EndpointRouteClass
+import ing.plexus.vpn.core.domain.SplitTunnelMode
 import ing.plexus.vpn.core.domain.TransportProtocol
 import ing.plexus.vpn.engine.xray.AndroidXrayTransportEngine
 import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
@@ -234,6 +235,7 @@ class PlexusVpnService : VpnService() {
             return
         }
         activeRequest = request
+        TunnelRuntime.activeStart = request
         activeNetworkKey = networkIdentityProvider.currentNetworkKey()
         startForeground(NotificationId, notification())
         if (forceInterfaceRebuild) {
@@ -285,7 +287,7 @@ class PlexusVpnService : VpnService() {
             health = healthRepository,
             backoffPolicy = BackoffPolicy(),
         )
-        val operations = AndroidTunnelOperations(request.bypassDomains)
+        val operations = AndroidTunnelOperations(request.bypassDomains, request.splitTunnelMode)
         val vkturnCandidates = vkturnCandidates(request.endpoints)
         val failover = TransportFailoverPolicy.plan(
             endpoints = request.endpoints + vkturnCandidates,
@@ -919,9 +921,35 @@ class PlexusVpnService : VpnService() {
         // exclusions therefore apply again only after the normal daytime
         // policy is restored.
         if (nightSaverController.activeNow() && settingsStore.nightSaverTrafficLimitEnabled()) return
-        settingsStore.splitTunnelExclusions().forEach { packageName ->
-            runCatching { builder.addDisallowedApplication(packageName) }
+        when (settingsStore.splitTunnelMode()) {
+            SplitTunnelMode.Exclude -> settingsStore.splitTunnelExclusions().forEach { packageName ->
+                runCatching { builder.addDisallowedApplication(packageName) }
+            }
+            SplitTunnelMode.Include -> settingsStore.splitTunnelInclusions().forEach { packageName ->
+                runCatching { builder.addAllowedApplication(packageName) }
+            }
         }
+    }
+
+    /** Owner UIDs of the inclusion app list. Android's allowed-application
+     * filter decides which packets enter the tunnel; this xray rule then keeps
+     * those apps on the proxy before inclusion domain rules and the terminal
+     * direct catch-all, so app-only inclusion cannot be inverted into direct
+     * traffic by the domain catch-all. */
+    private fun currentSplitTunnelProxiedProcessUids(): Set<Int> {
+        if (!settingsStore.splitTunnelEnabled()) return emptySet()
+        if (settingsStore.splitTunnelMode() != SplitTunnelMode.Include) return emptySet()
+        if (nightSaverController.activeNow() && settingsStore.nightSaverTrafficLimitEnabled()) return emptySet()
+        val includedPackages = settingsStore.splitTunnelInclusions()
+        if (includedPackages.isEmpty()) return emptySet()
+        val launchIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return runCatching {
+            packageManager.queryIntentActivities(launchIntent, 0)
+                .mapNotNull { it.activityInfo?.applicationInfo }
+                .filter { it.packageName in includedPackages }
+                .map { it.uid }
+                .toSet()
+        }.getOrDefault(emptySet())
     }
 
     private fun scheduleNightSaverSettingsRestart() {
@@ -1041,6 +1069,7 @@ class PlexusVpnService : VpnService() {
 
     private inner class AndroidTunnelOperations(
         private val bypassDomains: List<String>,
+        private val splitTunnelMode: SplitTunnelMode,
     ) : TunnelOperations {
         override suspend fun preflightConnect(endpoint: Endpoint, timeoutMs: Long): StageResult =
             withContext(Dispatchers.IO) {
@@ -1070,7 +1099,7 @@ class PlexusVpnService : VpnService() {
                 if (endpoint.protocol == TransportProtocol.AmneziaWg) {
                     return@withContext startVkturnTunnel(endpoint)
                 }
-                val clientConfig = runCatching { XrayConfigCompiler.clientConfig(endpoint, bypassDomains) }.getOrElse {
+                val clientConfig = runCatching { XrayConfigCompiler.clientConfig(endpoint, bypassDomains, splitTunnelMode = splitTunnelMode) }.getOrElse {
                     return@withContext StageResult(false, ConnectFailureClass.ConfigInvalid)
                 }
                 startEngineWithInterface(endpoint, clientConfig)
@@ -1131,6 +1160,7 @@ class PlexusVpnService : VpnService() {
                     socksPort = session.socksPort,
                     bypassDomains = bypassDomains,
                     suppressBypass = directReachabilityRepository.bypassSuppressed(activeNetworkKey),
+                    splitTunnelMode = splitTunnelMode,
                 )
             }.getOrElse {
                 runCatching { session.stop() }
@@ -1158,6 +1188,7 @@ class PlexusVpnService : VpnService() {
                     clientConfig,
                     established.fd,
                     blockedProcessUids = currentNightBlockedProcessUids(),
+                    proxiedProcessUids = currentSplitTunnelProxiedProcessUids(),
                     metricsPort = metricsPort,
                 )
                 engine.start(EngineStartRequest(compiled) { fd -> protect(fd) })
@@ -1178,6 +1209,7 @@ class PlexusVpnService : VpnService() {
                     clientConfig,
                     established.fd,
                     blockedProcessUids = currentNightBlockedProcessUids(),
+                    proxiedProcessUids = currentSplitTunnelProxiedProcessUids(),
                     metricsPort = metricsPort,
                 )
                 engine.start(EngineStartRequest(compiled) { fd -> protect(fd) })

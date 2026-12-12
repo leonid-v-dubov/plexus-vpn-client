@@ -54,6 +54,43 @@ do not erode those boundaries inside this repository.
 - Every xray config passed to the engine must keep the defensive log normalization
   (`logLevel`, `access:none`, `dnsLog:false`).
 
+## Bidirectional split tunneling
+
+- Split tunneling has exclusion and inclusion modes. Exclusion keeps the
+  historical direction (listed domain atoms route direct and everything else
+  uses the first proxy outbound). Inclusion reverses it: listed domain atoms
+  route proxy and an explicit terminal `tcp,udp` catch-all routes the rest
+  direct. Inclusion is therefore fail-open for unsniffed/unmatched traffic by
+  product design; never silently reuse exclusion rules for it.
+- The local settings mirror is the routing authority. `#plexus-split-v3`
+  subscription metadata is only an account-synchronization input stored in the
+  encrypted snapshot; the tunnel does not branch on account metadata directly.
+  A null exclusion domain list means legacy server/catalog behavior, while a
+  present empty list is a deliberate clearing. Country presets and the
+  automatic country catalog apply only in exclusion mode.
+- Application inclusion is a union with domain inclusion. Android first uses
+  `addAllowedApplication` for the included packages; xray also receives their
+  owner UIDs as a proxy rule placed after the ownerless/night block rules and
+  before domain rules. That owner rule is required because the terminal direct
+  catch-all would otherwise turn app-only inclusion back into direct traffic.
+  If none of the synced packages is installed, no owner rule exists and the
+  inclusion setup degrades to direct instead of accidentally becoming a full
+  VPN tunnel. Exclusion mode uses `addDisallowedApplication` as before.
+- Account synchronization is opt-in and whole-state last-write-wins through
+  `GET/PUT /api/vpn/split-tunnel`; there is no line-level merging. Enabling
+  sync with divergent local and account copies must ask the user which copy
+  wins. Afterwards a dirty local mirror uploads and an undirty mirror downloads
+  when the account revision differs from the last synced one; if dirty devices
+  race, the later PUT is the server-side last write. Never compare local
+  wall-clock edit times with server `updatedAt` — mobile clocks are not a
+  causal clock. Applying a remote state is not itself a local edit.
+- Inclusion mode with both inclusion lists empty is invalid. The client blocks
+  activation and the server rejects the write; do not represent it as an empty
+  Android allowed-application list, which Android treats as a full tunnel.
+- While the night traffic restriction is active, split app inclusion/exclusion
+  capture is temporarily disabled exactly like exclusions were before: the
+  disallowed apps must enter the tunnel before xray can blackhole them.
+
 ## Transport failover
 
 - Route failover is same-exit only: the selected endpoint pins the user-facing

@@ -3,6 +3,7 @@ package ing.plexus.vpn.reliability
 import android.content.Context
 import android.telephony.TelephonyManager
 import ing.plexus.vpn.core.control.TransportFailoverPolicy
+import ing.plexus.vpn.core.domain.SplitTunnelMode
 import ing.plexus.vpn.core.domain.TransportProtocol
 import ing.plexus.vpn.settings.VpnSettingsStore
 import ing.plexus.vpn.storage.EncryptedSubscriptionStore
@@ -29,15 +30,22 @@ object TunnelStartRestorer {
             context.getSystemService(TelephonyManager::class.java)?.networkCountryIso
                 ?.trim()?.lowercase()?.takeIf { it.length == 2 }
         }.getOrNull()
+        val splitTunnelMode = settingsStore.splitTunnelMode()
+        val splitTunnelDomains = when (splitTunnelMode) {
+            SplitTunnelMode.Include -> settingsStore.splitTunnelIncludeDomainAtoms().orEmpty()
+            SplitTunnelMode.Exclude -> settingsStore.splitTunnelExcludeDomainAtoms()
+                ?: CountryBypassPresets.effectiveDomainBypass(
+                    snapshot.bypassDomains,
+                    countryIso,
+                    settingsStore.domainBypassEnabled(),
+                    snapshot.bypassV2,
+                )
+        }
         return PendingTunnelStart(
             preferredEndpointId = preferredEndpointId,
             endpoints = usableEndpoints,
-            bypassDomains = CountryBypassPresets.effectiveDomainBypass(
-                snapshot.bypassDomains,
-                countryIso,
-                settingsStore.domainBypassEnabled(),
-                snapshot.bypassV2,
-            ),
+            bypassDomains = splitTunnelDomains,
+            splitTunnelMode = splitTunnelMode,
         )
     }
 }
