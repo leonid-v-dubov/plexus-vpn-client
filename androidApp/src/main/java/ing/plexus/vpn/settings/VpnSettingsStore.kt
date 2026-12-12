@@ -2,6 +2,7 @@ package ing.plexus.vpn.settings
 
 import android.content.Context
 import android.content.SharedPreferences
+import ing.plexus.vpn.core.domain.DnsFilterConfig
 import ing.plexus.vpn.core.domain.SplitTunnelMode
 import ing.plexus.vpn.core.domain.SplitTunnelV3
 import ing.plexus.vpn.ui.PlexusLanguage
@@ -28,6 +29,10 @@ class VpnSettingsStore(context: Context) {
         splitTunnelSyncEnabled = splitTunnelSyncEnabled(),
         countryPresetEnabled = preferences.getBoolean(KeyCountryPresetEnabled, false),
         domainBypassEnabled = preferences.getBoolean(KeyDomainBypassEnabled, true),
+        dnsFilterEnabled = dnsFilterEnabled(),
+        dnsFilterAdsTrackersEnabled = dnsFilterAdsTrackersEnabled(),
+        dnsFilterThreatsEnabled = dnsFilterThreatsEnabled(),
+        dnsFilterAllowlist = dnsFilterAllowlist(),
         killSwitchEnabled = preferences.getBoolean(KeyKillSwitchEnabled, false),
         nightSaverEnabled = preferences.getBoolean(KeyNightSaverEnabled, false),
         nightSaverStartMinute = preferences.getInt(KeyNightSaverStartMinute, 0),
@@ -254,6 +259,51 @@ class VpnSettingsStore(context: Context) {
         preferences.edit().putStringSet(KeyNightSaverAllowedApps, updated).apply()
     }
 
+    fun setDnsFilterEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KeyDnsFilterEnabled, enabled).apply()
+    }
+
+    fun dnsFilterEnabled(): Boolean = preferences.getBoolean(KeyDnsFilterEnabled, true)
+
+    fun setDnsFilterAdsTrackersEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KeyDnsFilterAdsTrackersEnabled, enabled).apply()
+    }
+
+    fun dnsFilterAdsTrackersEnabled(): Boolean = preferences.getBoolean(KeyDnsFilterAdsTrackersEnabled, true)
+
+    fun setDnsFilterThreatsEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KeyDnsFilterThreatsEnabled, enabled).apply()
+    }
+
+    fun dnsFilterThreatsEnabled(): Boolean = preferences.getBoolean(KeyDnsFilterThreatsEnabled, true)
+
+    fun dnsFilterAllowlist(): List<String> =
+        preferences.getString(KeyDnsFilterAllowlist, null)
+            ?.lineSequence()
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.toList()
+            .orEmpty()
+
+    fun setDnsFilterAllowlist(atoms: List<String>) {
+        preferences.edit().putString(KeyDnsFilterAllowlist, atoms.joinToString("\n")).apply()
+    }
+
+    fun dnsFilterConfig(): DnsFilterConfig = DnsFilterConfig(
+        enabled = dnsFilterEnabled(),
+        blockAdsTrackers = dnsFilterAdsTrackersEnabled(),
+        blockThreats = dnsFilterThreatsEnabled(),
+        allowlist = dnsFilterAllowlist(),
+    )
+
+    fun registerDnsFilterChangeListener(onChanged: () -> Unit): SharedPreferences.OnSharedPreferenceChangeListener {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key in DnsFilterPreferenceKeys) onChanged()
+        }
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+        return listener
+    }
+
     fun setKillSwitchEnabled(enabled: Boolean) {
         preferences.edit().putBoolean(KeyKillSwitchEnabled, enabled).apply()
     }
@@ -345,6 +395,10 @@ class VpnSettingsStore(context: Context) {
         private const val KeyCountryPresetEnabled = "country_preset_enabled"
         private const val KeyKillSwitchEnabled = "kill_switch_enabled"
         private const val KeyLastKnownHardLockdown = "last_known_hard_lockdown"
+        private const val KeyDnsFilterEnabled = "dns_filter_enabled"
+        private const val KeyDnsFilterAdsTrackersEnabled = "dns_filter_ads_trackers_enabled"
+        private const val KeyDnsFilterThreatsEnabled = "dns_filter_threats_enabled"
+        private const val KeyDnsFilterAllowlist = "dns_filter_allowlist"
         private const val KeyVpnDesiredConnected = "vpn_desired_connected"
         private const val KeyVpnDesiredConnectedAt = "vpn_desired_connected_at"
         private const val KeyVpnSessionWasConnected = "vpn_session_was_connected"
@@ -362,6 +416,12 @@ class VpnSettingsStore(context: Context) {
             KeySplitTunnelMode,
             KeySplitTunnelExcludeDomains,
             KeySplitTunnelIncludeDomains,
+        )
+        private val DnsFilterPreferenceKeys = setOf(
+            KeyDnsFilterEnabled,
+            KeyDnsFilterAdsTrackersEnabled,
+            KeyDnsFilterThreatsEnabled,
+            KeyDnsFilterAllowlist,
         )
         private val NightSaverPreferenceKeys = setOf(
             KeyNightSaverEnabled,

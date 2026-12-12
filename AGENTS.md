@@ -91,6 +91,36 @@ do not erode those boundaries inside this repository.
   capture is temporarily disabled exactly like exclusions were before: the
   disallowed apps must enter the tunnel before xray can blackhole them.
 
+## DNS filtering
+
+- DNS filtering is a device-local Android feature enabled by default in the
+  full/direct distribution so it works without a settings visit; the detailed
+  design and dynamic verification contract lives in `docs/dns-filtering.md`.
+  It is not server policy, not account-synchronized split-tunnel state and not
+  an antivirus product. An explicit off choice, the category switches and the
+  allowlist stay in local settings only.
+- DNS filtering is full-flavor/direct-distribution only. Google Play policy
+  prohibits apps that block or interfere with another app displaying ads,
+  so the play flavor must not expose the controls, enforce migrated local
+  preferences or bundle the artifact. A threat-only Play variant is a
+  separate future product/policy decision.
+- The runtime uses xray's DNS outbound plus the bundled geosite artifact in
+  `androidApp/src/full/assets/dns-filter/`; `scripts/build_dns_filter.py` owns
+  deliberate artifact updates and attribution. The compressed asset keeps the
+  nonstandard `.datgz` suffix because AAPT silently unpacks terminal `.gz`
+  assets and strips the extension. The runtime artifact store must
+  remain fail-open: a missing or corrupt artifact disables filtering for that
+  connect attempt, never VPN connectivity.
+- Routing order is security-sensitive: ownerless and night-saver blackhole UID
+  rules stay first; then `dns-vpn` internal resolver traffic goes to `proxy`,
+  port-53 TUN traffic goes to `dns-filter`, and only then the inclusion-mode
+  proxied-UID rule, domain rules and terminal direct catch-all. The inclusion
+  UID rule must not precede DNS interception because non-blocked DNS still
+  exits through `proxy` while filtered apps would otherwise bypass the feature.
+- There are no per-domain logs or blocked-query counters. Any future artifact
+  update channel must preserve the zero-telemetry boundary and use signed or
+  otherwise strongly authenticated first-party metadata.
+
 ## Transport failover
 
 - Route failover is same-exit only: the selected endpoint pins the user-facing

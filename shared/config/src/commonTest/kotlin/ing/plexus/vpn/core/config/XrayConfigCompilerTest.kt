@@ -1,5 +1,6 @@
 package ing.plexus.vpn.core.config
 
+import ing.plexus.vpn.core.domain.DnsFilterConfig
 import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.core.domain.SplitTunnelMode
 import ing.plexus.vpn.core.domain.TransportProtocol
@@ -311,6 +312,167 @@ class XrayConfigCompilerTest {
         )
         assertEquals("block", rules[1].jsonObject.getValue("outboundTag").jsonPrimitive.content)
         assertEquals("direct", rules[2].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+    }
+
+    @Test
+    fun compilesDnsFilterResolverOutboundAndRuleOrder() {
+        val endpoint = Endpoint(
+            id = "endpoint", title = "Finland", protocol = TransportProtocol.VlessReality,
+            server = "vpn.example", port = 8443,
+            uuid = "11111111-2222-3333-4444-555555555555", security = "reality", transport = "tcp",
+            sni = "mirror.example", flow = "xtls-rprx-vision", publicKey = "public-key", shortId = "short-id",
+        )
+        val root = Json.parseToJsonElement(
+            XrayConfigCompiler.clientConfig(
+                endpoint,
+                bypassDomains = listOf("example.org"),
+                dnsFilter = DnsFilterConfig(
+                    enabled = true,
+                    allowlist = listOf("Allowed.Example", "*.bad-input", "bad..input", "-bad.example", "παράδειγμα.example", "allowed.example"),
+                ),
+            ),
+        ).jsonObject
+
+        val dns = root.getValue("dns").jsonObject
+        assertEquals("dns-vpn", dns.getValue("tag").jsonPrimitive.content)
+        assertEquals(
+            listOf("1.1.1.1", "1.0.0.1"),
+            dns.getValue("servers").jsonArray.map { it.jsonPrimitive.content },
+        )
+
+        val outbounds = root.getValue("outbounds").jsonArray
+        val dnsOutbound = outbounds[1].jsonObject
+        assertEquals("dns", dnsOutbound.getValue("protocol").jsonPrimitive.content)
+        assertEquals("dns-filter", dnsOutbound.getValue("tag").jsonPrimitive.content)
+        assertEquals(
+            "proxy",
+            dnsOutbound.getValue("streamSettings").jsonObject
+                .getValue("sockopt").jsonObject
+                .getValue("dialerProxy").jsonPrimitive.content,
+        )
+        val dnsSettings = dnsOutbound.getValue("settings").jsonObject
+        assertEquals("1.1.1.1", dnsSettings.getValue("rewriteAddress").jsonPrimitive.content)
+        assertEquals("53", dnsSettings.getValue("rewritePort").jsonPrimitive.content)
+        val filterRules = dnsSettings.getValue("rules").jsonArray
+        assertEquals("direct", filterRules[0].jsonObject.getValue("action").jsonPrimitive.content)
+        assertEquals(
+            listOf("domain:allowed.example", "domain:bad-input"),
+            filterRules[0].jsonObject.getValue("domain").jsonArray.map { it.jsonPrimitive.content },
+        )
+        assertEquals("return", filterRules[1].jsonObject.getValue("action").jsonPrimitive.content)
+        assertEquals("3", filterRules[1].jsonObject.getValue("rCode").jsonPrimitive.content)
+        assertEquals("ext:plexus-filter.dat:ADTRACK", filterRules[1].jsonObject.getValue("domain").jsonArray.single().jsonPrimitive.content)
+        assertEquals("ext:plexus-filter.dat:THREAT", filterRules[2].jsonObject.getValue("domain").jsonArray.single().jsonPrimitive.content)
+        assertEquals("hijack", filterRules[3].jsonObject.getValue("action").jsonPrimitive.content)
+        assertEquals("1,28", filterRules[3].jsonObject.getValue("qType").jsonPrimitive.content)
+        assertEquals("direct", filterRules[4].jsonObject.getValue("action").jsonPrimitive.content)
+
+        val rules = root.getValue("routing").jsonObject.getValue("rules").jsonArray
+        assertEquals("proxy", rules[0].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("dns-vpn", rules[0].jsonObject.getValue("inboundTag").jsonArray.single().jsonPrimitive.content)
+        assertEquals("dns-filter", rules[1].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("53", rules[1].jsonObject.getValue("port").jsonPrimitive.content)
+        assertEquals("direct", rules[2].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+    }
+
+    @Test
+    fun dnsInterceptionStaysBehindSecurityBlocksAndBeforeInclusionCapture() {
+        val endpoint = Endpoint(
+            id = "endpoint", title = "Finland", protocol = TransportProtocol.VlessReality,
+            server = "vpn.example", port = 8443,
+            uuid = "11111111-2222-3333-4444-555555555555", security = "reality", transport = "tcp",
+            sni = "mirror.example", flow = "xtls-rprx-vision", publicKey = "public-key", shortId = "short-id",
+        )
+        val root = Json.parseToJsonElement(
+            XrayConfigCompiler.androidTunConfig(
+                XrayConfigCompiler.clientConfig(
+                    endpoint,
+                    bypassDomains = listOf("example.org"),
+                    splitTunnelMode = SplitTunnelMode.Include,
+                    dnsFilter = DnsFilterConfig(enabled = true),
+                ),
+                42,
+                blockedProcessUids = setOf(10123),
+                proxiedProcessUids = setOf(10042),
+                dnsFilterAssetDir = "/data/user/0/app/files/dns-filter",
+            ),
+        ).jsonObject
+        assertEquals(
+            "/data/user/0/app/files/dns-filter",
+            root.getValue("env").jsonObject.getValue("xray.location.asset").jsonPrimitive.content,
+        )
+        val rules = root.getValue("routing").jsonObject.getValue("rules").jsonArray
+        val tags = rules.map { it.jsonObject.getValue("outboundTag").jsonPrimitive.content }
+        assertEquals(listOf("block", "block", "proxy", "dns-filter", "proxy", "proxy", "direct"), tags)
+        assertEquals("dns-vpn", rules[2].jsonObject.getValue("inboundTag").jsonArray.single().jsonPrimitive.content)
+        assertEquals("53", rules[3].jsonObject.getValue("port").jsonPrimitive.content)
+        assertEquals("tcp,udp", rules[3].jsonObject.getValue("network").jsonPrimitive.content)
+        assertEquals("10042", rules[4].jsonObject.getValue("process").jsonArray.single().jsonPrimitive.content)
+    }
+
+    @Test
+    fun dnsFilterCategoryTogglesControlOnlyTheirBlockRules() {
+        val endpoint = Endpoint(
+            id = "endpoint", title = "Finland", protocol = TransportProtocol.VlessReality,
+            server = "vpn.example", port = 8443,
+            uuid = "11111111-2222-3333-4444-555555555555", security = "reality", transport = "tcp",
+            sni = "mirror.example", flow = "xtls-rprx-vision", publicKey = "public-key", shortId = "short-id",
+        )
+        val root = Json.parseToJsonElement(
+            XrayConfigCompiler.clientConfig(
+                endpoint,
+                dnsFilter = DnsFilterConfig(enabled = true, blockAdsTrackers = false, blockThreats = true),
+            ),
+        ).jsonObject
+        val filterRules = root.getValue("outbounds").jsonArray[1].jsonObject
+            .getValue("settings").jsonObject.getValue("rules").jsonArray
+
+        assertEquals(3, filterRules.size)
+        assertEquals("ext:plexus-filter.dat:THREAT", filterRules[0].jsonObject.getValue("domain").jsonArray.single().jsonPrimitive.content)
+        assertEquals("hijack", filterRules[1].jsonObject.getValue("action").jsonPrimitive.content)
+        assertEquals("direct", filterRules[2].jsonObject.getValue("action").jsonPrimitive.content)
+    }
+
+    @Test
+    fun vkturnConfigCompilesSameDnsFilteringShape() {
+        val endpoint = Endpoint(
+            id = "endpoint", title = "Finland", protocol = TransportProtocol.AmneziaWg,
+            server = "vpn.example", port = 8443,
+            uuid = "11111111-2222-3333-4444-555555555555", security = "reality", transport = "tcp",
+        )
+        val root = Json.parseToJsonElement(
+            XrayConfigCompiler.vkturnClientConfig(
+                endpoint,
+                socksPort = 18080,
+                splitTunnelMode = SplitTunnelMode.Include,
+                dnsFilter = DnsFilterConfig(enabled = true),
+            ),
+        ).jsonObject
+        val outbounds = root.getValue("outbounds").jsonArray
+        val rules = root.getValue("routing").jsonObject.getValue("rules").jsonArray
+
+        assertEquals("socks", outbounds[0].jsonObject.getValue("protocol").jsonPrimitive.content)
+        assertEquals("dns", outbounds[1].jsonObject.getValue("protocol").jsonPrimitive.content)
+        assertEquals("proxy", rules[0].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("dns-filter", rules[1].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("direct", rules.last().jsonObject.getValue("outboundTag").jsonPrimitive.content)
+    }
+
+    @Test
+    fun disabledDnsFilterKeepsLegacyConfigShape() {
+        val endpoint = Endpoint(
+            id = "endpoint", title = "Finland", protocol = TransportProtocol.VlessReality,
+            server = "vpn.example", port = 8443,
+            uuid = "11111111-2222-3333-4444-555555555555", security = "reality", transport = "tcp",
+            sni = "mirror.example", flow = "xtls-rprx-vision", publicKey = "public-key", shortId = "short-id",
+        )
+        val root = Json.parseToJsonElement(XrayConfigCompiler.clientConfig(endpoint)).jsonObject
+
+        assertFalse(root.containsKey("dns"))
+        assertFalse(root.getValue("outbounds").jsonArray.any { it.jsonObject["tag"]?.jsonPrimitive?.content == "dns-filter" })
+        assertFalse(root.getValue("routing").jsonObject.getValue("rules").jsonArray.any {
+            it.jsonObject["outboundTag"]?.jsonPrimitive?.content == "dns-filter"
+        })
     }
 
 }
