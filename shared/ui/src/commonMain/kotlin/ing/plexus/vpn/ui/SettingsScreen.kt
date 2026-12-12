@@ -336,7 +336,9 @@ private fun SettingsHomeScreen(
             )
         }
 
-        HomeSection(title = strings.supportTitle, caption = strings.feedbackCaption) {
+        var showSignOutConfirm by remember { mutableStateOf(false) }
+
+        HomeSection(title = strings.supportDiagnosticsTitle, caption = "") {
             IconNavigationRow(
                 icon = { Icon(Icons.Default.Email, contentDescription = null, tint = plexusSemanticColors().accentBrand, modifier = Modifier.size(20.dp)) },
                 title = strings.feedbackTitle,
@@ -344,9 +346,6 @@ private fun SettingsHomeScreen(
                 enabled = true,
                 onClick = onOpenFeedback,
             )
-        }
-
-        HomeSection(title = strings.diagnosticsTitle, caption = strings.diagnosticsCaption) {
             IconNavigationRow(
                 icon = { DiagnosticsLogGlyph(tint = plexusSemanticColors().accentBrand) },
                 title = strings.diagnosticsLogTitle,
@@ -362,7 +361,7 @@ private fun SettingsHomeScreen(
                 title = strings.signOutTitle,
                 summary = strings.signOutSummary,
                 enabled = true,
-                onClick = onSignOut,
+                onClick = { showSignOutConfirm = true },
             )
             IconNavigationRow(
                 icon = { Icon(Icons.Default.Delete, contentDescription = null, tint = plexusSemanticColors().error, modifier = Modifier.size(20.dp)) },
@@ -373,6 +372,29 @@ private fun SettingsHomeScreen(
                 onClick = onDeleteAccount,
             )
         }
+        if (showSignOutConfirm) {
+            PlexusAlertDialog(
+                onDismissRequest = { showSignOutConfirm = false },
+                title = { Text(strings.signOutConfirmTitle) },
+                text = { Text(strings.signOutConfirmBody) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showSignOutConfirm = false
+                            onSignOut()
+                        },
+                    ) {
+                        Text(strings.signOutTitle)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showSignOutConfirm = false }) {
+                        Text(strings.cancel)
+                    }
+                },
+            )
+        }
+
         Text(
             text = versionText,
             color = plexusSemanticColors().textMuted,

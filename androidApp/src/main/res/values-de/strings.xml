@@ -48,6 +48,7 @@
     <string name="subscription_auto_refresh_label">Automatische Aktualisierung</string>
     <string name="subscription_auto_refresh_every_hours">alle %1$d Std.</string>
     <string name="endpoints_title">Endpunkte</string>
+    <string name="endpoint_fastest_eu">Schnellster in der EU</string>
     <string name="no_endpoints_yet">Endpunkte erscheinen hier, nachdem das Abonnement aktualisiert wurde.</string>
     <string name="subscription_input_title">Geben Sie Ihren Plexus-Abonnementlink ein</string>
     <string name="subscription_url_label">Abonnement-URL</string>
@@ -327,4 +328,7 @@
     <string name="reliability_always_on_description">Android kann den Tunnel automatisch neu starten, wenn der App-Prozess beendet wird. Aktivieren Sie „Immer aktiv“ für Plexus VPN in den System-VPN-Einstellungen; „Verbindungen ohne VPN blockieren“ verhindert zusätzlich Datenlecks.</string>
     <string name="reliability_banner_ok">Hintergrundbetrieb uneingeschränkt</string>
     <string name="reliability_banner_limited">Hintergrundbetrieb eingeschränkt</string>
+    <string name="settings_support_diagnostics">Support &amp; Diagnose</string>
+    <string name="sign_out_confirm_title">Abmelden?</string>
+    <string name="sign_out_confirm_body">VPN-Profil und Anmeldesitzung werden von diesem Gerät entfernt.</string>
 </resources>

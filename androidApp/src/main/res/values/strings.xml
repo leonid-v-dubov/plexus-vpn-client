@@ -48,6 +48,7 @@
     <string name="subscription_auto_refresh_label">Auto-refresh</string>
     <string name="subscription_auto_refresh_every_hours">every %1$d h</string>
     <string name="endpoints_title">Endpoints</string>
+    <string name="endpoint_fastest_eu">Fastest in the EU</string>
     <string name="no_endpoints_yet">Endpoints appear here after the subscription is updated.</string>
     <string name="subscription_input_title">Enter your Plexus subscription link</string>
     <string name="subscription_url_label">Subscription URL</string>
@@ -327,4 +328,7 @@
     <string name="reliability_always_on_description">Android can restart the tunnel automatically if the app process is stopped. Enable "Always-on VPN" for Plexus VPN in the system VPN settings; "Block connections without VPN" additionally prevents traffic leaks.</string>
     <string name="reliability_banner_ok">Background operation unrestricted</string>
     <string name="reliability_banner_limited">Background operation restricted</string>
+    <string name="settings_support_diagnostics">Support &amp; diagnostics</string>
+    <string name="sign_out_confirm_title">Sign out?</string>
+    <string name="sign_out_confirm_body">The VPN profile and sign-in session are removed from this device.</string>
 </resources>

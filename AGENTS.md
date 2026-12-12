@@ -64,6 +64,13 @@ do not erode those boundaries inside this repository.
   paths, country relays and the xhttp reserve of the same exit collapse into one
   row; users never choose firstbyte/Beget/xhttp manually. Manual selection pins
   the exit only, while transport choice inside it is automatic.
+- The endpoint picker also exposes the local pseudo-selection sentinel
+  `automatic:fastest-eu` (`EndpointSelectionIds.AutomaticFastestEu`). It is
+  persisted as the snapshot selection but is never a server route id: connect
+  resolves it to the fastest measured non-Russian logical exit, currently a
+  transitional inventory heuristic until subscriptions publish explicit exit
+  geography. Repository selection validation and refresh preservation must
+  treat that sentinel as valid even though no endpoint carries the id.
 - The subscription carries two direct REALITY decoys of the same edge path
   (`reality` and `reality-ru`, differing only in SNI). They are one logical
   direct slot per physical edge host:port: the selection policy keeps only the

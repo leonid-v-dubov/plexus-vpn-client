@@ -3,6 +3,7 @@ package ing.plexus.vpn.core.subscription
 import ing.plexus.vpn.core.api.SubscriptionApi
 import ing.plexus.vpn.core.api.SubscriptionTransportFailureKind
 import ing.plexus.vpn.core.api.SubscriptionTransportResult
+import ing.plexus.vpn.core.domain.EndpointSelectionIds
 import ing.plexus.vpn.core.domain.SubscriptionSnapshot
 
 /** Platform persistence boundary. Implementations must encrypt the whole
@@ -46,7 +47,9 @@ class LegacySubscriptionRepository(
 
     fun selectEndpoint(endpointId: String): SubscriptionSnapshot? {
         val current = current() ?: return null
-        if (current.endpoints.none { it.id == endpointId }) return current
+        val supportedSelection = endpointId == EndpointSelectionIds.AutomaticFastestEu ||
+            current.endpoints.any { it.id == endpointId }
+        if (!supportedSelection) return current
         val updated = current.copy(selectedEndpointId = endpointId)
         return runCatching {
             store.save(updated)
@@ -104,7 +107,10 @@ class LegacySubscriptionRepository(
         }
         val endpoints = parsed.endpoints
         val selected = previous?.selectedEndpointId
-            ?.takeIf { selectedId -> endpoints.any { it.id == selectedId } }
+            ?.takeIf { selectedId ->
+                selectedId == EndpointSelectionIds.AutomaticFastestEu ||
+                    endpoints.any { it.id == selectedId }
+            }
             ?: endpoints.first().id
         val headers = fetched.headers
         val snapshot = SubscriptionSnapshot(

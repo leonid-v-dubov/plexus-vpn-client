@@ -2,6 +2,7 @@ package ing.plexus.vpn.core.control
 
 import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.core.domain.EndpointRouteClass
+import ing.plexus.vpn.core.domain.EndpointSelectionIds
 import ing.plexus.vpn.core.domain.TransportProtocol
 
 /** Same-exit transport failover rules. The exit is deliberately derived from
@@ -10,6 +11,10 @@ import ing.plexus.vpn.core.domain.TransportProtocol
  * exit itself. Unknown custom subscriptions simply fail closed into exact-title
  * groups instead of silently changing egress geography. */
 object TransportFailoverPolicy {
+    /** Persisted user selection sentinel for the automatic EU row. The id is
+     *  local-only and intentionally cannot collide with server route ids. */
+    const val AutomaticFastestEuEndpointId = EndpointSelectionIds.AutomaticFastestEu
+
     data class Plan(
         val endpoints: List<Endpoint>,
         val preferredEndpointId: String?,
@@ -69,6 +74,40 @@ object TransportFailoverPolicy {
         // preferred/current lookup: a reserve transport is failover machinery
         // and need not itself be present in the endpoint list.
         return endpoints.filter { isPrimaryTransport(it) && sameExit(it, activeEndpoint) }
+    }
+
+    /** Transitional inventory heuristic for the automatic EU selection. The
+     * subscription does not yet publish exit geography, and the current
+     * non-Russian inventory is European; once explicit exit-country metadata
+     * exists this heuristic must be replaced rather than broadened. */
+    fun isRussianExitTitle(title: String): Boolean {
+        val normalized = title.lowercase()
+        return "moscow" in normalized || "russia" in normalized ||
+            "moskau" in normalized || "russland" in normalized ||
+            "москва" in normalized || "россия" in normalized
+    }
+
+    /** Resolves the automatic EU row to the fastest measured non-Russian
+     * logical exit. Measured rows win over unmeasured ones; with no evidence
+     * the first stable row keeps behavior deterministic. The input map carries
+     * foreground RTT measurements by visible row id. */
+    fun fastestEuropeanExit(
+        endpoints: List<Endpoint>,
+        activeEndpointId: String?,
+        latencyByEndpointId: Map<String, Int>,
+    ): Endpoint? {
+        val europeanRows = visibleEndpoints(endpoints, activeEndpointId)
+            .filter { it.protocol != TransportProtocol.Unsupported }
+            .filterNot { isRussianExitTitle(it.title) }
+        if (europeanRows.isEmpty()) return null
+        return europeanRows
+            .mapNotNull { endpoint ->
+                val latency = latencyByEndpointId[endpoint.id] ?: endpoint.latencyMs
+                latency?.let { endpoint to it }
+            }
+            .minByOrNull { (_, latency) -> latency }
+            ?.first
+            ?: europeanRows.first()
     }
 
     /** Whether an endpoint id belongs to a synthetic vkturn fallback
