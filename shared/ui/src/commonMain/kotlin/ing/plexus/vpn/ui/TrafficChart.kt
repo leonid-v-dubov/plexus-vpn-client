@@ -38,6 +38,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -141,6 +142,7 @@ fun TrafficStackedBarChart(
             start = Offset(0f, maxLineY),
             end = Offset(size.width, maxLineY),
             strokeWidth = 1.dp.toPx(),
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f)),
         )
     }
 }
@@ -446,9 +448,7 @@ fun TrafficMiniCard(
     quotaText: String? = null,
     quotaProgress: Float? = null,
     quotaExpiresText: String? = null,
-    axisStartLabel: String = "-24 h",
-    axisMidLabel: String = "-12 h",
-    axisEndLabel: String = "0",
+    axisLabels: List<String> = listOf("-24 h", "-18 h", "-12 h", "-6 h", "0"),
 ) {
     val colors = plexusSemanticColors()
     val empty = bars.all { it.proxyBytes + it.bypassBytes == 0L }
@@ -517,7 +517,7 @@ fun TrafficMiniCard(
                         text = scaleText,
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .background(colors.surfaceRaised.copy(alpha = 0.92f), RoundedCornerShape(4.dp))
+                            .background(colors.surfaceRaised, RoundedCornerShape(4.dp))
                             .padding(horizontal = 3.dp),
                         color = colors.textMuted,
                         fontSize = PlexusTypography.Caption.fontSize,
@@ -542,27 +542,29 @@ fun TrafficMiniCard(
                     }
                 }
                 Row(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = axisStartLabel,
-                        modifier = Modifier.weight(1f),
-                        color = colors.textMuted,
-                        fontSize = PlexusTypography.Caption.fontSize,
-                        lineHeight = PlexusTypography.Caption.lineHeight,
-                    )
-                    Text(
-                        text = axisMidLabel,
-                        color = colors.textMuted,
-                        fontSize = PlexusTypography.Caption.fontSize,
-                        lineHeight = PlexusTypography.Caption.lineHeight,
-                    )
-                    Text(
-                        text = axisEndLabel,
-                        modifier = Modifier.weight(1f),
-                        color = colors.textMuted,
-                        fontSize = PlexusTypography.Caption.fontSize,
-                        lineHeight = PlexusTypography.Caption.lineHeight,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                    )
+                    val cells = axisLabels.take(4)
+                    val lastLabel = axisLabels.getOrNull(4).orEmpty()
+                    cells.forEachIndexed { index, label ->
+                        Box(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = label,
+                                color = colors.textMuted,
+                                fontSize = PlexusTypography.Caption.fontSize,
+                                lineHeight = PlexusTypography.Caption.lineHeight,
+                                maxLines = 1,
+                            )
+                            if (index == cells.lastIndex) {
+                                Text(
+                                    text = lastLabel,
+                                    modifier = Modifier.align(Alignment.CenterEnd),
+                                    color = colors.textMuted,
+                                    fontSize = PlexusTypography.Caption.fontSize,
+                                    lineHeight = PlexusTypography.Caption.lineHeight,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
                 }
             }
             Row(
