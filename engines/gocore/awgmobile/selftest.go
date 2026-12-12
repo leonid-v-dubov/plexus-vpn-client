@@ -106,9 +106,12 @@ func SelfTest(configJSON, target string, timeoutMs int) string {
 	if err := json.Unmarshal([]byte(configJSON), &cfg); err != nil {
 		return "FAIL parse config: " + err.Error()
 	}
-	src, err := netip.ParseAddr(cfg.Address)
-	if err != nil || !src.Is4() {
-		return fmt.Sprintf("FAIL tunnel address must be IPv4: %v", err)
+	// The minted device state carries the CIDR shape ("ip/prefix") exactly
+	// like the production tunnel config, so the selftest must accept it too —
+	// otherwise the harness rejects the very input the production path takes.
+	src, err := socksTunnelAddr(cfg.Address)
+	if err != nil {
+		return "FAIL " + err.Error()
 	}
 	dst, err := netip.ParseAddr(target)
 	if err != nil || !dst.Is4() {
