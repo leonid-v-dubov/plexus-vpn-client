@@ -1,6 +1,7 @@
 package ing.plexus.vpn.core.config
 
 import ing.plexus.vpn.core.domain.Endpoint
+import ing.plexus.vpn.core.domain.SplitTunnelMode
 import ing.plexus.vpn.core.domain.TransportProtocol
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -123,6 +124,97 @@ class XrayConfigCompilerTest {
         val androidRules = androidRoot.getValue("routing").jsonObject.getValue("rules").jsonArray
         assertEquals("block", androidRules[0].jsonObject.getValue("outboundTag").jsonPrimitive.content)
         assertEquals("direct", androidRules[1].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+    }
+
+    @Test
+    fun inclusionModeInvertsDomainRulesAndAddsTerminalDirectCatchAll() {
+        val endpoint = Endpoint(
+            id = "endpoint", title = "Finland", protocol = TransportProtocol.VlessReality,
+            server = "vpn.example", port = 8443,
+            uuid = "11111111-2222-3333-4444-555555555555", security = "reality", transport = "tcp",
+            sni = "mirror.example", flow = "xtls-rprx-vision", publicKey = "public-key", shortId = "short-id",
+        )
+        val root = Json.parseToJsonElement(
+            XrayConfigCompiler.clientConfig(
+                endpoint,
+                listOf("example.com", "geoip:private"),
+                splitTunnelMode = SplitTunnelMode.Include,
+            ),
+        ).jsonObject
+        val rules = root.getValue("routing").jsonObject.getValue("rules").jsonArray
+        assertEquals("proxy", rules[0].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("proxy", rules[1].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        val terminal = rules[2].jsonObject
+        assertEquals("direct", terminal.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("tcp,udp", terminal.getValue("network").jsonPrimitive.content)
+
+        val androidRoot = Json.parseToJsonElement(
+            XrayConfigCompiler.androidTunConfig(
+                XrayConfigCompiler.clientConfig(
+                    endpoint,
+                    listOf("example.com"),
+                    splitTunnelMode = SplitTunnelMode.Include,
+                ),
+                42,
+                blockedProcessUids = setOf(10123),
+            ),
+        ).jsonObject
+        val androidRules = androidRoot.getValue("routing").jsonObject.getValue("rules").jsonArray
+        assertEquals("block", androidRules[0].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("block", androidRules[1].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("proxy", androidRules[2].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("direct", androidRules[3].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+    }
+
+    @Test
+    fun inclusionAppOwnerRulePrecedesDomainAndTerminalRules() {
+        val endpoint = Endpoint(
+            id = "endpoint", title = "Finland", protocol = TransportProtocol.VlessReality,
+            server = "vpn.example", port = 8443,
+            uuid = "11111111-2222-3333-4444-555555555555", security = "reality", transport = "tcp",
+            sni = "mirror.example", flow = "xtls-rprx-vision", publicKey = "public-key", shortId = "short-id",
+        )
+        val root = Json.parseToJsonElement(
+            XrayConfigCompiler.androidTunConfig(
+                XrayConfigCompiler.clientConfig(
+                    endpoint,
+                    emptyList(),
+                    splitTunnelMode = SplitTunnelMode.Include,
+                ),
+                42,
+                proxiedProcessUids = setOf(10123, 10042),
+            ),
+        ).jsonObject
+        val rules = root.getValue("routing").jsonObject.getValue("rules").jsonArray
+        assertEquals("block", rules[0].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        val appRule = rules[1].jsonObject
+        assertEquals("proxy", appRule.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals(
+            listOf("10042", "10123"),
+            appRule.getValue("process").jsonArray.map { it.jsonPrimitive.content },
+        )
+        assertEquals("direct", rules[2].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+    }
+
+    @Test
+    fun vkturnInclusionKeepsProxyRulesWhenBypassSuppressionIsActive() {
+        val endpoint = Endpoint(
+            id = "moscow:vkturn",
+            title = "Moscow",
+            protocol = TransportProtocol.AmneziaWg,
+        )
+        val root = Json.parseToJsonElement(
+            XrayConfigCompiler.vkturnClientConfig(
+                endpoint,
+                socksPort = 47818,
+                bypassDomains = listOf("example.com"),
+                suppressBypass = true,
+                splitTunnelMode = SplitTunnelMode.Include,
+            ),
+        ).jsonObject
+        val rules = root.getValue("routing").jsonObject.getValue("rules").jsonArray
+        assertEquals("proxy", rules[0].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("direct", rules[1].jsonObject.getValue("outboundTag").jsonPrimitive.content)
     }
 
     @Test
