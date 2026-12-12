@@ -56,6 +56,12 @@ data class Endpoint(
     val entryCountry: String? = null,
 )
 
+/** Local endpoint-selection sentinel ids persisted inside subscription
+ * snapshots. They are not server route ids and must never be transmitted. */
+object EndpointSelectionIds {
+    const val AutomaticFastestEu = "automatic:fastest-eu"
+}
+
 data class QuotaSnapshot(
     val usedBytes: Long? = null,
     val totalBytes: Long? = null,
