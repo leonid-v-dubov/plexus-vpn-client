@@ -461,7 +461,7 @@ class MainActivity : ComponentActivity() {
             val monthlyQuotaText = when {
                 usedBytes != null && totalBytes != null ->
                     formatBytes(usedBytes) + "/" + formatBytes(totalBytes)
-                usedBytes != null -> formatBytes(usedBytes)
+                usedBytes != null -> formatBytes(usedBytes) + "/∞"
                 else -> null
             }
             val dailyUsedBytes = currentSubscription?.quota?.dailyUsedBytes
@@ -993,7 +993,7 @@ class MainActivity : ComponentActivity() {
                             val bypassSum = totals.fold(0L) { acc, t -> acc + t.bypassTotal }
                             TrafficMiniUiState(
                                 title = stringResource(R.string.traffic_mini_title),
-                                scaleText = formatBytes(ing.plexus.vpn.ui.trafficScaleCeiling(totals.maxOf { it.proxyTotal + it.bypassTotal })),
+                                scaleText = formatBytes(totals.maxOf { it.proxyTotal + it.bypassTotal }),
                                 proxyText = formatBytes(proxySum),
                                 bypassText = formatBytes(bypassSum),
                                 emptyText = stringResource(R.string.traffic_empty),

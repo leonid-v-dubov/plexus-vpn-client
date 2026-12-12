@@ -109,7 +109,7 @@ fun TrafficStackedBarChart(
 ) {
     Canvas(modifier = modifier) {
         if (bars.isEmpty()) return@Canvas
-        val maxValue = trafficScaleCeiling(bars.maxOf { it.proxyBytes + it.bypassBytes })
+        val maxValue = bars.maxOf { it.proxyBytes + it.bypassBytes }.coerceAtLeast(1L)
         val slotWidth = size.width / bars.size
         val barWidth = (slotWidth * 0.62f).coerceAtLeast(1f)
         val cornerRadius = CornerRadius(minOf(3.dp.toPx(), barWidth / 2f))
@@ -145,15 +145,6 @@ fun TrafficStackedBarChart(
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f)),
         )
     }
-}
-
-/** Scale ceiling for the mini traffic chart: the nice byte ceiling above the
- *  data peak, stepped one ladder rung up when the peak would nearly touch it,
- *  so bars keep visible headroom under the maximum marker line. */
-fun trafficScaleCeiling(value: Long): Long {
-    if (value <= 0L) return 1L
-    val base = niceByteCeiling(value)
-    return if (base.toDouble() / value.toDouble() < 1.3) niceByteCeiling(base + 1L) else base
 }
 
 /** Smallest "nice" byte ceiling at or above [value] from the 1/2/2.5/5 x10^n
@@ -463,12 +454,21 @@ fun TrafficMiniCard(
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
+                    text = if (empty) "" else scaleText,
+                    color = colors.textMuted,
+                    fontSize = PlexusTypography.Caption.fontSize,
+                    lineHeight = PlexusTypography.Caption.lineHeight,
+                    maxLines = 1,
+                )
+                Text(
                     text = title,
                     modifier = Modifier.weight(1f),
                     color = colors.textPrimary,
                     fontSize = PlexusTypography.Caption.fontSize,
                     lineHeight = PlexusTypography.Caption.lineHeight,
                     fontWeight = FontWeight.SemiBold,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    maxLines = 1,
                 )
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -510,18 +510,8 @@ fun TrafficMiniCard(
                 ) {
                     TrafficStackedBarChart(
                         bars = bars,
-                        heightScale = 0.82f,
+                        heightScale = 1f,
                         modifier = Modifier.fillMaxSize(),
-                    )
-                    Text(
-                        text = scaleText,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .background(colors.surfaceRaised, RoundedCornerShape(4.dp))
-                            .padding(horizontal = 3.dp),
-                        color = colors.textMuted,
-                        fontSize = PlexusTypography.Caption.fontSize,
-                        lineHeight = PlexusTypography.Caption.lineHeight,
                     )
                 }
             }
