@@ -8,7 +8,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -582,29 +580,24 @@ fun TrafficMiniCard(
             }
             quotaProgress?.let { progress ->
                 val fraction = progress.coerceIn(0f, 1f)
-                BoxWithConstraints(
+                val trackColor = colors.border
+                val levelColors = listOf(colors.success, colors.warning, colors.error)
+                Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 7.dp)
                         .height(4.dp)
-                        .background(colors.border, RoundedCornerShape(PlexusRadius.Pill)),
+                        .clip(RoundedCornerShape(PlexusRadius.Pill)),
                 ) {
-                    val fullWidth = maxWidth
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(fraction)
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(PlexusRadius.Pill)),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .requiredWidth(fullWidth)
-                                .height(4.dp)
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(colors.success, colors.warning, colors.error),
-                                    ),
-                                ),
+                    drawRect(color = trackColor)
+                    if (fraction > 0f) {
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colors = levelColors,
+                                startX = 0f,
+                                endX = size.width,
+                            ),
+                            size = Size(size.width * fraction, size.height),
                         )
                     }
                 }

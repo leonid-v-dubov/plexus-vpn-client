@@ -27,13 +27,17 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
@@ -88,6 +92,9 @@ import ing.plexus.vpn.update.UpdateCheckSource
 import ing.plexus.vpn.ui.AppUpdateStage
 import ing.plexus.vpn.ui.AppUpdateStrings
 import ing.plexus.vpn.ui.AppUpdateUiState
+import ing.plexus.vpn.ui.PauseSliderField
+import ing.plexus.vpn.ui.PauseSliderScale
+import ing.plexus.vpn.ui.PauseValuePill
 import ing.plexus.vpn.ui.PlexusAlertDialog
 import ing.plexus.vpn.ui.ConnectScreenStrings
 import ing.plexus.vpn.ui.EntrySplashOverlay
@@ -140,6 +147,8 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 
 class MainActivity : ComponentActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -203,6 +212,8 @@ class MainActivity : ComponentActivity() {
     private var splitTunnelConflictState by mutableStateOf<VpnAuthClient.SplitTunnelAccountState?>(null)
     private var splitTunnelUploadJob: kotlinx.coroutines.Job? = null
     private var showVpnDisclosure by mutableStateOf(false)
+    private var showPauseDialog by mutableStateOf(false)
+    private var pausedUntilEpochMs by mutableLongStateOf(0L)
     private var appUpdateDialogVisible by mutableStateOf(false)
     private var networkCountryIso by mutableStateOf<String?>(null)
     private var speedTestStates by mutableStateOf<Map<String, SpeedTestRowState>>(emptyMap())
@@ -321,6 +332,7 @@ class MainActivity : ComponentActivity() {
             loadAuthProviders()
         }
         snapshot = TunnelStateBus.lastSnapshot ?: ConnectionSnapshot()
+        pausedUntilEpochMs = settingsStore.vpnPauseUntil()
         VpnReliabilityController.evaluate(applicationContext, "activity-start")
         sessionStatsBaseline = TunnelStateBus.sessionStatsBaseline
         updateSessionStats()
@@ -336,6 +348,7 @@ class MainActivity : ComponentActivity() {
             mainHandler.post {
                 val phaseBeforeUpdate = snapshot.phase
                 snapshot = serviceSnapshot
+                pausedUntilEpochMs = settingsStore.vpnPauseUntil()
                 updateSessionStats()
                 if (phaseBeforeUpdate != ConnectionPhase.Connected && serviceSnapshot.phase == ConnectionPhase.Connected) {
                     // The machine hosts are often unreachable without the tunnel
@@ -511,6 +524,9 @@ class MainActivity : ComponentActivity() {
                 connected = stringResource(R.string.connected),
                 degraded = stringResource(R.string.degraded),
                 stop = stringResource(R.string.stop),
+                pause = stringResource(R.string.pause),
+                paused = stringResource(R.string.paused),
+                resume = stringResource(R.string.resume),
                 disconnected = stringResource(R.string.disconnected),
                 connectionFailed = stringResource(R.string.connection_failed),
                 endpointSummary = stringResource(R.string.endpoint_summary),
@@ -1071,6 +1087,12 @@ class MainActivity : ComponentActivity() {
                         onSpeedTestSizeChange = { speedTestSizeBytes = it },
                         onStartSpeedTest = ::startSpeedTest,
                         onConnectClick = ::toggleTunnel,
+                        pausedUntilText = if (pausedUntilEpochMs > System.currentTimeMillis()) {
+                            stringResource(R.string.paused_until, formatTimeOfDay(pausedUntilEpochMs))
+                        } else {
+                            null
+                        },
+                        onPauseClick = { showPauseDialog = true },
                         onSelectEndpoint = ::selectEndpoint,
                         onOpenSubscriptionSettings = {
                             settingsPage = SettingsPage.Subscription
@@ -1116,6 +1138,50 @@ class MainActivity : ComponentActivity() {
                         dismissButton = {
                             TextButton(onClick = ::dismissVpnDisclosure) {
                                 Text(stringResource(R.string.vpn_disclosure_not_now))
+                            }
+                        },
+                    )
+                }
+                if (showPauseDialog) {
+                    var pauseFraction by remember { mutableFloatStateOf(PauseSliderScale.minutesToPos(49)) }
+                    val pauseMinutes = PauseSliderScale.posToMinutes(pauseFraction)
+                    PlexusAlertDialog(
+                        onDismissRequest = { showPauseDialog = false },
+                        title = { Text(stringResource(R.string.pause_vpn_title)) },
+                        text = {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                PauseValuePill(
+                                    minutes = pauseMinutes,
+                                    hourUnit = stringResource(R.string.pause_pill_hour_unit),
+                                    minuteUnit = stringResource(R.string.pause_pill_minute_unit),
+                                )
+                                PauseSliderField(
+                                    fraction = pauseFraction,
+                                    onFractionChange = { pauseFraction = it },
+                                    tickLabels = listOf(
+                                        stringResource(R.string.pause_tick_minutes, 5),
+                                        stringResource(R.string.pause_tick_minutes, 15),
+                                        stringResource(R.string.pause_tick_minutes, 30),
+                                        stringResource(R.string.pause_tick_hours, 1),
+                                        stringResource(R.string.pause_tick_hours, 2),
+                                        stringResource(R.string.pause_tick_hours, 4),
+                                        stringResource(R.string.pause_tick_hours, 8),
+                                    ),
+                                    modifier = Modifier.padding(top = 18.dp),
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                showPauseDialog = false
+                                pauseTunnel(System.currentTimeMillis() + pauseMinutes * 60_000L)
+                            }) {
+                                Text(stringResource(R.string.pause))
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showPauseDialog = false }) {
+                                Text(stringResource(R.string.cancel))
                             }
                         },
                     )
@@ -1213,6 +1279,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         activityResumed = true
+        pausedUntilEpochMs = settingsStore.vpnPauseUntil()
         updateSessionStats()
         syncSessionStatsTicker()
         refreshNetworkCountryIso()
@@ -3059,6 +3126,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun pauseTunnel(untilEpochMs: Long) {
+        cancelSpeedTestMeasurement()
+        VpnReliabilityController.markPaused(applicationContext, untilEpochMs)
+        pausedUntilEpochMs = untilEpochMs
+        startService(
+            Intent(this, PlexusVpnService::class.java)
+                .setAction(PlexusVpnService.ActionStop)
+                .putExtra(PlexusVpnService.ExtraMarkDesiredOff, false),
+        )
+    }
+
     private fun dismissVpnDisclosure() {
         showVpnDisclosure = false
         pendingSpeedTestEndpointId?.let { endpointId ->
@@ -3243,6 +3321,10 @@ class MainActivity : ComponentActivity() {
     private fun formatDateEpochSeconds(epochSeconds: Long): String =
         DateFormat.getDateInstance(DateFormat.SHORT, Locale.getDefault())
             .format(Date(epochSeconds * 1000L))
+
+    private fun formatTimeOfDay(epochMs: Long): String =
+        DateFormat.getTimeInstance(DateFormat.SHORT, Locale.getDefault())
+            .format(Date(epochMs))
 
     private fun refreshTrafficStats() {
         val store = trafficStatsStore

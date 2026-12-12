@@ -1,6 +1,7 @@
 package ing.plexus.vpn.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
@@ -18,11 +19,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,11 +42,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ing.plexus.design.PlexusRadius
+import ing.plexus.design.PlexusSemanticColors
 import ing.plexus.design.PlexusTypography
 import ing.plexus.vpn.core.control.ConnectionPhase
 import ing.plexus.vpn.core.control.ConnectionSnapshot
@@ -84,6 +92,8 @@ fun MainConnectScreen(
     onSpeedTestSizeChange: (Long) -> Unit,
     onStartSpeedTest: (String) -> Unit,
     onConnectClick: () -> Unit,
+    pausedUntilText: String?,
+    onPauseClick: () -> Unit,
     onSelectEndpoint: (String) -> Unit,
     onOpenSubscriptionSettings: () -> Unit,
     onRefreshSubscription: () -> Unit,
@@ -108,20 +118,36 @@ fun MainConnectScreen(
         -> activeEndpoint ?: selectedEndpoint
         else -> selectedEndpoint
     }
-    val buttonLabel = when (snapshot.phase) {
-        ConnectionPhase.Connected, ConnectionPhase.Degraded -> strings.stop
-        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting, ConnectionPhase.Selecting -> strings.connecting
+    val tunnelActive = when (snapshot.phase) {
+        ConnectionPhase.Connected,
+        ConnectionPhase.Connecting,
+        ConnectionPhase.Degraded,
+        ConnectionPhase.Reconnecting,
+        ConnectionPhase.Selecting,
+        -> true
+        else -> false
+    }
+    val paused = !tunnelActive && pausedUntilText != null
+    val buttonLabel = when {
+        paused -> strings.resume
+        snapshot.phase == ConnectionPhase.Connected || snapshot.phase == ConnectionPhase.Degraded -> strings.stop
+        snapshot.phase == ConnectionPhase.Connecting || snapshot.phase == ConnectionPhase.Reconnecting ||
+            snapshot.phase == ConnectionPhase.Selecting -> strings.connecting
         else -> strings.connect
     }
-    val heroStatus = when (snapshot.phase) {
-        ConnectionPhase.Connected -> strings.connected
-        ConnectionPhase.Degraded -> strings.degraded
-        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting, ConnectionPhase.Selecting -> strings.connectingTo
-        ConnectionPhase.Error -> strings.connectionFailed
+    val heroStatus = when {
+        paused -> strings.paused
+        snapshot.phase == ConnectionPhase.Connected -> strings.connected
+        snapshot.phase == ConnectionPhase.Degraded -> strings.degraded
+        snapshot.phase == ConnectionPhase.Connecting || snapshot.phase == ConnectionPhase.Reconnecting ||
+            snapshot.phase == ConnectionPhase.Selecting -> strings.connectingTo
+        snapshot.phase == ConnectionPhase.Error -> strings.connectionFailed
         else -> strings.disconnected
     }
-    val heroDetail = when (snapshot.phase) {
-        ConnectionPhase.Connecting, ConnectionPhase.Reconnecting, ConnectionPhase.Selecting -> ""
+    val heroDetail = when {
+        paused -> pausedUntilText.orEmpty()
+        snapshot.phase == ConnectionPhase.Connecting || snapshot.phase == ConnectionPhase.Reconnecting ||
+            snapshot.phase == ConnectionPhase.Selecting -> ""
         else -> snapshot.detail.orEmpty()
     }
     val connectEnabled = selectedEndpoint != null && selectedEndpoint.protocol != TransportProtocol.Unsupported
@@ -182,16 +208,46 @@ fun MainConnectScreen(
                     )
                 }
             }
-            ConnectButton(
-                phase = snapshot.phase,
-                label = buttonLabel,
-                accessibilityLabel = "$heroStatus. $buttonLabel",
-                glyph = connectGlyph,
-                onClick = onConnectClick,
-                enabled = connectEnabled,
-                showLabel = false,
-                modifier = Modifier.padding(top = 22.dp),
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 22.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Spacer(modifier = Modifier.weight(1f))
+                Spacer(modifier = Modifier.width(52.dp))
+                ConnectButton(
+                    phase = snapshot.phase,
+                    label = buttonLabel,
+                    accessibilityLabel = "$heroStatus. $buttonLabel",
+                    glyph = connectGlyph,
+                    onClick = onConnectClick,
+                    enabled = connectEnabled,
+                    showLabel = false,
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Box(
+                    modifier = Modifier.size(40.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    when {
+                        paused -> PauseIconButton(
+                            onClick = onConnectClick,
+                            contentDescription = strings.resume,
+                            colors = colors,
+                            resume = true,
+                        )
+                        snapshot.phase == ConnectionPhase.Connected || snapshot.phase == ConnectionPhase.Degraded ->
+                            PauseIconButton(
+                                onClick = onPauseClick,
+                                contentDescription = strings.pause,
+                                colors = colors,
+                                resume = false,
+                            )
+                    }
+                }
+                Spacer(modifier = Modifier.weight(1f))
+            }
             Row(
                 modifier = Modifier.padding(top = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -222,6 +278,7 @@ fun MainConnectScreen(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            Spacer(modifier = Modifier.height(32.dp))
             Box(
                 modifier = Modifier
                     .height(33.dp)
@@ -464,5 +521,55 @@ fun MainConnectScreen(
                 onDismiss = { speedTestTarget = null },
             )
         }
+    }
+}
+
+@Composable
+private fun PauseIconButton(
+    onClick: () -> Unit,
+    contentDescription: String,
+    colors: PlexusSemanticColors,
+    resume: Boolean,
+) {
+    Surface(
+        shape = RoundedCornerShape(PlexusRadius.Popover),
+        color = colors.surfaceRaised,
+        border = BorderStroke(1.dp, colors.accentBrand.copy(alpha = 0.55f)),
+    ) {
+        IconButton(onClick = onClick, modifier = Modifier.size(40.dp)) {
+            if (resume) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = contentDescription,
+                    tint = colors.accentPrimary,
+                )
+            } else {
+                PauseGlyph(tint = colors.accentPrimary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PauseGlyph(tint: Color) {
+    Canvas(modifier = Modifier.size(20.dp)) {
+        val barWidth = size.width * 0.24f
+        val barHeight = size.height * 0.82f
+        val gap = size.width * 0.16f
+        val left = (size.width - barWidth * 2 - gap) / 2f
+        val top = (size.height - barHeight) / 2f
+        val corner = CornerRadius(barWidth * 0.4f)
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(left, top),
+            size = Size(barWidth, barHeight),
+            cornerRadius = corner,
+        )
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(left + barWidth + gap, top),
+            size = Size(barWidth, barHeight),
+            cornerRadius = corner,
+        )
     }
 }
