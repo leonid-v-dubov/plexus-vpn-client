@@ -21,6 +21,7 @@ val uploadStorePassword = signingValue("PLEXUS_VPN_UPLOAD_STORE_PASSWORD", "plex
 val uploadKeyAlias = signingValue("PLEXUS_VPN_UPLOAD_KEY_ALIAS", "plexus.vpn.uploadKeyAlias")
 val uploadKeyPassword = signingValue("PLEXUS_VPN_UPLOAD_KEY_PASSWORD", "plexus.vpn.uploadKeyPassword")
 val gocoreAar = providers.gradleProperty("plexus.gocoreAar").orNull
+val vkturnAar = providers.gradleProperty("plexus.vkturnAar").orNull
 
 android {
     namespace = "ing.plexus.vpn"
@@ -132,6 +133,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-core:1.7.8")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation(libs.kotlinx.serialization.json)
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("androidx.credentials:credentials:1.5.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
@@ -146,9 +148,14 @@ dependencies {
     implementation(project(":shared:ui"))
     implementation(project(":platform-drivers"))
     implementation(project(":engines:xray"))
-    implementation(project(":vkturnharvest"))
     testImplementation("junit:junit:4.13.2")
     implementation(files(gocoreAar ?: "../engines/xray/libs/libXray.aar"))
+    // Optional private harvester artifact: builds without -Pplexus.vkturnAar
+    // physically lack the credential-harvest implementation and degrade the
+    // relayed vkturn carrier to a clean connect failure.
+    if (vkturnAar != null) {
+        implementation(files(vkturnAar))
+    }
 }
 
 if (gocoreAar != null) {
