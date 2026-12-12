@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
@@ -307,6 +308,8 @@ private fun SettingsHomeScreen(
             )
             val killSummary = when {
                 !capabilities.softKillSwitch -> strings.killSwitchUnsupported
+                state.hardLockdownEnabled == true -> strings.killSwitchHomeHardOn
+                state.killSwitchEnabled && state.hardLockdownEnabled == false -> strings.killSwitchHomeSoftOnly
                 state.killSwitchEnabled -> strings.enabled
                 else -> strings.disabled
             }
@@ -1198,17 +1201,43 @@ private fun KillSwitchSettingsScreen(
         if (!capabilities.hardKillSwitch) {
             SettingsSection(title = strings.hardKillSwitchTitle) {
                 SettingsCaption(text = strings.hardKillSwitchDescription)
-                Text(
-                    text = when (state.hardLockdownEnabled) {
-                        true -> strings.hardKillSwitchEnabled
-                        false -> strings.hardKillSwitchDisabled
-                        null -> strings.hardKillSwitchUnknown
-                    },
+                if (state.splitTunnelEnabled) {
+                    SettingsCaption(text = strings.hardKillSwitchSplitNote)
+                }
+                if (state.hardLockdownEnabled != true) {
+                    SettingsCaption(text = strings.hardKillSwitchWarning, emphasis = true)
+                }
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    color = colors.textMuted,
-                    fontSize = PlexusTypography.Caption.fontSize,
-                    lineHeight = PlexusTypography.Caption.lineHeight,
-                )
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = if (state.hardLockdownEnabled == false) Icons.Default.Warning else Icons.Default.Lock,
+                        contentDescription = null,
+                        tint = when (state.hardLockdownEnabled) {
+                            true -> colors.success
+                            false -> colors.warning
+                            null -> colors.textMuted
+                        },
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = when (state.hardLockdownEnabled) {
+                            true -> strings.hardKillSwitchEnabled
+                            false -> strings.hardKillSwitchDisabled
+                            null -> strings.hardKillSwitchUnknown
+                        },
+                        color = when (state.hardLockdownEnabled) {
+                            true -> colors.success
+                            false -> colors.warning
+                            null -> colors.textMuted
+                        },
+                        fontSize = PlexusTypography.Caption.fontSize,
+                        lineHeight = PlexusTypography.Caption.lineHeight,
+                        fontWeight = if (state.hardLockdownEnabled != null) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,

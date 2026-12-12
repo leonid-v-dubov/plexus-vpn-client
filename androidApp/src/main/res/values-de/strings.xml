@@ -164,6 +164,10 @@
     <string name="hard_kill_switch_disabled">Android-Sperre ist nicht aktiviert</string>
     <string name="hard_kill_switch_unknown">Der Android-Sperrstatus ist unbekannt, bis das VPN läuft</string>
     <string name="open_system_vpn_settings">Android-VPN-Einstellungen öffnen</string>
+    <string name="hard_kill_switch_warning">Ohne die Systemsperre übersteht der Kill Switch weder das Beenden des App-Prozesses noch einen Neustart: Der Verkehr nutzt dann unbemerkt das normale Netz.</string>
+    <string name="hard_kill_switch_split_note">Solange die Sperre aktiv ist, verlieren per Split Tunneling aus dem VPN ausgenommene Apps vollständig den Netzzugang, und Geräte im lokalen Netz werden unerreichbar. Dies ist eine Einschränkung von Android.</string>
+    <string name="kill_switch_home_hard_on">harte Sperre aktiv</string>
+    <string name="kill_switch_home_soft_only">aktiv, ohne harte Sperre</string>
     <string name="settings_subscription">Abonnement</string>
     <string name="manage_subscription">Abonnement ändern</string>
     <string name="enabled">Aktiviert</string>

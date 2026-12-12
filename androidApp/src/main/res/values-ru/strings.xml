@@ -168,6 +168,10 @@
     <string name="hard_kill_switch_disabled">Блокировка Android не включена</string>
     <string name="hard_kill_switch_unknown">Состояние блокировки Android неизвестно, пока VPN не запущен</string>
     <string name="open_system_vpn_settings">Открыть настройки VPN Android</string>
+    <string name="hard_kill_switch_warning">Без системной блокировки kill switch не переживает завершение процесса или перезагрузку устройства: трафик молча уходит в открытую сеть.</string>
+    <string name="hard_kill_switch_split_note">Пока блокировка включена, приложения, исключённые из VPN через раздельное туннелирование, полностью теряют доступ к сети, а устройства в локальной сети становятся недоступны. Это ограничение платформы Android.</string>
+    <string name="kill_switch_home_hard_on">жёсткая блокировка активна</string>
+    <string name="kill_switch_home_soft_only">включён, без жёсткой блокировки</string>
     <string name="settings_subscription">Подписка</string>
     <string name="manage_subscription">Изменить подписку</string>
     <string name="enabled">Включено</string>

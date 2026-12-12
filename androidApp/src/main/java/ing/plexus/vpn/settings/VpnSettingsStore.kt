@@ -260,6 +260,21 @@ class VpnSettingsStore(context: Context) {
 
     fun killSwitchEnabled(): Boolean = preferences.getBoolean(KeyKillSwitchEnabled, false)
 
+    /** Last lockdown state observed by the running VPN service. The system only
+     *  answers isLockdownEnabled() on a live service instance, so the UI falls
+     *  back to this cached copy while the tunnel is down; the value is refreshed
+     *  on every interface establishment. */
+    fun lastKnownHardLockdown(): Boolean? =
+        if (preferences.contains(KeyLastKnownHardLockdown)) {
+            preferences.getBoolean(KeyLastKnownHardLockdown, false)
+        } else {
+            null
+        }
+
+    fun setLastKnownHardLockdown(enabled: Boolean) {
+        preferences.edit().putBoolean(KeyLastKnownHardLockdown, enabled).apply()
+    }
+
     /** User intent for tunnel availability. Unlike transient UI state this is
      * written synchronously: a system kill can arrive immediately after the
      * toggle, and recovery must not guess the user's intent from a stale cache. */
@@ -329,6 +344,7 @@ class VpnSettingsStore(context: Context) {
         private const val KeyDomainBypassEnabled = "domain_bypass_enabled"
         private const val KeyCountryPresetEnabled = "country_preset_enabled"
         private const val KeyKillSwitchEnabled = "kill_switch_enabled"
+        private const val KeyLastKnownHardLockdown = "last_known_hard_lockdown"
         private const val KeyVpnDesiredConnected = "vpn_desired_connected"
         private const val KeyVpnDesiredConnectedAt = "vpn_desired_connected_at"
         private const val KeyVpnSessionWasConnected = "vpn_session_was_connected"
