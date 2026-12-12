@@ -164,6 +164,10 @@
     <string name="hard_kill_switch_disabled">Android lockdown is not enabled</string>
     <string name="hard_kill_switch_unknown">Android lockdown state is unknown until the VPN runs</string>
     <string name="open_system_vpn_settings">Open Android VPN settings</string>
+    <string name="hard_kill_switch_warning">Without the system lockdown the kill switch cannot survive the app process being killed or a device reboot: traffic silently uses the plain network.</string>
+    <string name="hard_kill_switch_split_note">While lockdown is on, apps excluded from the VPN by split tunneling lose network access entirely, and local network devices become unreachable. This is an Android platform limitation.</string>
+    <string name="kill_switch_home_hard_on">hard lockdown active</string>
+    <string name="kill_switch_home_soft_only">enabled, no hard lockdown</string>
     <string name="settings_subscription">Subscription</string>
     <string name="manage_subscription">Change subscription</string>
     <string name="enabled">Enabled</string>
