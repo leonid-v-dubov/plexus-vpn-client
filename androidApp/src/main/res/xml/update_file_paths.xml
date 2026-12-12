@@ -3,4 +3,7 @@
     <external-files-path
         name="update_downloads"
         path="Download/" />
+    <files-path
+        name="update_install"
+        path="install/" />
 </paths>
