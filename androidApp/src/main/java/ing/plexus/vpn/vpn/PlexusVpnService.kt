@@ -140,6 +140,7 @@ class PlexusVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        runCatching { VpnService.prepare(this) }
         socketProtector = { socket -> protect(socket) }
         settingsStore = VpnSettingsStore(applicationContext)
         nightSaverController = NightSaverController(applicationContext, settingsStore)
