@@ -111,7 +111,7 @@ The plaintext subscription document gains one metadata comment line before
 the links, in the existing `#plexus-bypass-v2` style:
 
 ```
-#plexus-vkturn: v=1|term=msk1:157.228.138.103:46001|secret=<base64>|streams=2
+#plexus-vkturn: v=1|term=msk1:198.51.100.23:46001|secret=<base64>|streams=2
 ```
 
 - `term` entries are `<id>:<host>:<port>`; several are comma-separated. Each
