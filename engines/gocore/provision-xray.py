@@ -5,6 +5,7 @@ TLS ClientHello reassembly patch, so the combined runtime sniffs fragmented
 post-quantum ClientHellos exactly like the rebuilt official artifact.
 Idempotent: an already patched tree is left untouched.
 """
+import hashlib
 import os
 import subprocess
 import sys
@@ -16,6 +17,13 @@ TREE = os.path.join(GOCORE, "build", "xray-patched")
 TARBALL = os.path.join(GOCORE, "build", "xray-core-v26.11.9.tar.gz")
 PATCH = os.path.normpath(os.path.join(GOCORE, "..", "xray", "patches", "tls-sniff-multirecord.patch"))
 URL = "https://github.com/XTLS/Xray-core/archive/refs/tags/v26.11.9.tar.gz"
+# The tarball bytes are pinned: the upstream tree is the root of trust for
+# the bound tunnel core, so a substituted archive (mirror tampering, MITM
+# tooling, a re-created tag) must fail the build loudly instead of being
+# patched into the artifact. A legitimate upstream-side regeneration of the
+# auto-tarball would break this pin on purpose - update it deliberately,
+# with the diff reviewed, never blindly.
+TARBALL_SHA256 = "d5a47bed1b85e1cdfe3cb2f88a02e2db7144f0f8bee541d20b84fafa8fdf6c8d"
 MARKER = os.path.join(TREE, "common", "protocol", "tls", "sniff.go")
 
 
@@ -46,6 +54,34 @@ def fetch_tests():
         urllib.request.urlretrieve(url, target)
 
 
+def sha256_of(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def ensure_tarball():
+    """The pinned digest is verified on every run, cached copy included -
+    a stale or replaced local artifact is not a trust bypass. One re-fetch
+    is allowed for a corrupted cache; a fresh download that still mismatches
+    is fatal because at that point the substitution is upstream of us."""
+    for attempt in (1, 2):
+        if os.path.isfile(TARBALL):
+            actual = sha256_of(TARBALL)
+            if actual == TARBALL_SHA256:
+                return True
+            print("tarball digest mismatch:", actual, "- removing tainted cache")
+            os.remove(TARBALL)
+        if attempt == 2:
+            break
+        print("downloading", URL)
+        urllib.request.urlretrieve(URL, TARBALL)
+    print("error: downloaded tarball does not match the pinned sha256 - refusing to provision")
+    return False
+
+
 def main():
     os.makedirs(os.path.join(GOCORE, "build"), exist_ok=True)
     if patched_already():
@@ -55,9 +91,8 @@ def main():
     if os.path.isdir(TREE):
         print("error: tree exists but does not look patched - remove it first:", TREE)
         return 1
-    if not os.path.isfile(TARBALL):
-        print("downloading", URL)
-        urllib.request.urlretrieve(URL, TARBALL)
+    if not ensure_tarball():
+        return 1
     print("extracting")
     with tarfile.open(TARBALL) as tar:
         tar.extractall(os.path.join(GOCORE, "build"), filter="data")
