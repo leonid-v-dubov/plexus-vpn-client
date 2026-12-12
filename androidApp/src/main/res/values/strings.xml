@@ -13,7 +13,10 @@
     <string name="resume">Resume</string>
     <string name="paused_until">Resumes at %1$s</string>
     <string name="pause_vpn_title">Pause VPN</string>
-    <string name="pause_vpn_body">The tunnel turns off and traffic goes directly until it resumes.</string>
+    <string name="pause_tick_minutes">%1$d min</string>
+    <string name="pause_tick_hours">%1$d h</string>
+    <string name="pause_pill_hour_unit">h</string>
+    <string name="pause_pill_minute_unit">min</string>
     <plurals name="pause_minutes">
         <item quantity="one">%d minute</item>
         <item quantity="other">%d minutes</item>

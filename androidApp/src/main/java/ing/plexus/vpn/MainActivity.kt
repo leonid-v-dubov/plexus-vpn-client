@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.DisposableEffect
@@ -93,6 +92,9 @@ import ing.plexus.vpn.update.UpdateCheckSource
 import ing.plexus.vpn.ui.AppUpdateStage
 import ing.plexus.vpn.ui.AppUpdateStrings
 import ing.plexus.vpn.ui.AppUpdateUiState
+import ing.plexus.vpn.ui.PauseSliderField
+import ing.plexus.vpn.ui.PauseSliderScale
+import ing.plexus.vpn.ui.PauseValuePill
 import ing.plexus.vpn.ui.PlexusAlertDialog
 import ing.plexus.vpn.ui.ConnectScreenStrings
 import ing.plexus.vpn.ui.EntrySplashOverlay
@@ -145,9 +147,8 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
-import kotlin.math.pow
-import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -1138,22 +1139,31 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 if (showPauseDialog) {
-                    var pauseFraction by remember { mutableFloatStateOf(0.5f) }
-                    val pauseMinutes = (5.0 * 96.0.pow(pauseFraction.toDouble())).roundToInt().coerceIn(5, 480)
+                    var pauseFraction by remember { mutableFloatStateOf(PauseSliderScale.minutesToPos(49)) }
+                    val pauseMinutes = PauseSliderScale.posToMinutes(pauseFraction)
                     PlexusAlertDialog(
                         onDismissRequest = { showPauseDialog = false },
                         title = { Text(stringResource(R.string.pause_vpn_title)) },
                         text = {
-                            Column {
-                                Text(stringResource(R.string.pause_vpn_body))
-                                Text(
-                                    text = formatPauseDuration(pauseMinutes),
-                                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                PauseValuePill(
+                                    minutes = pauseMinutes,
+                                    hourUnit = stringResource(R.string.pause_pill_hour_unit),
+                                    minuteUnit = stringResource(R.string.pause_pill_minute_unit),
                                 )
-                                Slider(
-                                    value = pauseFraction,
-                                    onValueChange = { pauseFraction = it },
-                                    valueRange = 0f..1f,
+                                PauseSliderField(
+                                    fraction = pauseFraction,
+                                    onFractionChange = { pauseFraction = it },
+                                    tickLabels = listOf(
+                                        stringResource(R.string.pause_tick_minutes, 5),
+                                        stringResource(R.string.pause_tick_minutes, 15),
+                                        stringResource(R.string.pause_tick_minutes, 30),
+                                        stringResource(R.string.pause_tick_hours, 1),
+                                        stringResource(R.string.pause_tick_hours, 2),
+                                        stringResource(R.string.pause_tick_hours, 4),
+                                        stringResource(R.string.pause_tick_hours, 8),
+                                    ),
+                                    modifier = Modifier.padding(top = 18.dp),
                                 )
                             }
                         },
@@ -3302,17 +3312,6 @@ class MainActivity : ComponentActivity() {
     private fun formatDateEpochSeconds(epochSeconds: Long): String =
         DateFormat.getDateInstance(DateFormat.SHORT, Locale.getDefault())
             .format(Date(epochSeconds * 1000L))
-
-    private fun formatPauseDuration(minutes: Int): String {
-        val hours = minutes / 60
-        val rest = minutes % 60
-        return when {
-            hours <= 0 -> resources.getQuantityString(R.plurals.pause_minutes, rest, rest)
-            rest == 0 -> resources.getQuantityString(R.plurals.pause_hours, hours, hours)
-            else -> resources.getQuantityString(R.plurals.pause_hours, hours, hours) + " " +
-                resources.getQuantityString(R.plurals.pause_minutes, rest, rest)
-        }
-    }
 
     private fun formatTimeOfDay(epochMs: Long): String =
         DateFormat.getTimeInstance(DateFormat.SHORT, Locale.getDefault())

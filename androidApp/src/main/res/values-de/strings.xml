@@ -13,7 +13,10 @@
     <string name="resume">Fortsetzen</string>
     <string name="paused_until">Wird um %1$s fortgesetzt</string>
     <string name="pause_vpn_title">VPN pausieren</string>
-    <string name="pause_vpn_body">Der Tunnel wird ausgeschaltet und der Datenverkehr läuft direkt, bis er fortgesetzt wird.</string>
+    <string name="pause_tick_minutes">%1$d Min.</string>
+    <string name="pause_tick_hours">%1$d Std.</string>
+    <string name="pause_pill_hour_unit">Std.</string>
+    <string name="pause_pill_minute_unit">Min.</string>
     <plurals name="pause_minutes">
         <item quantity="one">%d Minute</item>
         <item quantity="other">%d Minuten</item>

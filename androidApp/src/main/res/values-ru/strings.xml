@@ -13,7 +13,10 @@
     <string name="resume">Возобновить</string>
     <string name="paused_until">Возобновится в %1$s</string>
     <string name="pause_vpn_title">Пауза VPN</string>
-    <string name="pause_vpn_body">Туннель выключится, трафик пойдёт напрямую до возобновления.</string>
+    <string name="pause_tick_minutes">%1$d мин</string>
+    <string name="pause_tick_hours">%1$d ч</string>
+    <string name="pause_pill_hour_unit">ч</string>
+    <string name="pause_pill_minute_unit">мин</string>
     <plurals name="pause_minutes">
         <item quantity="one">%d минута</item>
         <item quantity="few">%d минуты</item>
