@@ -266,13 +266,15 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore, VkturnDe
             root.put("vkturn", JSONObject().apply {
                 put("v", metadata.version)
                 put("streams", metadata.streams)
-                put("secret", metadata.secret)
+                put("kid", metadata.kid)
+                put("usec", metadata.userSecret)
                 put("term", JSONArray().apply {
                     metadata.terminators.forEach { terminator ->
                         put(JSONObject().apply {
                             put("id", terminator.id)
                             put("host", terminator.host)
                             put("port", terminator.port)
+                            put("certfp", terminator.certFingerprint)
                         })
                     }
                 })
@@ -439,8 +441,9 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore, VkturnDe
      * than trusting a payload that violates the contract. */
     private fun vkturnFromJson(vkturnJson: JSONObject?): VkturnMetadata? {
         val json = vkturnJson ?: return null
-        if (json.optInt("v") != 1) return null
-        val secret = json.optString("secret").takeIf { it.isNotBlank() } ?: return null
+        if (json.optInt("v") != 2) return null
+        val kid = json.optString("kid").takeIf { it.length == 16 } ?: return null
+        val usecret = json.optString("usec").takeIf { it.isNotBlank() } ?: return null
         val streams = json.optInt("streams").takeIf { it in 1..8 } ?: return null
         val array = json.optJSONArray("term") ?: return null
         val terminators = List(array.length()) { index ->
@@ -448,10 +451,11 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore, VkturnDe
             val id = item.optString("id").takeIf { it.isNotBlank() } ?: return null
             val host = item.optString("host").takeIf { it.isNotBlank() } ?: return null
             val port = item.optInt("port").takeIf { it in 1..65535 } ?: return null
-            VkturnTerminator(id, host, port)
+            val certfp = item.optString("certfp").takeIf { it.length == 64 } ?: return null
+            VkturnTerminator(id, host, port, certfp)
         }
         if (terminators.isEmpty()) return null
-        return VkturnMetadata(version = 1, terminators = terminators, secret = secret, streams = streams)
+        return VkturnMetadata(version = 2, terminators = terminators, kid = kid, userSecret = usecret, streams = streams)
     }
 
     private fun vkturnDeviceToJson(state: VkturnDeviceState): JSONObject = JSONObject().apply {

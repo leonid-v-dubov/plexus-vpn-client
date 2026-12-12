@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log"
@@ -24,7 +25,21 @@ const (
 
 type Config struct {
 	ListenAddr *net.UDPAddr
-	Secret     string
+	// Secret is the legacy fleet-wide static secret accepting v1 hellos. It
+	// exists for the measurement harness and the transition window only —
+	// production terminators run with MasterKey and drop this once every
+	// client speaks v2.
+	Secret string
+	// MasterKey is the fleet master key the per-user secrets are derived
+	// from (protocol v2). The terminator never stores per-user material: the
+	// hello's key locator drives wire.DeriveUserSecret locally.
+	MasterKey []byte
+	// Certificate, when its leaf is present, is the stable terminator media
+	// identity every session shares — v2 clients pin its fingerprint out of
+	// the subscription metadata, so production terminators must provision
+	// one. Empty keeps the legacy per-session ephemeral certificates of the
+	// measurement harness.
+	Certificate tls.Certificate
 	// ForwardAddr, when set, makes the terminator a real UDP datagram proxy:
 	// each media session gets one upstream UDP socket connected to this fixed
 	// peer (for example an AWG/WireGuard endpoint). When nil, plaintext data is
@@ -105,8 +120,14 @@ func Start(ctx context.Context, cfg Config) (*Terminator, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = log.Default()
 	}
-	if cfg.Secret == "" {
-		return nil, errors.New("terminator secret is required")
+	if cfg.Secret == "" && len(cfg.MasterKey) == 0 {
+		return nil, errors.New("terminator secret or master key is required")
+	}
+	if len(cfg.MasterKey) > 0 && len(cfg.MasterKey) < 16 {
+		return nil, errors.New("terminator master key must be at least 16 bytes")
+	}
+	if len(cfg.MasterKey) > 0 && cfg.Certificate.Leaf == nil {
+		return nil, errors.New("master-key mode requires a stable provisioned certificate: v2 clients pin its fingerprint")
 	}
 	conn, err := net.ListenUDP("udp", cfg.ListenAddr)
 	if err != nil {
@@ -345,11 +366,15 @@ func classify(data []byte) int {
 
 func (s *session) acceptDTLS() {
 	defer s.wg.Done()
-	cert, err := media.GenerateSelfSignedCertificate()
-	if err != nil {
-		s.server.logf("session %s certificate error: %v", s.key, err)
-		s.Close()
-		return
+	cert := s.server.cfg.Certificate
+	if cert.Leaf == nil {
+		generated, err := media.GenerateSelfSignedCertificate()
+		if err != nil {
+			s.server.logf("session %s certificate error: %v", s.key, err)
+			s.Close()
+			return
+		}
+		cert = generated
 	}
 	conn, err := dtls.ServerWithOptions(
 		s.mux.DTLS,
@@ -449,6 +474,15 @@ func (s *session) handleFrame(kind byte, payload []byte) {
 	switch kind {
 	case wire.FrameHello:
 		_, authExport := s.cryptoState()
+		if len(payload) >= 4 && string(payload[:4]) == "TVK2" {
+			s.handleHelloV2(payload, authExport)
+			return
+		}
+		if s.server.cfg.Secret == "" {
+			s.server.logf("session %s rejected v1 hello: legacy mode disabled", s.key)
+			s.Close()
+			return
+		}
 		sessionID, ok := wire.VerifyHello(payload, []byte(s.secret), authExport)
 		if !ok {
 			s.server.logf("session %s rejected invalid hello", s.key)
@@ -531,6 +565,32 @@ func (s *session) runDownstreamTest(req wire.DownstreamRequest) {
 			}
 		}
 	}
+}
+
+// handleHelloV2 verifies a protocol-v2 hello: the key locator selects the
+// per-user secret derived from the fleet master key, so a leaked document
+// never authorizes anyone beyond its own owner. Sessions stay reject-closed
+// when master-key mode is not configured.
+func (s *session) handleHelloV2(payload, authExport []byte) {
+	if len(s.server.cfg.MasterKey) == 0 {
+		s.server.logf("session %s rejected v2 hello: master-key mode disabled", s.key)
+		s.Close()
+		return
+	}
+	kid, sessionID, ok := wire.ParseHelloV2(payload)
+	if !ok {
+		s.server.logf("session %s rejected malformed v2 hello", s.key)
+		s.Close()
+		return
+	}
+	userSecret := wire.DeriveUserSecret(s.server.cfg.MasterKey, kid[:])
+	if !wire.VerifyHelloV2(payload, userSecret, authExport) {
+		s.server.logf("session %s rejected invalid v2 hello proof", s.key)
+		s.Close()
+		return
+	}
+	s.authorized.Store(true)
+	_ = s.sendFrame(wire.FrameHelloAck, wire.HelloAckPayloadV2(kid, sessionID, userSecret, authExport))
 }
 
 func (s *session) forwardOrEcho(payload []byte) {

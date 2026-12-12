@@ -312,22 +312,27 @@ class LegacySubscriptionParserTest {
 
     @Test
     fun parsesTheVkturnMetadataLine() {
-        val secret = Base64.encode(ByteArray(24) { it.toByte() })
-        val line = "#plexus-vkturn: v=1|term=msk1:192.0.2.10:46001," +
-            "fi1:turn.example.com:443|secret=$secret|streams=2"
+        val usec = Base64.encode(ByteArray(24) { it.toByte() })
+        val fp1 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        val fp2 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        val line = "#plexus-vkturn: v=2|term=msk1:192.0.2.10:46001@$fp1," +
+            "fi1:turn.example.com:443@$fp2|kid=0123456789abcdef|usec=$usec|streams=2"
         val success = assertIs<SubscriptionParseResult.Success>(
             LegacySubscriptionParser.parseEndpoints("$line\n$realityLink\n"),
         )
         val metadata = success.vkturn!!
-        assertEquals(1, metadata.version)
+        assertEquals(2, metadata.version)
         assertEquals(2, metadata.terminators.size)
         assertEquals("msk1", metadata.terminators[0].id)
         assertEquals("192.0.2.10", metadata.terminators[0].host)
         assertEquals(46001, metadata.terminators[0].port)
+        assertEquals(fp1, metadata.terminators[0].certFingerprint)
         assertEquals("fi1", metadata.terminators[1].id)
         assertEquals("turn.example.com", metadata.terminators[1].host)
         assertEquals(443, metadata.terminators[1].port)
-        assertEquals(secret, metadata.secret)
+        assertEquals(fp2, metadata.terminators[1].certFingerprint)
+        assertEquals("0123456789abcdef", metadata.kid)
+        assertEquals(usec, metadata.userSecret)
         assertEquals(2, metadata.streams)
     }
 
@@ -341,23 +346,39 @@ class LegacySubscriptionParserTest {
 
     @Test
     fun malformedVkturnLinesAreDiscardedWholesale() {
-        val secret = Base64.encode(ByteArray(24) { it.toByte() })
+        val usec = Base64.encode(ByteArray(24) { it.toByte() })
+        val fp = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        val valid = "v=2|term=msk1:192.0.2.10:46001@$fp|kid=0123456789abcdef|usec=$usec|streams=2"
         val cases = listOf(
-            "v=2|term=msk1:192.0.2.10:46001|secret=$secret|streams=2",
-            "term=msk1:192.0.2.10:46001|secret=$secret|streams=2",
-            "v=1|term=|secret=$secret|streams=2",
-            "v=1|term=Msk1:192.0.2.10:46001|secret=$secret|streams=2",
-            "v=1|term=msk1:not_a_host:46001|secret=$secret|streams=2",
-            "v=1|term=msk1:999.999.999.999:46001|secret=$secret|streams=2",
-            "v=1|term=msk1:192.0.2.10:0|secret=$secret|streams=2",
-            "v=1|term=msk1:192.0.2.10:70000|secret=$secret|streams=2",
-            "v=1|term=msk1:192.0.2.10|secret=$secret|streams=2",
-            "v=1|term=msk1:192.0.2.10:46001|secret=$secret|streams=0",
-            "v=1|term=msk1:192.0.2.10:46001|secret=$secret|streams=9",
-            "v=1|term=msk1:192.0.2.10:46001|streams=2",
-            "v=1|term=msk1:192.0.2.10:46001|secret=!!!|streams=2",
-            "v=1|term=msk1:192.0.2.10:46001|secret=${Base64.encode(ByteArray(8) { it.toByte() })}|streams=2",
-            "v=1|term=msk1:192.0.2.10:46001|secret=$secret",
+            // legacy v1 fleet-secret shape: hard-rejected by design
+            "v=1|term=msk1:192.0.2.10:46001|secret=$usec|streams=2",
+            // broken version/missing keys
+            "v=3|term=msk1:192.0.2.10:46001@$fp|kid=0123456789abcdef|usec=$usec|streams=2",
+            "term=msk1:192.0.2.10:46001@$fp|kid=0123456789abcdef|usec=$usec|streams=2",
+            valid.replace("kid=0123456789abcdef|", ""),
+            valid.replace("usec=$usec|", ""),
+            valid.replace("streams=2", ""),
+            // terminator entry shape
+            "v=2|term=|kid=0123456789abcdef|usec=$usec|streams=2",
+            "v=2|term=Msk1:192.0.2.10:46001@$fp|kid=0123456789abcdef|usec=$usec|streams=2",
+            "v=2|term=msk1:not_a_host:46001@$fp|kid=0123456789abcdef|usec=$usec|streams=2",
+            "v=2|term=msk1:999.999.999.999:46001@$fp|kid=0123456789abcdef|usec=$usec|streams=2",
+            "v=2|term=msk1:192.0.2.10:0@$fp|kid=0123456789abcdef|usec=$usec|streams=2",
+            "v=2|term=msk1:192.0.2.10:70000@$fp|kid=0123456789abcdef|usec=$usec|streams=2",
+            "v=2|term=msk1:192.0.2.10@$fp|kid=0123456789abcdef|usec=$usec|streams=2",
+            "v=2|term=msk1:192.0.2.10:46001|kid=0123456789abcdef|usec=$usec|streams=2",
+            "v=2|term=msk1:192.0.2.10:46001@zzzz|kid=0123456789abcdef|usec=$usec|streams=2",
+            "v=2|term=msk1:192.0.2.10:46001@${'$'}fp@extra|kid=0123456789abcdef|usec=$usec|streams=2",
+            // kid shape
+            "v=2|term=msk1:192.0.2.10:46001@$fp|kid=0123456789abcde|usec=$usec|streams=2",
+            "v=2|term=msk1:192.0.2.10:46001@$fp|kid=0123456789abcdef00|usec=$usec|streams=2",
+            "v=2|term=msk1:192.0.2.10:46001@$fp|kid=0123456789ABCDEF|usec=$usec|streams=2",
+            // usec shape
+            "v=2|term=msk1:192.0.2.10:46001@$fp|kid=0123456789abcdef|usec=!!!|streams=2",
+            "v=2|term=msk1:192.0.2.10:46001@$fp|kid=0123456789abcdef|usec=${Base64.encode(ByteArray(8) { it.toByte() })}|streams=2",
+            // streams bounds
+            "v=2|term=msk1:192.0.2.10:46001@$fp|kid=0123456789abcdef|usec=$usec|streams=0",
+            "v=2|term=msk1:192.0.2.10:46001@$fp|kid=0123456789abcdef|usec=$usec|streams=9",
         )
         for (line in cases) {
             val success = assertIs<SubscriptionParseResult.Success>(
@@ -369,10 +390,11 @@ class LegacySubscriptionParserTest {
 
     @Test
     fun firstVkturnLineWinsWhenDuplicated() {
-        val first = "#plexus-vkturn: v=1|term=msk1:192.0.2.10:46001" +
-            "|secret=${Base64.encode(ByteArray(24) { it.toByte() })}|streams=2"
-        val second = "#plexus-vkturn: v=1|term=fi1:turn.example.com:443" +
-            "|secret=${Base64.encode(ByteArray(24) { (it + 1).toByte() })}|streams=4"
+        val fp = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        val first = "#plexus-vkturn: v=2|term=msk1:192.0.2.10:46001@$fp" +
+            "|kid=0123456789abcdef|usec=${Base64.encode(ByteArray(24) { it.toByte() })}|streams=2"
+        val second = "#plexus-vkturn: v=2|term=fi1:turn.example.com:443@$fp" +
+            "|kid=fedcba9876543210|usec=${Base64.encode(ByteArray(24) { (it + 1).toByte() })}|streams=4"
         val success = assertIs<SubscriptionParseResult.Success>(
             LegacySubscriptionParser.parseEndpoints("$first\n$second\n$realityLink\n"),
         )

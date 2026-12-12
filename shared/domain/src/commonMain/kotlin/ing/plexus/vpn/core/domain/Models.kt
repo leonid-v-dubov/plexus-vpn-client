@@ -105,23 +105,33 @@ data class SplitTunnelV3(
 )
 
 /** One vkturn fallback terminator advertised by the subscription metadata:
- * a logical id plus the reachable host:port of that terminator. Terminators
- * only forward to our own VPN ingress; they carry no credentials themselves. */
+ * a logical id plus the reachable host:port of that terminator, and — since
+ * protocol v2 — the SHA-256 fingerprint of its stable media certificate as
+ * lowercase hex. The client pins that fingerprint during the media handshake,
+ * so a relay-path attacker cannot terminate the session even when holding a
+ * leaked per-user secret. Terminators only forward to our own VPN ingress;
+ * they carry no credentials themselves. */
 data class VkturnTerminator(
     val id: String,
     val host: String,
     val port: Int,
+    val certFingerprint: String = "",
 )
 
 /** Server-published vkturn fallback transport metadata parsed off the
- * `#plexus-vkturn` subscription line. The terminator secret is credential
- * material exactly like the subscription URL itself: it may only live in
- * memory and in the encrypted snapshot store, never in logs or diagnostics.
- * Null for terminator-less fleets and pre-vkturn snapshots. */
+ * `#plexus-vkturn` subscription line. Protocol v2 carries per-user material:
+ * [kid] locates the key the terminator derives from its fleet master key and
+ * [userSecret] is this subscription's own derived secret — a leaked document
+ * never authorizes anyone beyond its owner, and the master key never leaves
+ * the servers. The material is credential-shaped exactly like the
+ * subscription URL itself: it may only live in memory and in the encrypted
+ * snapshot store, never in logs or diagnostics. Null for terminator-less
+ * fleets and pre-vkturn snapshots. */
 data class VkturnMetadata(
     val version: Int,
     val terminators: List<VkturnTerminator>,
-    val secret: String,
+    val kid: String = "",
+    val userSecret: String,
     val streams: Int,
 )
 

@@ -136,3 +136,95 @@ func TestRejectOversizeDatagram(t *testing.T) {
 		t.Fatal("oversize datagram accepted")
 	}
 }
+
+func TestHelloV2RoundTrip(t *testing.T) {
+	var kid [KidSize]byte
+	var sessionID [16]byte
+	if _, err := rand.Read(kid[:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rand.Read(sessionID[:]); err != nil {
+		t.Fatal(err)
+	}
+	secret := []byte("per-user-secret")
+	export := []byte("dtls-export")
+
+	payload := HelloPayloadV2(kid, sessionID, secret, export)
+	gotKid, gotSession, ok := ParseHelloV2(payload)
+	if !ok {
+		t.Fatal("v2 hello did not parse")
+	}
+	if gotKid != kid || gotSession != sessionID {
+		t.Fatalf("v2 hello mismatch: kid %x != %x session %x != %x", gotKid, kid, gotSession, sessionID)
+	}
+	if !VerifyHelloV2(payload, secret, export) {
+		t.Fatal("v2 hello did not verify")
+	}
+	if VerifyHelloV2(payload, []byte("wrong"), export) {
+		t.Fatal("v2 hello verified with wrong secret")
+	}
+	if VerifyHelloV2(payload, secret, []byte("wrong-export")) {
+		t.Fatal("v2 hello verified with wrong dtls export")
+	}
+	// A v1 payload must never verify as v2 and vice versa.
+	v1 := HelloPayload(sessionID, secret, export)
+	if VerifyHelloV2(v1, secret, export) {
+		t.Fatal("v1 hello verified as v2")
+	}
+	if _, ok := VerifyHello(payload, secret, export); ok {
+		t.Fatal("v2 hello verified as v1")
+	}
+}
+
+func TestHelloAckV2RoundTrip(t *testing.T) {
+	var kid [KidSize]byte
+	var sessionID [16]byte
+	if _, err := rand.Read(kid[:]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rand.Read(sessionID[:]); err != nil {
+		t.Fatal(err)
+	}
+	secret := []byte("per-user-secret")
+	export := []byte("dtls-export")
+
+	payload := HelloAckPayloadV2(kid, sessionID, secret, export)
+	if !VerifyHelloAckV2(payload, kid, sessionID, secret, export) {
+		t.Fatal("v2 hello ack did not verify")
+	}
+	if VerifyHelloAckV2(payload, kid, sessionID, []byte("wrong"), export) {
+		t.Fatal("v2 hello ack verified with wrong secret")
+	}
+	if VerifyHelloAckV2(payload, kid, sessionID, secret, []byte("wrong-export")) {
+		t.Fatal("v2 hello ack verified with wrong dtls export")
+	}
+	var otherKid [KidSize]byte
+	copy(otherKid[:], kid[:])
+	otherKid[0] ^= 0xff
+	if VerifyHelloAckV2(payload, otherKid, sessionID, secret, export) {
+		t.Fatal("v2 hello ack verified with wrong kid")
+	}
+}
+
+func TestDerivationChain(t *testing.T) {
+	master := []byte("0123456789abcdef0123456789abcdef")
+	kidA := DeriveKeyID(master, []byte("token-a"))
+	kidB := DeriveKeyID(master, []byte("token-b"))
+	if kidA == kidB {
+		t.Fatal("distinct tokens derived the same kid")
+	}
+	secretA := DeriveUserSecret(master, kidA[:])
+	if len(secretA) != 32 {
+		t.Fatalf("user secret length %d", len(secretA))
+	}
+	// Both ends derive identically: renderer from the token, terminator from
+	// the wire kid.
+	rederived := DeriveKeyID(master, []byte("token-a"))
+	if got := DeriveUserSecret(master, rederived[:]); !bytes.Equal(got, secretA) {
+		t.Fatal("derivation chain mismatch between token-side and kid-side")
+	}
+	otherMaster := []byte("abcdef0123456789abcdef0123456789")
+	if bytes.Equal(DeriveUserSecret(otherMaster, kidA[:]), secretA) {
+		t.Fatal("master key does not influence the derived secret")
+	}
+}
