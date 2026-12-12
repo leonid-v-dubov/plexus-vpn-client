@@ -78,6 +78,7 @@ import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
 import ing.plexus.vpn.net.EndpointPingProber
 import ing.plexus.vpn.net.TunnelSpeedTester
 import ing.plexus.vpn.platform.AndroidCapabilityMatrix
+import ing.plexus.vpn.reliability.VpnReliabilityController
 import ing.plexus.vpn.settings.VpnSettingsStore
 import ing.plexus.vpn.storage.EncryptedSubscriptionStore
 import ing.plexus.vpn.vkturn.VkturnRuntime
@@ -209,6 +210,7 @@ class MainActivity : ComponentActivity() {
     private var pendingSpeedTestEndpointId: String? = null
     private var pendingSpeedTestObservedReconnect = false
     private var pendingSpeedTestRestore: SpeedTestRestore? = null
+    private var pendingVpnConsentEphemeral = false
     private var activeSpeedTestRestore: SpeedTestRestore? = null
     private var speedTestJob: kotlinx.coroutines.Job? = null
     private var endpointPings by mutableStateOf<Map<String, Int>>(emptyMap())
@@ -243,7 +245,8 @@ class MainActivity : ComponentActivity() {
 
     private val vpnConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK) {
-            connectTunnel()
+            connectTunnel(markUserIntent = !pendingVpnConsentEphemeral)
+            pendingVpnConsentEphemeral = false
         } else {
             stateMachine.failed(null, TunnelErrorCodes.VpnConsentDenied)
             snapshot = stateMachine.snapshot
@@ -318,6 +321,7 @@ class MainActivity : ComponentActivity() {
             loadAuthProviders()
         }
         snapshot = TunnelStateBus.lastSnapshot ?: ConnectionSnapshot()
+        VpnReliabilityController.evaluate(applicationContext, "activity-start")
         sessionStatsBaseline = TunnelStateBus.sessionStatsBaseline
         updateSessionStats()
         maybeScheduleProviderBaseline()
@@ -1497,6 +1501,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun signOutAndWipeLocalProfile() {
+        VpnReliabilityController.markUserDisconnected(applicationContext)
         if (snapshot.phase.isTunnelActive()) {
             cancelSpeedTestMeasurement()
             startService(Intent(this, PlexusVpnService::class.java).setAction(PlexusVpnService.ActionStop))
@@ -1630,7 +1635,11 @@ class MainActivity : ComponentActivity() {
     private fun restoreTunnelAfterSpeedTest(restore: SpeedTestRestore?) {
         restore ?: return
         if (!restore.tunnelWasActive) {
-            startService(Intent(this, PlexusVpnService::class.java).setAction(PlexusVpnService.ActionStop))
+            startService(
+                Intent(this, PlexusVpnService::class.java)
+                    .setAction(PlexusVpnService.ActionStop)
+                    .putExtra(PlexusVpnService.ExtraMarkDesiredOff, false),
+            )
             return
         }
         val selectedBefore = restore.selectedEndpointId ?: return
@@ -2875,6 +2884,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun deleteSubscription() {
+        VpnReliabilityController.markUserDisconnected(applicationContext)
         if (!repository.removeSubscription()) {
             subscriptionError = SubscriptionError.StorageUnavailable
             return
@@ -3020,6 +3030,7 @@ class MainActivity : ComponentActivity() {
             ConnectionPhase.Selecting,
             -> {
                 cancelSpeedTestMeasurement()
+                VpnReliabilityController.markUserDisconnected(applicationContext)
                 startService(Intent(this, PlexusVpnService::class.java).setAction(PlexusVpnService.ActionStop))
             }
             else -> {
@@ -3060,8 +3071,14 @@ class MainActivity : ComponentActivity() {
         ) {
             notificationPermissionRequest.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
+        pendingVpnConsentEphemeral = pendingSpeedTestEndpointId != null && !snapshot.phase.isTunnelActive()
         val consent = VpnService.prepare(this)
-        if (consent == null) connectTunnel() else vpnConsent.launch(consent)
+        if (consent == null) {
+            connectTunnel(markUserIntent = !pendingVpnConsentEphemeral)
+            pendingVpnConsentEphemeral = false
+        } else {
+            vpnConsent.launch(consent)
+        }
     }
 
     private fun vpnDisclosureAccepted(): Boolean =
@@ -3078,7 +3095,7 @@ class MainActivity : ComponentActivity() {
         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PrivacyPolicyUrl)))
     }
 
-    private fun connectTunnel() {
+    private fun connectTunnel(markUserIntent: Boolean = true) {
         val current = subscription
         val endpoint = selectedEndpoint()
         val usableEndpoints = current?.endpoints.orEmpty().filter { it.protocol != TransportProtocol.Unsupported }
@@ -3089,6 +3106,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         cancelProviderBaselineMeasurement()
+        if (markUserIntent) VpnReliabilityController.markConnectRequested(applicationContext)
         stateMachine.connecting(endpoint.id, endpoint.title)
         snapshot = stateMachine.snapshot
         errorMessage = null
@@ -3101,7 +3119,9 @@ class MainActivity : ComponentActivity() {
             bypassDomains = splitTunnelDomains,
             splitTunnelMode = splitTunnelMode,
         )
-        val intent = Intent(this@MainActivity, PlexusVpnService::class.java).setAction(PlexusVpnService.ActionStart)
+        val intent = Intent(this@MainActivity, PlexusVpnService::class.java)
+            .setAction(PlexusVpnService.ActionStart)
+            .putExtra(PlexusVpnService.ExtraEphemeralTunnel, !markUserIntent)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundService(intent)
         } else {

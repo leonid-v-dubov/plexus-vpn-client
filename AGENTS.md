@@ -274,7 +274,9 @@ do not erode those boundaries inside this repository.
 - The background-operation row mirrors the battery-optimization exemption
   state (`PowerManager.isIgnoringBatteryOptimizations`, refreshed in
   `onResume`) and opens the Reliability settings page. That page explains
-  why exemption keeps the tunnel alive overnight, offers the system
+  why exemption keeps the tunnel alive overnight and why Android 12+ background
+  restoration depends on it (battery exemption is the stock-Android exception
+  that permits relaunching the VPN foreground service from a job), offers the system
   exemption dialog through `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`
   with a fallback to the battery-optimization settings list, and deep-links
   `Settings.ACTION_VPN_SETTINGS` for the manual always-on VPN toggle (there
@@ -282,6 +284,20 @@ do not erode those boundaries inside this repository.
 - `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` is declared in the full flavor
   only; the play flavor relies on the settings-list fallback, like the
   self-update permission split.
+- Desired-state restore is service/background-owned, not activity-owned: the
+  explicit connect path synchronously persists `vpn_desired_connected`, while
+  explicit stop/revoke/profile deletion clears it. Only a desired-state session
+  that previously reached a verified tunnel is eligible for automatic restore;
+  a first attempt that never connected must not retry silently behind an error
+  screen. Speed-test measurement tunnels are ephemeral and must never set that
+  user intent. `PlexusVpnService` is sticky for stock-Android process restart,
+  `TunnelStartRestorer` rebuilds the memory-only start handoff from the encrypted
+  subscription, and JobScheduler plus `BOOT_COMPLETED` are the cross-OEM fallback.
+  Restore jobs perform no keepalive polling themselves; they only evaluate local
+  durable intent and start the foreground service, with exponential backoff after
+  restore-connect failures. Process-death forensics use `ApplicationExitInfo` on
+  API 30+ and store only platform process metadata — never endpoint ids, hosts,
+  subscription material, network names or credentials.
 
 ## Session statistics
 

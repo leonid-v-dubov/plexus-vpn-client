@@ -4,10 +4,14 @@ import android.app.Application
 import android.content.Context
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
+import ing.plexus.vpn.reliability.VpnProcessDeathRecorder
+import ing.plexus.vpn.reliability.VpnReliabilityController
 
 class PlexusVpnApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        VpnProcessDeathRecorder.recordNewDeaths(this)
+        VpnReliabilityController.syncWatchdog(this)
         ReleasePushSubscription.subscribe(this)
     }
 }
