@@ -74,6 +74,8 @@ object VkturnShimConfig {
         val host = hostPort.substringBeforeLast(':', "")
         val port = hostPort.substringAfterLast(':', "").toIntOrNull()
         if (host.isBlank() || port == null || port !in 1..65535) return null
+        val ipv4 = parseIpv4Literal(host) ?: return null
+        if (allowedRelayPrefixes.none { it.contains(ipv4) }) return null
         val useTcp = query.split('&').any { it.trim() == "transport=tcp" }
         return TurnTarget(
             server = hostPort,
@@ -81,5 +83,44 @@ object VkturnShimConfig {
             useTcp = !useTls && useTcp,
             sni = if (useTls) host else null,
         )
+    }
+
+    /** VK-operated relay space (AS47764, LLC VK) measured serving call-shaped
+     * TURN allocations: `91.231.132.0/22` (VK Services) and `193.203.40.0/22`
+     * (Odnoklassniki front), per docs/vkturn-measurements.md. Harvested urls
+     * are untrusted input — a hostile harvest response (injected webview
+     * script, poisoned cache, MITM of the harvest channel) could otherwise
+     * steer tunnel datagrams through an attacker-controlled relay and leak
+     * the client↔terminator address pair. Only ipv4 literals inside these
+     * prefixes are accepted; hostnames, ipv6 and foreign networks fail
+     * closed — a future legitimate relay family is one measured line away,
+     * while a miss means the turn carrier simply never starts. */
+    private val allowedRelayPrefixes = listOf("91.231.132.0/22", "193.203.40.0/22").map { cidr ->
+        val network = cidr.substringBefore('/')
+        val bits = cidr.substringAfter('/').toInt()
+        Ipv4Prefix(parseIpv4Literal(network) ?: error("bad prefix literal $network"), bits)
+    }
+
+    private class Ipv4Prefix(network: Int, bits: Int) {
+        private val mask: Int = if (bits == 0) 0 else (-1 shl (32 - bits))
+        private val networkBits: Int = network and mask
+
+        fun contains(address: Int): Boolean = address and mask == networkBits
+    }
+
+    /** Strict dotted-decimal ipv4 literal, no octal/hex/leading-zero games:
+     * parser differentials are exactly what a hostile url would explore. */
+    private fun parseIpv4Literal(host: String): Int? {
+        val parts = host.split('.')
+        if (parts.size != 4) return null
+        var address = 0
+        for (part in parts) {
+            if (part.isEmpty() || part.length > 3 || part.any { it !in '0'..'9' }) return null
+            if (part.length > 1 && part[0] == '0') return null
+            val octet = part.toIntOrNull() ?: return null
+            if (octet > 255) return null
+            address = address shl 8 or octet
+        }
+        return address
     }
 }
