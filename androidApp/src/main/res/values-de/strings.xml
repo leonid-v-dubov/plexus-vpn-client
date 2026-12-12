@@ -328,4 +328,7 @@
     <string name="reliability_always_on_description">Android kann den Tunnel automatisch neu starten, wenn der App-Prozess beendet wird. Aktivieren Sie „Immer aktiv“ für Plexus VPN in den System-VPN-Einstellungen; „Verbindungen ohne VPN blockieren“ verhindert zusätzlich Datenlecks.</string>
     <string name="reliability_banner_ok">Hintergrundbetrieb uneingeschränkt</string>
     <string name="reliability_banner_limited">Hintergrundbetrieb eingeschränkt</string>
+    <string name="settings_support_diagnostics">Support &amp; Diagnose</string>
+    <string name="sign_out_confirm_title">Abmelden?</string>
+    <string name="sign_out_confirm_body">VPN-Profil und Anmeldesitzung werden von diesem Gerät entfernt.</string>
 </resources>

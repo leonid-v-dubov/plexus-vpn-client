@@ -328,4 +328,7 @@
     <string name="reliability_always_on_description">Android can restart the tunnel automatically if the app process is stopped. Enable "Always-on VPN" for Plexus VPN in the system VPN settings; "Block connections without VPN" additionally prevents traffic leaks.</string>
     <string name="reliability_banner_ok">Background operation unrestricted</string>
     <string name="reliability_banner_limited">Background operation restricted</string>
+    <string name="settings_support_diagnostics">Support &amp; diagnostics</string>
+    <string name="sign_out_confirm_title">Sign out?</string>
+    <string name="sign_out_confirm_body">The VPN profile and sign-in session are removed from this device.</string>
 </resources>

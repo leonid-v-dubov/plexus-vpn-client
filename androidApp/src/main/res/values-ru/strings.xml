@@ -330,4 +330,7 @@
     <string name="reliability_always_on_description">Android может автоматически перезапускать туннель, если процесс приложения остановлен. Включите «Постоянный VPN» для Plexus VPN в системных настройках VPN; «Блокировать соединения без VPN» дополнительно защищает от утечек трафика.</string>
     <string name="reliability_banner_ok">Фоновая работа разрешена</string>
     <string name="reliability_banner_limited">Фоновая работа ограничена</string>
+    <string name="settings_support_diagnostics">Поддержка и диагностика</string>
+    <string name="sign_out_confirm_title">Выйти?</string>
+    <string name="sign_out_confirm_body">VPN-профиль и сессия входа будут удалены с этого устройства.</string>
 </resources>
