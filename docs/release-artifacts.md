@@ -55,6 +55,21 @@ unknown-apps permission screen when required. A stored interrupted download is
 resumed/reconciled on the next launch; a failed or corrupted download can be
 retried explicitly and never installs.
 
+## Play Protect interstitial (expected, not an incident)
+
+Sideloaded installs and updates of the `full` flavor pass Google Play Protect
+scanning. Since 0.3.29 the capability profile — `BIND_VPN_SERVICE` capture,
+`REQUEST_INSTALL_PACKAGES` self-update and `RECEIVE_BOOT_COMPLETED`
+persistence — completes the capability triangle that Play Protect heuristics
+score as stalkerware-shaped, and every fresh release binary restarts at zero
+reputation. Expect the bypassable "potentially harmful app" interstitial on
+essentially every install or update of a fresh build; this is the steady
+state of the direct-distribution channel, not a regression of a specific
+release. The bypass is safe because the updater verifies SHA-256 against
+`latest.json` before the installer ever runs. Do not "fix" this by removing
+capabilities — they are the restore feature and the updater. Re-evaluate only
+if the distribution strategy itself changes (e.g. Play channel).
+
 ## Publishing contract for the website
 
 The download page must default to `arm64-v8a` — browser JS cannot detect the
