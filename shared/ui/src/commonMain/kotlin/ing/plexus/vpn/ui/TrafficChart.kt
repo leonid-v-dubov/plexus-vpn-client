@@ -2,17 +2,22 @@ package ing.plexus.vpn.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,11 +31,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
@@ -96,6 +105,7 @@ fun TrafficStackedBarChart(
     proxyColor: Color = plexusSemanticColors().accentPrimary,
     bypassColor: Color = plexusSemanticColors().warning,
     heightScale: Float = 1f,
+    scaleLineColor: Color = plexusSemanticColors().textMuted.copy(alpha = 0.55f),
 ) {
     Canvas(modifier = modifier) {
         if (bars.isEmpty()) return@Canvas
@@ -126,6 +136,14 @@ fun TrafficStackedBarChart(
                 )
             }
         }
+        val maxLineY = size.height * (1f - heightScale)
+        drawLine(
+            color = scaleLineColor,
+            start = Offset(0f, maxLineY),
+            end = Offset(size.width, maxLineY),
+            strokeWidth = 1.dp.toPx(),
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f)),
+        )
     }
 }
 
@@ -417,6 +435,11 @@ fun TrafficMiniCard(
     bars: List<TrafficChartBar>,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    profileTitle: String? = null,
+    quotaText: String? = null,
+    quotaProgress: Float? = null,
+    quotaExpiresText: String? = null,
+    axisLabels: List<String> = listOf("-24 h", "-18 h", "-12 h", "-6 h", "0"),
 ) {
     val colors = plexusSemanticColors()
     val empty = bars.all { it.proxyBytes + it.bypassBytes == 0L }
@@ -431,12 +454,21 @@ fun TrafficMiniCard(
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
+                    text = if (empty) "" else scaleText,
+                    color = colors.textMuted,
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                    maxLines = 1,
+                )
+                Text(
                     text = title,
                     modifier = Modifier.weight(1f),
                     color = colors.textPrimary,
                     fontSize = PlexusTypography.Caption.fontSize,
                     lineHeight = PlexusTypography.Caption.lineHeight,
                     fontWeight = FontWeight.SemiBold,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    maxLines = 1,
                 )
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -444,6 +476,22 @@ fun TrafficMiniCard(
                     tint = colors.accentBrand,
                     modifier = Modifier.size(18.dp),
                 )
+            }
+            if (quotaExpiresText != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 5.dp),
+                ) {
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = quotaExpiresText,
+                        color = colors.textMuted,
+                        fontSize = PlexusTypography.Caption.fontSize,
+                        lineHeight = PlexusTypography.Caption.lineHeight,
+                        maxLines = 1,
+                    )
+                }
             }
             if (empty) {
                 Text(
@@ -458,28 +506,107 @@ fun TrafficMiniCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp)
-                        .padding(top = 8.dp),
+                        .padding(top = 2.dp),
                 ) {
                     TrafficStackedBarChart(
                         bars = bars,
-                        heightScale = 0.82f,
+                        heightScale = 1f,
                         modifier = Modifier.fillMaxSize(),
                     )
-                    Text(
-                        text = scaleText,
-                        color = colors.textMuted,
-                        fontSize = PlexusTypography.Caption.fontSize,
-                        lineHeight = PlexusTypography.Caption.lineHeight,
-                    )
                 }
+            }
+            if (!empty) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        .padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
+                    repeat(25) {
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(3.dp)
+                                .background(colors.textMuted.copy(alpha = 0.45f)),
+                        )
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    val cells = axisLabels.take(4)
+                    val lastLabel = axisLabels.getOrNull(4).orEmpty()
+                    cells.forEachIndexed { index, label ->
+                        Box(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = label,
+                                color = colors.textMuted,
+                                fontSize = PlexusTypography.Caption.fontSize,
+                                lineHeight = PlexusTypography.Caption.lineHeight,
+                                maxLines = 1,
+                            )
+                            if (index == cells.lastIndex) {
+                                Text(
+                                    text = lastLabel,
+                                    modifier = Modifier.align(Alignment.CenterEnd),
+                                    color = colors.textMuted,
+                                    fontSize = PlexusTypography.Caption.fontSize,
+                                    lineHeight = PlexusTypography.Caption.lineHeight,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!empty) {
                     TrafficLegendEntry(color = colors.accentPrimary, label = proxyLabel, value = proxyText)
+                    Spacer(modifier = Modifier.width(12.dp))
                     TrafficLegendEntry(color = colors.warning, label = bypassLabel, value = bypassText)
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                quotaText?.let { quota ->
+                    Text(
+                        text = quota,
+                        color = colors.textPrimary,
+                        fontSize = PlexusTypography.Caption.fontSize,
+                        lineHeight = PlexusTypography.Caption.lineHeight,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+            }
+            quotaProgress?.let { progress ->
+                val fraction = progress.coerceIn(0f, 1f)
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 7.dp)
+                        .height(4.dp)
+                        .background(colors.border, RoundedCornerShape(PlexusRadius.Pill)),
+                ) {
+                    val fullWidth = maxWidth
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(fraction)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(PlexusRadius.Pill)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .requiredWidth(fullWidth)
+                                .height(4.dp)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(colors.success, colors.warning, colors.error),
+                                    ),
+                                ),
+                        )
+                    }
                 }
             }
         }

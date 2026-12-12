@@ -42,6 +42,8 @@ fun EndpointRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    showSpeedTest: Boolean = true,
+    leadingContent: (@Composable () -> Unit)? = null,
 ) {
     val colors = plexusSemanticColors()
     Surface(
@@ -72,8 +74,12 @@ fun EndpointRow(
                     .height(40.dp)
                     .background(if (selected) colors.accentBrand else Color.Transparent, RoundedCornerShape(PlexusRadius.Pill)),
             )
-            endpointCountryForTitle(endpoint.title)?.let { country ->
-                EndpointFlag(country = country)
+            if (leadingContent != null) {
+                leadingContent()
+            } else {
+                endpointCountryForTitle(endpoint.title)?.let { country ->
+                    EndpointFlag(country = country)
+                }
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
@@ -92,13 +98,15 @@ fun EndpointRow(
                     maxLines = 2,
                 )
             }
-            SpeedTestAction(
-                state = speedTestState,
-                enabled = enabled,
-                contentDescription = speedTestContentDescription,
-                providerLabel = speedTestProviderLabel,
-                onClick = onSpeedTestClick,
-            )
+            if (showSpeedTest) {
+                SpeedTestAction(
+                    state = speedTestState,
+                    enabled = enabled,
+                    contentDescription = speedTestContentDescription,
+                    providerLabel = speedTestProviderLabel,
+                    onClick = onSpeedTestClick,
+                )
+            }
         }
     }
 }

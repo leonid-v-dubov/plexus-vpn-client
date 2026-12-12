@@ -442,36 +442,52 @@ class MainActivity : ComponentActivity() {
                     latencyMs = endpointPings[endpoint.id],
                 )
             }
-            val uiSelectedEndpointId = activeSnapshotEndpointId
+            val activeVisibleEndpointId = activeSnapshotEndpointId
                 ?.takeIf { activeId -> visibleEndpoints.any { it.id == activeId } }
-                ?: selectionPlan?.preferredEndpointId
+            val automaticFastestEuSelected = currentSubscription?.selectedEndpointId ==
+                TransportFailoverPolicy.AutomaticFastestEuEndpointId
+            val automaticFastestEuTarget = currentSubscription?.let {
+                TransportFailoverPolicy.fastestEuropeanExit(
+                    endpoints = it.endpoints,
+                    activeEndpointId = activeSnapshotEndpointId,
+                    latencyByEndpointId = endpointPings,
+                )
+            }
+            val uiSelectedEndpointId = activeVisibleEndpointId
+                ?: if (automaticFastestEuSelected) {
+                    automaticFastestEuTarget?.id ?: selectionPlan?.preferredEndpointId
+                } else {
+                    selectionPlan?.preferredEndpointId
+                }
             val platformLocale = LocalLocale.current.platformLocale
             val usedBytes = currentSubscription?.quota?.usedBytes
             val totalBytes = currentSubscription?.quota?.totalBytes
             val monthlyQuotaText = when {
-                usedBytes != null && totalBytes != null -> stringResource(
-                    R.string.quota_used,
-                    formatBytes(usedBytes),
-                    formatBytes(totalBytes),
-                )
-                usedBytes != null -> stringResource(R.string.quota_used_no_total, formatBytes(usedBytes))
-                else -> stringResource(R.string.quota_unavailable)
+                usedBytes != null && totalBytes != null ->
+                    formatBytes(usedBytes) + "/" + formatBytes(totalBytes)
+                usedBytes != null -> formatBytes(usedBytes) + "/∞"
+                else -> null
             }
             val dailyUsedBytes = currentSubscription?.quota?.dailyUsedBytes
             val dailyTotalBytes = currentSubscription?.quota?.dailyTotalBytes
             val quotaText = if (dailyUsedBytes != null && dailyTotalBytes != null) {
-                monthlyQuotaText + " · " + stringResource(
-                    R.string.quota_daily_used,
-                    formatBytes(dailyUsedBytes),
-                    formatBytes(dailyTotalBytes),
-                )
+                val dailyText = formatBytes(dailyUsedBytes) + "/" + formatBytes(dailyTotalBytes)
+                listOfNotNull(monthlyQuotaText, dailyText).joinToString(" · ")
             } else {
                 monthlyQuotaText
             }
-            val quotaProgress = if (usedBytes != null && totalBytes != null && totalBytes > 0L) {
+            val monthlyFraction = if (usedBytes != null && totalBytes != null && totalBytes > 0L) {
                 (usedBytes.toDouble() / totalBytes.toDouble()).toFloat().coerceIn(0f, 1f)
-            } else if (usedBytes != null && totalBytes == null) {
-                0f
+            } else {
+                null
+            }
+            val dailyFraction = if (dailyUsedBytes != null && dailyTotalBytes != null && dailyTotalBytes > 0L) {
+                (dailyUsedBytes.toDouble() / dailyTotalBytes.toDouble()).toFloat().coerceIn(0f, 1f)
+            } else {
+                null
+            }
+            val quotaProgress = if (usedBytes != null) {
+                listOfNotNull(monthlyFraction, dailyFraction).maxOrNull() ?: 0f
             } else {
                 null
             }
@@ -503,6 +519,7 @@ class MainActivity : ComponentActivity() {
                 sessionDownloadLabel = stringResource(R.string.session_download_label),
                 sessionUploadLabel = stringResource(R.string.session_upload_label),
                 endpointsTitle = stringResource(R.string.endpoints_title),
+                endpointFastestEu = stringResource(R.string.endpoint_fastest_eu),
                 noEndpointsYet = stringResource(R.string.no_endpoints_yet),
                 importSubscription = stringResource(R.string.import_subscription),
                 subscriptionReady = stringResource(R.string.subscription_ready),
@@ -695,6 +712,9 @@ class MainActivity : ComponentActivity() {
                 diagnosticsExportDescription = stringResource(R.string.diagnostics_export_description),
                 diagnosticsExportAction = stringResource(R.string.diagnostics_export_action),
                 supportTitle = stringResource(R.string.settings_support),
+                supportDiagnosticsTitle = stringResource(R.string.settings_support_diagnostics),
+                signOutConfirmTitle = stringResource(R.string.sign_out_confirm_title),
+                signOutConfirmBody = stringResource(R.string.sign_out_confirm_body),
                 feedbackCaption = stringResource(R.string.feedback_caption),
                 trafficStatsRowTitle = stringResource(R.string.traffic_settings_row),
                 trafficStatsRowSummary = stringResource(R.string.traffic_settings_caption),
@@ -953,6 +973,8 @@ class MainActivity : ComponentActivity() {
                         errorMessage = errorMessage,
                         endpoints = displayEndpoints,
                         selectedEndpointId = uiSelectedEndpointId,
+                        automaticFastestEuSelected = automaticFastestEuSelected,
+                        automaticFastestEuTargetId = automaticFastestEuTarget?.id,
                         hasSubscription = currentSubscription != null,
                         refreshingSubscription = refreshingSubscription,
                         profileTitle = currentSubscription?.profileTitle ?: currentSubscription?.let { fallbackProfileTitle },
@@ -963,6 +985,13 @@ class MainActivity : ComponentActivity() {
                         connectGlyph = connectGlyph,
                         activeFeatureText = activeFeatureText,
                         sessionStats = sessionStats,
+                        trafficAxisLabels = trafficNowSec.let { nowSec ->
+                            listOf(-24L, -18L, -12L, -6L, 0L).map { offsetHours ->
+                                java.time.Instant.ofEpochSecond(nowSec + offsetHours * 3600L)
+                                    .atZone(java.time.ZoneId.systemDefault())
+                                    .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+                            }
+                        },
                         trafficMini = run {
                             val nowSec = trafficNowSec
                             val startSec = nowSec - 24L * 3600L
@@ -1724,6 +1753,13 @@ class MainActivity : ComponentActivity() {
 
     private fun selectedEndpoint(): Endpoint? {
         val current = subscription ?: return null
+        if (current.selectedEndpointId == TransportFailoverPolicy.AutomaticFastestEuEndpointId) {
+            TransportFailoverPolicy.fastestEuropeanExit(
+                endpoints = current.endpoints,
+                activeEndpointId = snapshot.endpointId.takeIf { snapshot.phase.isTunnelActive() },
+                latencyByEndpointId = endpointPings,
+            )?.let { return it }
+        }
         val plan = TransportFailoverPolicy.plan(
             endpoints = current.endpoints,
             preferredEndpointId = current.selectedEndpointId,
@@ -1735,9 +1771,20 @@ class MainActivity : ComponentActivity() {
 
     private fun selectEndpoint(endpointId: String, invalidateSpeedTest: Boolean = true) {
         if (invalidateSpeedTest) cancelSpeedTestMeasurement()
+        val current = subscription
+        val resolvedEndpointId = if (endpointId == TransportFailoverPolicy.AutomaticFastestEuEndpointId && current != null) {
+            TransportFailoverPolicy.fastestEuropeanExit(
+                endpoints = current.endpoints,
+                activeEndpointId = snapshot.endpointId.takeIf { snapshot.phase.isTunnelActive() },
+                latencyByEndpointId = endpointPings,
+            )?.id
+        } else {
+            endpointId
+        }
         val restartTunnel = snapshot.phase.isTunnelActive() &&
-            snapshot.endpointId != endpointId &&
-            !sameLogicalExit(snapshot.endpointId, endpointId)
+            resolvedEndpointId != null &&
+            snapshot.endpointId != resolvedEndpointId &&
+            !sameLogicalExit(snapshot.endpointId, resolvedEndpointId)
         subscription = repository.selectEndpoint(endpointId)
         errorMessage = null
         if (restartTunnel) connectTunnel()

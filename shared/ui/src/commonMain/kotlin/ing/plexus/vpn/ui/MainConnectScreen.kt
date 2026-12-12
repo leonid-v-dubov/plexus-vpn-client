@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -56,12 +57,15 @@ fun MainConnectScreen(
     errorMessage: String?,
     endpoints: List<Endpoint>,
     selectedEndpointId: String?,
+    automaticFastestEuSelected: Boolean,
+    automaticFastestEuTargetId: String?,
     hasSubscription: Boolean,
     refreshingSubscription: Boolean,
     profileTitle: String?,
-    quotaText: String,
+    quotaText: String?,
     quotaProgress: Float?,
     quotaExpiresText: String?,
+    trafficAxisLabels: List<String>? = null,
     refreshNotice: String?,
     connectGlyph: Painter,
     activeFeatureText: String?,
@@ -87,7 +91,13 @@ fun MainConnectScreen(
     modifier: Modifier = Modifier,
 ) {
     val colors = plexusSemanticColors()
-    val selectedEndpoint = endpoints.firstOrNull { it.id == selectedEndpointId } ?: endpoints.firstOrNull()
+    val effectiveSelectedEndpointId = if (automaticFastestEuSelected) {
+        automaticFastestEuTargetId
+    } else {
+        selectedEndpointId
+    }
+    val selectedEndpoint = endpoints.firstOrNull { it.id == effectiveSelectedEndpointId } ?: endpoints.firstOrNull()
+    val fastestEuTarget = endpoints.firstOrNull { it.id == automaticFastestEuTargetId }
     val activeEndpoint = endpoints.firstOrNull { it.id == snapshot.endpointId }
     val shownEndpoint = when (snapshot.phase) {
         ConnectionPhase.Connecting,
@@ -127,7 +137,7 @@ fun MainConnectScreen(
                 .safeDrawingPadding()
                 .widthIn(max = 480.dp)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .fillMaxHeight()
                 .padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -136,18 +146,19 @@ fun MainConnectScreen(
                     .fillMaxWidth()
                     .padding(top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    text = strings.appName,
-                    modifier = Modifier
-                        .weight(1f),
-                    color = colors.textPrimary,
-                    fontSize = PlexusTypography.Title.fontSize,
-                    lineHeight = PlexusTypography.Title.lineHeight,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (sessionStats != null) {
+                    SessionStatsInline(
+                        state = sessionStats,
+                        uptimeLabel = strings.sessionUptimeLabel,
+                        downloadLabel = strings.sessionDownloadLabel,
+                        uploadLabel = strings.sessionUploadLabel,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
                 IconButton(onClick = onSettingsClick) {
                     Icon(
                         imageVector = Icons.Default.Settings,
@@ -241,137 +252,93 @@ fun MainConnectScreen(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 20.dp, bottom = 24.dp),
+                    .padding(top = 14.dp, bottom = 14.dp),
                 shape = RoundedCornerShape(PlexusRadius.Card),
                 color = colors.surface,
                 border = BorderStroke(1.dp, colors.border),
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = strings.endpointsTitle,
-                            modifier = Modifier.weight(1f),
-                            color = colors.textPrimary,
-                            fontSize = PlexusTypography.BodySmall.fontSize,
-                            lineHeight = PlexusTypography.BodySmall.lineHeight,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        if (hasSubscription) {
-                            IconButton(onClick = onRefreshSubscription, enabled = !refreshingSubscription) {
-                                if (refreshingSubscription) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        color = colors.accentPrimary,
-                                        strokeWidth = 2.dp,
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Default.Refresh,
-                                        contentDescription = strings.refresh,
-                                        tint = colors.accentPrimary,
-                                    )
-                                }
-                            }
-                        }
-                    }
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                     if (endpoints.isEmpty()) {
-                        Text(
-                            text = strings.noEndpointsYet,
-                            color = colors.textMuted,
-                            fontSize = PlexusTypography.Caption.fontSize,
-                            lineHeight = PlexusTypography.Caption.lineHeight,
-                        )
-                        if (!hasSubscription) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
-                            ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = strings.noEndpointsYet,
+                                modifier = Modifier.weight(1f),
+                                color = colors.textMuted,
+                                fontSize = PlexusTypography.Caption.fontSize,
+                                lineHeight = PlexusTypography.Caption.lineHeight,
+                            )
+                            if (!hasSubscription) {
                                 TextButton(onClick = onOpenSubscriptionSettings) {
                                     Text(strings.importSubscription)
                                 }
                             }
                         }
                     } else {
-                        endpoints.forEach { endpoint ->
-                            val supported = endpoint.protocol != TransportProtocol.Unsupported
-                            EndpointRow(
-                                endpoint = endpoint,
-                                selected = endpoint.id == selectedEndpoint?.id,
-                                latencyText = endpoint.latencyMs?.let { "$it ms" } ?: strings.latencyUnknown,
-                                latencyMs = endpoint.latencyMs,
-                                speedTestState = speedTestStates[endpoint.id] ?: SpeedTestRowState.Idle,
-                                speedTestContentDescription = strings.measureSpeed,
-                                speedTestProviderLabel = strings.speedTestProviderLabel,
-                                onSpeedTestClick = { speedTestTarget = endpoint.id },
-                                summaryText = when (endpoint.protocol) {
-                                    TransportProtocol.VlessXhttp -> strings.endpointSummaryXhttp
-                                    TransportProtocol.Unsupported -> strings.endpointUnsupported
-                                    else -> strings.endpointSummary
-                                },
-                                enabled = supported,
-                                onClick = { onSelectEndpoint(endpoint.id) },
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = strings.endpointsTitle,
+                                modifier = Modifier.weight(1f),
+                                color = colors.textMuted,
+                                fontSize = PlexusTypography.Caption.fontSize,
+                                lineHeight = PlexusTypography.Caption.lineHeight,
+                                fontWeight = FontWeight.SemiBold,
                             )
+                            if (hasSubscription) {
+                                IconButton(onClick = onRefreshSubscription, enabled = !refreshingSubscription) {
+                                    if (refreshingSubscription) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            color = colors.accentPrimary,
+                                            strokeWidth = 2.dp,
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.Refresh,
+                                            contentDescription = strings.refresh,
+                                            tint = colors.accentPrimary,
+                                        )
+                                    }
+                                }
+                            }
                         }
-                    }
-                    if (hasSubscription) {
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            profileTitle?.let { title ->
-                                Text(
-                                    text = title,
-                                    color = colors.textMuted,
-                                    fontSize = PlexusTypography.Caption.fontSize,
-                                    lineHeight = PlexusTypography.Caption.lineHeight,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 240.dp)
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            endpoints.forEach { endpoint ->
+                                val supported = endpoint.protocol != TransportProtocol.Unsupported
+                                EndpointRow(
+                                    endpoint = endpoint,
+                                    selected = endpoint.id == selectedEndpoint?.id,
+                                    latencyText = endpoint.latencyMs?.let { "$it ms" } ?: strings.latencyUnknown,
+                                    latencyMs = endpoint.latencyMs,
+                                    speedTestState = speedTestStates[endpoint.id] ?: SpeedTestRowState.Idle,
+                                    speedTestContentDescription = strings.measureSpeed,
+                                    speedTestProviderLabel = strings.speedTestProviderLabel,
+                                    onSpeedTestClick = { speedTestTarget = endpoint.id },
+                                    summaryText = when (endpoint.protocol) {
+                                        TransportProtocol.VlessXhttp -> strings.endpointSummaryXhttp
+                                        TransportProtocol.Unsupported -> strings.endpointUnsupported
+                                        else -> strings.endpointSummary
+                                    },
+                                    enabled = supported,
+                                    onClick = { onSelectEndpoint(endpoint.id) },
                                 )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Text(
-                                    text = quotaText,
-                                    modifier = Modifier.weight(1f),
-                                    color = colors.textMuted,
-                                    fontSize = PlexusTypography.Caption.fontSize,
-                                    lineHeight = PlexusTypography.Caption.lineHeight,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                quotaExpiresText?.let { expires ->
-                                    Text(
-                                        text = expires,
-                                        color = colors.textMuted,
-                                        fontSize = PlexusTypography.Caption.fontSize,
-                                        lineHeight = PlexusTypography.Caption.lineHeight,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                            quotaProgress?.let { progress ->
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(5.dp)
-                                        .background(colors.border, RoundedCornerShape(3.dp)),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth(progress.coerceIn(0f, 1f))
-                                            .height(5.dp)
-                                            .background(colors.accentPrimary, RoundedCornerShape(3.dp)),
-                                    )
-                                }
                             }
                         }
                     }
                     if (!refreshNotice.isNullOrBlank()) {
                         Text(
                             text = refreshNotice,
+                            modifier = Modifier.padding(top = 6.dp),
                             color = colors.warning,
                             fontSize = PlexusTypography.Caption.fontSize,
                             lineHeight = PlexusTypography.Caption.lineHeight,
@@ -379,6 +346,8 @@ fun MainConnectScreen(
                     }
                 }
             }
+            Spacer(modifier = Modifier.weight(1f))
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -445,16 +414,12 @@ fun MainConnectScreen(
                     bypassLabel = mini.bypassLabel,
                     bars = mini.bars,
                     onClick = onTrafficClick,
-                    modifier = Modifier.padding(bottom = 24.dp),
-                )
-            }
-            if (appUpdateState != null) {
-                AppUpdateCard(
-                    state = appUpdateState,
-                    strings = appUpdateStrings,
-                    onPrimaryClick = onAppUpdatePrimaryClick,
-                    onCancelClick = onAppUpdateCancelClick,
-                    modifier = Modifier.padding(bottom = 24.dp),
+                    modifier = Modifier.padding(bottom = 16.dp),
+                    profileTitle = profileTitle.takeIf { hasSubscription },
+                    quotaText = quotaText?.takeIf { hasSubscription },
+                    axisLabels = trafficAxisLabels ?: listOf("-24 h", "-18 h", "-12 h", "-6 h", "0"),
+                    quotaProgress = quotaProgress.takeIf { hasSubscription },
+                    quotaExpiresText = quotaExpiresText.takeIf { hasSubscription },
                 )
             }
             if (!errorMessage.isNullOrBlank()) {
@@ -473,27 +438,6 @@ fun MainConnectScreen(
                         lineHeight = PlexusTypography.BodySmall.lineHeight,
                     )
                 }
-            }
-            if (sessionStats != null) {
-                Spacer(modifier = Modifier.height(96.dp))
-            }
-        }
-        if (sessionStats != null) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .safeDrawingPadding()
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 12.dp)
-                    .widthIn(max = 480.dp)
-                    .fillMaxWidth(),
-            ) {
-                SessionStatsCard(
-                    state = sessionStats,
-                    uptimeLabel = strings.sessionUptimeLabel,
-                    downloadLabel = strings.sessionDownloadLabel,
-                    uploadLabel = strings.sessionUploadLabel,
-                )
             }
         }
     }
