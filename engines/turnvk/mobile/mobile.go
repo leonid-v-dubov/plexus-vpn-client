@@ -9,6 +9,7 @@ package turnvkmobile
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -49,6 +50,10 @@ type ShimConfig struct {
 	TURNServer string `json:"turn"`
 	Username   string `json:"user"`
 	Password   string `json:"pass"`
+	// Secret is the application-level terminator secret. In protocol v2 (kid
+	// present) it is the base64-encoded per-user secret exactly as the
+	// subscription line publishes it; the raw 32 bytes key the hello proof.
+	// In the legacy v1 measurement harness it is the raw secret string.
 	Secret     string `json:"secret"`
 	// Kid is the protocol-v2 key locator as 16 lowercase hex chars (8 bytes),
 	// empty selects the legacy v1 measurement-harness hello.
@@ -106,6 +111,17 @@ func Start(configJSON string, protector SocketProtector, credentials CredentialS
 		}
 		copy(kid[:], raw)
 	}
+	secret := cfg.Secret
+	if cfg.Kid != "" {
+		// Protocol v2 publishes the per-user secret base64-encoded in the
+		// subscription line (vkturn-config-delivery.md), while the hello
+		// proof keys HMAC with the raw 32 bytes the terminator derives.
+		rawSecret, err := base64.StdEncoding.DecodeString(cfg.Secret)
+		if err != nil || len(rawSecret) != 32 {
+			return nil, errors.New("v2 secret must be the base64 of the 32-byte per-user secret")
+		}
+		secret = string(rawSecret)
+	}
 	var certFP []byte
 	if cfg.CertFP != "" {
 		raw, err := hex.DecodeString(cfg.CertFP)
@@ -135,7 +151,7 @@ func Start(configJSON string, protector SocketProtector, credentials CredentialS
 		TURNServer:     strings.TrimPrefix(cfg.TURNServer, "turn:"),
 		Username:       cfg.Username,
 		Password:       cfg.Password,
-		Secret:         cfg.Secret,
+		Secret:         secret,
 		Kid:            kid,
 		CertFP:         certFP,
 		ServerAddr:     serverAddr,
