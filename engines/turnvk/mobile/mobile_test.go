@@ -2,6 +2,8 @@ package turnvkmobile
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"log"
@@ -12,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leonid-v-dubov/plexus-vpn-client/engines/turnvk/internal/media"
 	"github.com/leonid-v-dubov/plexus-vpn-client/engines/turnvk/internal/server"
+	"github.com/leonid-v-dubov/plexus-vpn-client/engines/turnvk/internal/wire"
 )
 
 const (
@@ -267,5 +271,90 @@ func TestParseCredential(t *testing.T) {
 		if c.ok && (cred.Username != c.user || cred.Password != c.pass) {
 			t.Errorf("%q: got %q/%q", c.raw, cred.Username, cred.Password)
 		}
+	}
+}
+
+// TestStartV2DecodesBase64Secret exercises exactly the JSON shape the Kotlin
+// config builder emits from a v2 subscription line: the per-user secret
+// travels base64-encoded while the terminator proofs against the raw derived
+// bytes. A shim that keyed the proof with the base64 text never establishes.
+func TestStartV2DecodesBase64Secret(t *testing.T) {
+	master := []byte("0123456789abcdef0123456789abcdef")
+	cert, err := media.GeneratePersistentCertificate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fpHex, err := media.FingerprintHex(cert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	terminatorPort := freeUDPPort(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go func() {
+		_ = server.Run(ctx, server.Config{
+			ListenAddr:  &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: terminatorPort},
+			MasterKey:   master,
+			Certificate: cert,
+			Logger:      log.New(io.Discard, "", 0),
+		})
+	}()
+
+	kid := wire.DeriveKeyID(master, []byte("subscription-token"))
+	userSecret := wire.DeriveUserSecret(master, kid[:])
+	cfg := ShimConfig{
+		Secret:  base64.StdEncoding.EncodeToString(userSecret),
+		Kid:     hex.EncodeToString(kid[:]),
+		CertFP:  fpHex,
+		Peer:    "127.0.0.1:" + strconv.Itoa(terminatorPort),
+		Streams: 1,
+		Carrier: "directudp",
+	}
+	shim, err := Start(configJSON(t, cfg), nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer shim.Stop()
+	if !shim.WaitEstablished(10000) {
+		t.Fatal("v2 pool did not establish with the base64 subscription secret")
+	}
+
+	conn, err := net.DialUDP("udp", nil, &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: shim.LocalPort()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	payload := []byte("v2-echo-probe")
+	buf := make([]byte, 2048)
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		if time.Now().After(deadline) {
+			t.Fatal("no echo through the v2 shim")
+		}
+		if _, err := conn.Write(payload); err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		n, err := conn.Read(buf)
+		if err == nil && string(buf[:n]) == string(payload) {
+			break
+		}
+	}
+}
+
+func TestStartV2RejectsMalformedSecret(t *testing.T) {
+	cfg := ShimConfig{
+		Secret:  base64.StdEncoding.EncodeToString([]byte("turnvk-mobile-secret")),
+		Kid:     "0123456789abcdef",
+		Peer:    "127.0.0.1:46001",
+		Streams: 1,
+		Carrier: "directudp",
+	}
+	if _, err := Start(configJSON(t, cfg), nil, nil, nil); err == nil {
+		t.Fatal("a v2 secret decoding to other than 32 bytes must be rejected")
+	}
+	cfg.Secret = "not base64 at all!!!"
+	if _, err := Start(configJSON(t, cfg), nil, nil, nil); err == nil {
+		t.Fatal("a non-base64 v2 secret must be rejected")
 	}
 }
