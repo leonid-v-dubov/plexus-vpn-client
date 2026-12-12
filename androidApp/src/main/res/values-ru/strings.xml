@@ -8,6 +8,27 @@
     <string name="connecting_to">Подключение...</string>
     <string name="connected">Подключено</string>
     <string name="stop">Отключить</string>
+    <string name="pause">Пауза</string>
+    <string name="paused">Приостановлено</string>
+    <string name="resume">Возобновить</string>
+    <string name="paused_until">Возобновится в %1$s</string>
+    <string name="pause_vpn_title">Пауза VPN</string>
+    <string name="pause_tick_minutes">%1$d мин</string>
+    <string name="pause_tick_hours">%1$d ч</string>
+    <string name="pause_pill_hour_unit">ч</string>
+    <string name="pause_pill_minute_unit">мин</string>
+    <plurals name="pause_minutes">
+        <item quantity="one">%d минута</item>
+        <item quantity="few">%d минуты</item>
+        <item quantity="many">%d минут</item>
+        <item quantity="other">%d минут</item>
+    </plurals>
+    <plurals name="pause_hours">
+        <item quantity="one">%d час</item>
+        <item quantity="few">%d часа</item>
+        <item quantity="many">%d часов</item>
+        <item quantity="other">%d часа</item>
+    </plurals>
     <string name="disconnected">Нет защиты</string>
     <string name="connection_failed">Ошибка подключения</string>
     <string name="endpoint_finland">Финляндия</string>

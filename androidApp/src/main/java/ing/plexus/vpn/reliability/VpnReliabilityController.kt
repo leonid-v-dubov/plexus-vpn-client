@@ -124,6 +124,11 @@ object VpnReliabilityController {
         )
         if (preliminary != null) {
             if (preliminary == VpnRestorePlanner.Decision.SkipAlreadyActive) resetRetryState(context)
+            // A consumed or dropped one-shot resume job must not strand the pause:
+            // re-arming for the remaining interval keeps the timed resume exact.
+            if (preliminary == VpnRestorePlanner.Decision.SkipPaused && pauseUntil > now) {
+                VpnReliabilityScheduler.scheduleRestore(context, pauseUntil - now)
+            }
             diagnostics.verbose(
                 "reliability.restore.skip",
                 "source" to source,

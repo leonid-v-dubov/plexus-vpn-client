@@ -8,6 +8,23 @@
     <string name="connecting_to">Connecting...</string>
     <string name="connected">Connected</string>
     <string name="stop">Stop</string>
+    <string name="pause">Pause</string>
+    <string name="paused">Paused</string>
+    <string name="resume">Resume</string>
+    <string name="paused_until">Resumes at %1$s</string>
+    <string name="pause_vpn_title">Pause VPN</string>
+    <string name="pause_tick_minutes">%1$d min</string>
+    <string name="pause_tick_hours">%1$d h</string>
+    <string name="pause_pill_hour_unit">h</string>
+    <string name="pause_pill_minute_unit">min</string>
+    <plurals name="pause_minutes">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
+    <plurals name="pause_hours">
+        <item quantity="one">%d hour</item>
+        <item quantity="other">%d hours</item>
+    </plurals>
     <string name="disconnected">Not protected</string>
     <string name="connection_failed">Connection failed</string>
     <string name="endpoint_finland">Finland</string>
