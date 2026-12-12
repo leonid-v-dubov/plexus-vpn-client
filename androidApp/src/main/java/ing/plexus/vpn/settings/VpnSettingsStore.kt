@@ -260,6 +260,38 @@ class VpnSettingsStore(context: Context) {
 
     fun killSwitchEnabled(): Boolean = preferences.getBoolean(KeyKillSwitchEnabled, false)
 
+    /** User intent for tunnel availability. Unlike transient UI state this is
+     * written synchronously: a system kill can arrive immediately after the
+     * toggle, and recovery must not guess the user's intent from a stale cache. */
+    fun setVpnDesiredConnected(connected: Boolean) {
+        preferences.edit()
+            .putBoolean(KeyVpnDesiredConnected, connected)
+            .putLong(KeyVpnDesiredConnectedAt, System.currentTimeMillis())
+            .commit()
+    }
+
+    fun vpnDesiredConnected(): Boolean = preferences.getBoolean(KeyVpnDesiredConnected, false)
+
+    fun vpnDesiredConnectedAt(): Long = preferences.getLong(KeyVpnDesiredConnectedAt, 0L)
+
+    /** Whether this desired-state session has ever reached a verified tunnel.
+     * Connect retries are reserved for restoring an interrupted working session;
+     * a first attempt that never connected must not silently retry forever behind
+     * an error screen that looks "off" to the user. */
+    fun setVpnSessionWasConnected(connected: Boolean) {
+        preferences.edit().putBoolean(KeyVpnSessionWasConnected, connected).commit()
+    }
+
+    fun vpnSessionWasConnected(): Boolean = preferences.getBoolean(KeyVpnSessionWasConnected, false)
+
+    fun setVpnPauseUntil(epochMs: Long?) {
+        val editor = preferences.edit()
+        if (epochMs == null) editor.remove(KeyVpnPauseUntil) else editor.putLong(KeyVpnPauseUntil, epochMs)
+        editor.commit()
+    }
+
+    fun vpnPauseUntil(): Long = preferences.getLong(KeyVpnPauseUntil, 0L)
+
     fun automaticSubscriptionRefreshAttemptAt(): Long = preferences.getLong(KeyAutomaticSubscriptionRefreshAttemptAt, 0L)
 
     fun setAutomaticSubscriptionRefreshAttemptAt(epochMs: Long) {
@@ -297,6 +329,10 @@ class VpnSettingsStore(context: Context) {
         private const val KeyDomainBypassEnabled = "domain_bypass_enabled"
         private const val KeyCountryPresetEnabled = "country_preset_enabled"
         private const val KeyKillSwitchEnabled = "kill_switch_enabled"
+        private const val KeyVpnDesiredConnected = "vpn_desired_connected"
+        private const val KeyVpnDesiredConnectedAt = "vpn_desired_connected_at"
+        private const val KeyVpnSessionWasConnected = "vpn_session_was_connected"
+        private const val KeyVpnPauseUntil = "vpn_pause_until"
         private const val KeyAutomaticSubscriptionRefreshAttemptAt = "automatic_subscription_refresh_attempt_at"
         private const val KeyNightSaverEnabled = "night_saver_enabled"
         private const val KeyNightSaverStartMinute = "night_saver_start_minute"
