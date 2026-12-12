@@ -392,4 +392,12 @@
     <string name="settings_support_diagnostics">Support &amp; diagnostics</string>
     <string name="sign_out_confirm_title">Sign out?</string>
     <string name="sign_out_confirm_body">The VPN profile and sign-in session are removed from this device.</string>
+    <string name="experimental_title">Experimental</string>
+    <string name="experimental_caption">Hidden features under evaluation — no stability guarantees.</string>
+    <string name="vkturn_transport_title">VK Relay fallback transport</string>
+    <string name="vkturn_transport_summary">Relays tunnel traffic through third-party VK servers when enabled.</string>
+    <string name="vkturn_consent_title">Enable VK Relay transport?</string>
+    <string name="vkturn_consent_body">This transport relays VPN traffic through third-party TURN servers operated by VK/mail.ru. The relay operator can see connection metadata: your IP, the tunnel server IP, traffic volume and timing — never the contents, which stay end-to-end encrypted. It uses an unofficial API access path that may break at any time and may violate the operator\'s terms of service. It is a bonus path for heavily restricted networks, not a primary transport.</string>
+    <string name="vkturn_consent_checkbox">I understand and accept these risks</string>
+    <string name="vkturn_enable">Enable</string>
 </resources>

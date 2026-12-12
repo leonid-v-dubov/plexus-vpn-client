@@ -328,6 +328,7 @@ class PlexusVpnService : VpnService() {
     private suspend fun vkturnCandidates(endpoints: List<Endpoint>): List<Endpoint> =
         withContext(Dispatchers.IO) {
             if (!VkturnRuntime.gocorePresent) return@withContext emptyList()
+            if (!settingsStore.vkturnOptInEnabled()) return@withContext emptyList()
             val snapshot = runCatching { EncryptedSubscriptionStore(applicationContext).load() }.getOrNull()
             if (snapshot?.vkturn == null) return@withContext emptyList()
             TransportFailoverPolicy.vkturnCandidates(endpoints)

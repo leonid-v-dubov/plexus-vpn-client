@@ -3,6 +3,7 @@ package ing.plexus.vpn.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -53,6 +54,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.font.FontWeight
@@ -124,6 +126,10 @@ fun SettingsScreen(
     onPageChange: (SettingsPage) -> Unit,
     versionText: String,
     onVersionClick: () -> Unit,
+    vkturnOptInVisible: Boolean,
+    vkturnOptInChecked: Boolean,
+    onVkturnOptInClick: () -> Unit,
+    onVersionLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     when (page) {
@@ -148,6 +154,10 @@ fun SettingsScreen(
             onSignOut = onSignOut,
             versionText = versionText,
             onVersionClick = onVersionClick,
+            vkturnOptInVisible = vkturnOptInVisible,
+            vkturnOptInChecked = vkturnOptInChecked,
+            onVkturnOptInClick = onVkturnOptInClick,
+            onVersionLongClick = onVersionLongClick,
             modifier = modifier,
         )
         SettingsPage.SplitTunneling -> SplitTunnelingSettingsScreen(
@@ -270,6 +280,10 @@ private fun SettingsHomeScreen(
     onSignOut: () -> Unit,
     versionText: String,
     onVersionClick: () -> Unit,
+    vkturnOptInVisible: Boolean,
+    vkturnOptInChecked: Boolean,
+    onVkturnOptInClick: () -> Unit,
+    onVersionLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     SettingsScaffold(
@@ -397,6 +411,23 @@ private fun SettingsHomeScreen(
             )
         }
 
+        if (vkturnOptInVisible) {
+            HomeSection(title = strings.experimentalTitle, caption = strings.experimentalCaption) {
+                FeatureSwitchRow(
+                    title = strings.vkturnTitle,
+                    checked = vkturnOptInChecked,
+                    enabled = true,
+                    onCheckedChange = { onVkturnOptInClick() },
+                )
+                Text(
+                    text = strings.vkturnSummary,
+                    color = plexusSemanticColors().textMuted,
+                    fontSize = PlexusTypography.Caption.fontSize,
+                    lineHeight = PlexusTypography.Caption.lineHeight,
+                )
+            }
+        }
+
         HomeSection(title = strings.accountTitle, caption = strings.accountCaption) {
             IconNavigationRow(
                 icon = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = plexusSemanticColors().accentBrand, modifier = Modifier.size(20.dp)) },
@@ -444,7 +475,12 @@ private fun SettingsHomeScreen(
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onVersionClick)
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = { onVersionClick() },
+                        onLongPress = { onVersionLongClick() },
+                    )
+                }
                 .padding(top = 4.dp),
         )
     }
