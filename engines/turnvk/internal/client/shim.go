@@ -2,7 +2,9 @@ package client
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/binary"
 	"errors"
@@ -42,9 +44,22 @@ type Config struct {
 	TURNServer string
 	Username   string
 	Password   string
-	// Secret is the application-level terminator shared secret. It is
-	// deliberately independent from the ephemeral TURN credential.
+	// Secret is the application-level terminator secret. In protocol v2 this
+	// is the per-user secret the subscription renderer derived for exactly
+	// this subscription; the fleet master key never leaves the servers. It
+	// is deliberately independent from the ephemeral TURN credential.
 	Secret            string
+	// Kid is the protocol-v2 key locator the hello carries so the terminator
+	// can derive the same per-user secret from its master key. Empty selects
+	// the legacy v1 hello of the measurement harness.
+	Kid               [wire.KidSize]byte
+	// CertFP is the SHA-256 of the terminator's stable media certificate,
+	// published in the subscription metadata. When present the handshake is
+	// verified against it before any hello is sent — a relay-path attacker
+	// holding even a leaked per-user secret cannot terminate the media
+	// session because they lack the terminator's certificate private key.
+	// Empty keeps the measurement harness unpinned.
+	CertFP            []byte
 	Realm             string
 	ServerAddr        *net.UDPAddr
 	ListenAddr        *net.UDPAddr
@@ -734,11 +749,36 @@ func (s *stream) handshakeMedia() error {
 	if err != nil {
 		return fmt.Errorf("export hello binding: %w", err)
 	}
+	if len(s.shim.cfg.CertFP) > 0 {
+		if err := verifyPeerFingerprint(&state, s.shim.cfg.CertFP); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// verifyPeerFingerprint pins the terminator media certificate by SHA-256 of
+// the leaf DER. The check runs after the handshake but before the first
+// application frame, so a mismatched peer never sees a hello.
+func verifyPeerFingerprint(state *dtls.State, expected []byte) error {
+	peers := state.PeerCertificates
+	if len(peers) == 0 {
+		return errors.New("terminator presented no media certificate")
+	}
+	sum := sha256.Sum256(peers[0])
+	if !hmac.Equal(sum[:], expected) {
+		return errors.New("terminator certificate fingerprint mismatch")
+	}
 	return nil
 }
 
 func (s *stream) performHello() error {
-	hello := wire.HelloPayload(s.sessionID, []byte(s.shim.cfg.Secret), s.authExport)
+	var hello []byte
+	if s.shim.cfg.Kid != [wire.KidSize]byte{} {
+		hello = wire.HelloPayloadV2(s.shim.cfg.Kid, s.sessionID, []byte(s.shim.cfg.Secret), s.authExport)
+	} else {
+		hello = wire.HelloPayload(s.sessionID, []byte(s.shim.cfg.Secret), s.authExport)
+	}
 	deadline := time.Now().Add(defaultHelloTimeout)
 	for {
 		if err := s.sendFrame(wire.FrameHello, hello); err != nil {
@@ -858,7 +898,11 @@ func (s *stream) readLoop() {
 		}
 		switch kind {
 		case wire.FrameHelloAck:
-			if wire.VerifyHelloAck(payload, s.sessionID, []byte(s.shim.cfg.Secret), s.authExport) {
+			ackOK := wire.VerifyHelloAck(payload, s.sessionID, []byte(s.shim.cfg.Secret), s.authExport)
+			if s.shim.cfg.Kid != [wire.KidSize]byte{} {
+				ackOK = wire.VerifyHelloAckV2(payload, s.shim.cfg.Kid, s.sessionID, []byte(s.shim.cfg.Secret), s.authExport)
+			}
+			if ackOK {
 				s.ackOnce.Do(func() { close(s.helloAck) })
 			}
 		case wire.FrameKeepalive:

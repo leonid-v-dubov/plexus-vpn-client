@@ -52,10 +52,12 @@ class VkturnShimConfigTest {
 
     @Test
     fun `assembles the shim config json`() {
+        val fp = "abcdef0123456789".repeat(4)
         val metadata = VkturnMetadata(
-            version = 1,
-            terminators = listOf(VkturnTerminator("msk1", "10.9.0.1", 46001)),
-            secret = "c2VjcmV0",
+            version = 2,
+            terminators = listOf(VkturnTerminator("msk1", "10.9.0.1", 46001, fp)),
+            kid = "0123456789abcdef",
+            userSecret = "c2VjcmV0",
             streams = 2,
         )
         val json = VkturnShimConfig.buildShimConfigJson(
@@ -67,6 +69,8 @@ class VkturnShimConfigTest {
         val root = Json.parseToJsonElement(json).jsonObject
         assertEquals("10.0.0.2:19302", root.getValue("turn").jsonPrimitive.content)
         assertEquals("c2VjcmV0", root.getValue("secret").jsonPrimitive.content)
+        assertEquals("0123456789abcdef", root.getValue("kid").jsonPrimitive.content)
+        assertEquals(fp, root.getValue("certfp").jsonPrimitive.content)
         assertEquals("10.9.0.1:46001", root.getValue("peer").jsonPrimitive.content)
         assertEquals("2", root.getValue("streams").jsonPrimitive.content)
         assertTrue(root.getValue("debug_log").jsonPrimitive.content.toBoolean())
@@ -78,7 +82,7 @@ class VkturnShimConfigTest {
         val metadata = VkturnMetadata(
             version = 1,
             terminators = listOf(VkturnTerminator("msk1", "10.9.0.1", 46001)),
-            secret = "c2VjcmV0",
+            userSecret = "c2VjcmV0",
             streams = 2,
         )
         val json = VkturnShimConfig.buildShimConfigJson(
@@ -99,7 +103,7 @@ class VkturnShimConfigTest {
         val metadata = VkturnMetadata(
             version = 1,
             terminators = listOf(VkturnTerminator(id = "msk1", host = "203.0.113.7", port = 46001)),
-            secret = "secret-material",
+            userSecret = "secret-material",
             streams = 2,
         )
         val json = Json.parseToJsonElement(
@@ -121,7 +125,7 @@ class VkturnShimConfigTest {
         val metadata = VkturnMetadata(
             version = 1,
             terminators = listOf(VkturnTerminator(id = "msk1", host = "203.0.113.7", port = 46001)),
-            secret = "secret-material",
+            userSecret = "secret-material",
             streams = 2,
         )
         var threw = false

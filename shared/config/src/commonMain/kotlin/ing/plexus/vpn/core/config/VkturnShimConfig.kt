@@ -7,9 +7,11 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /** Deterministic assembly of the gomobile `turnvkmobile` shim configuration
- * (`{"turn","secret","peer","streams",...}`). The terminator secret is
- * credential material exactly like the subscription document it rides in:
- * the emitted JSON lives in process memory only, never in logs or files. */
+ * (`{"turn","secret","kid","certfp","peer","streams",...}`). The per-user
+ * secret is credential material exactly like the subscription document it
+ * rides in: the emitted JSON lives in process memory only, never in logs or
+ * files. `certfp` pins the terminator's media certificate so even a leaked
+ * per-user secret does not enable relay-path session termination. */
 object VkturnShimConfig {
     /** Datagram carrier toward the terminator. [Turn] rides the harvested
      * TURN relay allocation; [DirectUdp] reaches the terminator without any
@@ -51,7 +53,11 @@ object VkturnShimConfig {
             }
             if (target.useTcp) put("turn_tcp", JsonPrimitive(true))
         }
-        put("secret", JsonPrimitive(metadata.secret))
+        put("secret", JsonPrimitive(metadata.userSecret))
+        if (metadata.kid.isNotEmpty()) put("kid", JsonPrimitive(metadata.kid))
+        if (terminator.certFingerprint.isNotEmpty()) {
+            put("certfp", JsonPrimitive(terminator.certFingerprint))
+        }
         put("peer", JsonPrimitive(terminator.host + ":" + terminator.port))
         put("streams", JsonPrimitive(metadata.streams))
         if (carrier == VkturnCarrier.DirectUdp) put("carrier", JsonPrimitive("directudp"))

@@ -22,7 +22,12 @@ const (
 
 const (
 	helloMagic                = "TVK1"
+	helloMagicV2              = "TVK2"
+	// KidSize is the byte length of the per-user key locator a v2 hello
+	// carries so the terminator can derive the matching user secret.
+	KidSize                   = 8
 	helloPayloadSize          = len(helloMagic) + 16 + sha256.Size
+	helloV2PayloadSize        = len(helloMagicV2) + KidSize + 16 + sha256.Size
 	probeMagic                = "PV"
 	heartbeatMagic            = "HB"
 	downstreamRequestMagic    = "DR"
@@ -86,6 +91,89 @@ func VerifyHello(payload, secret, authExport []byte) ([16]byte, bool) {
 		return sessionID, false
 	}
 	return sessionID, true
+}
+
+// HelloPayloadV2 builds the v2 client hello: magic, key locator, session id
+// and the proof. The proof binds the per-user secret to this exact DTLS
+// association through the exporter input.
+func HelloPayloadV2(kid [KidSize]byte, sessionID [16]byte, secret, authExport []byte) []byte {
+	proof := helloProofV2(kid, sessionID, secret, authExport)
+	out := make([]byte, 0, helloV2PayloadSize)
+	out = append(out, helloMagicV2...)
+	out = append(out, kid[:]...)
+	out = append(out, sessionID[:]...)
+	out = append(out, proof...)
+	return out
+}
+
+// ParseHelloV2 structurally parses a v2 hello payload without verifying the
+// proof. The terminator uses the key locator to derive the candidate secret
+// and then calls VerifyHelloV2 with it.
+func ParseHelloV2(payload []byte) (kid [KidSize]byte, sessionID [16]byte, ok bool) {
+	if len(payload) != helloV2PayloadSize {
+		return kid, sessionID, false
+	}
+	if string(payload[:len(helloMagicV2)]) != helloMagicV2 {
+		return kid, sessionID, false
+	}
+	copy(kid[:], payload[len(helloMagicV2):len(helloMagicV2)+KidSize])
+	copy(sessionID[:], payload[len(helloMagicV2)+KidSize:len(helloMagicV2)+KidSize+16])
+	return kid, sessionID, true
+}
+
+// VerifyHelloV2 verifies the proof of a structurally valid v2 hello against
+// the derived per-user secret in constant time.
+func VerifyHelloV2(payload, secret, authExport []byte) bool {
+	kid, sessionID, ok := ParseHelloV2(payload)
+	if !ok {
+		return false
+	}
+	expected := helloProofV2(kid, sessionID, secret, authExport)
+	return hmac.Equal(expected, payload[len(helloMagicV2)+KidSize+16:])
+}
+
+// HelloAckPayloadV2 builds the v2 server acknowledgement, mirroring the
+// client proof shape so both sides authenticate the session establishment.
+func HelloAckPayloadV2(kid [KidSize]byte, sessionID [16]byte, secret, authExport []byte) []byte {
+	proof := helloAckProofV2(kid, sessionID, secret, authExport)
+	out := make([]byte, 0, helloV2PayloadSize)
+	out = append(out, helloMagicV2...)
+	out = append(out, kid[:]...)
+	out = append(out, sessionID[:]...)
+	out = append(out, proof...)
+	return out
+}
+
+// VerifyHelloAckV2 verifies the v2 acknowledgement the client waits for.
+func VerifyHelloAckV2(payload []byte, kid [KidSize]byte, sessionID [16]byte, secret, authExport []byte) bool {
+	if len(payload) != helloV2PayloadSize || string(payload[:len(helloMagicV2)]) != helloMagicV2 {
+		return false
+	}
+	if !hmac.Equal(payload[len(helloMagicV2):len(helloMagicV2)+KidSize], kid[:]) {
+		return false
+	}
+	if !hmac.Equal(payload[len(helloMagicV2)+KidSize:len(helloMagicV2)+KidSize+16], sessionID[:]) {
+		return false
+	}
+	expected := helloAckProofV2(kid, sessionID, secret, authExport)
+	return hmac.Equal(expected, payload[len(helloMagicV2)+KidSize+16:])
+}
+
+func helloProofV2(kid [KidSize]byte, sessionID [16]byte, secret, authExport []byte) []byte {
+	return keyedHelloProofV2("turnvk-hello-v2", kid, sessionID, secret, authExport)
+}
+
+func helloAckProofV2(kid [KidSize]byte, sessionID [16]byte, secret, authExport []byte) []byte {
+	return keyedHelloProofV2("turnvk-hello-ack-v2", kid, sessionID, secret, authExport)
+}
+
+func keyedHelloProofV2(label string, kid [KidSize]byte, sessionID [16]byte, secret, authExport []byte) []byte {
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte(label))
+	mac.Write(kid[:])
+	mac.Write(sessionID[:])
+	mac.Write(authExport)
+	return mac.Sum(nil)
 }
 
 func HelloAckPayload(sessionID [16]byte, secret, authExport []byte) []byte {

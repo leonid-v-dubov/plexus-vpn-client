@@ -31,6 +31,8 @@ object LegacySubscriptionParser {
         "([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(\\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*",
     )
     private val vkturnSecretPattern = Regex("[A-Za-z0-9+/]+={0,2}")
+    private val vkturnKidPattern = Regex("[0-9a-f]{16}")
+    private val vkturnCertFpPattern = Regex("[0-9a-f]{64}")
 
     fun isJsonProfileBody(body: String): Boolean = body.trimStart().startsWith("[")
 
@@ -193,11 +195,17 @@ object LegacySubscriptionParser {
     }
 
     /** The `#plexus-vkturn` line is pipe-separated `k=v` pairs:
-     * `v=1|term=<id>:<host>:<port>[,<id2>:<host2>:<port2>]|secret=<base64>|streams=<n>`.
+     * `v=2|term=<id>:<host>:<port>@<certfp>[,<id2>:<host2>:<port2>@<certfp2>]|kid=<16hex>|usec=<base64>|streams=<n>`.
+     * Protocol v2 carries per-user material: `kid` is the key locator the
+     * terminator uses to derive the same user secret from its fleet master
+     * key, `usec` is this subscription's own derived secret, and each
+     * terminator entry pins its media certificate by SHA-256 fingerprint.
      * Validation is fail-closed like the rest of the transport surface: the
      * metadata is credential material the client only partially understands,
      * so ANY malformed required element discards the whole line and the parse
-     * itself still succeeds. Unknown keys are ignored for forward
+     * itself still succeeds. v=1 lines (fleet-wide shared secret) are
+     * deliberately rejected — the cutover is hard and the legacy shape must
+     * never be enabled again. Unknown keys are ignored for forward
      * compatibility; a duplicated key keeps its first occurrence. */
     internal fun parseVkturnMetadata(raw: String): VkturnMetadata? {
         val fields = linkedMapOf<String, String>()
@@ -206,27 +214,34 @@ object LegacySubscriptionParser {
             val value = pair.substringAfter('=', "").trim()
             if (key.isNotEmpty() && key !in fields) fields[key] = value
         }
-        if (fields["v"]?.toIntOrNull() != 1) return null
+        if (fields["v"]?.toIntOrNull() != 2) return null
         val terminators = fields["term"]
             ?.takeIf { it.isNotEmpty() }
             ?.split(',')
             ?.map { entry ->
-                val parts = entry.trim().split(':')
+                val atSplit = entry.trim().split('@')
+                if (atSplit.size != 2) return null
+                val fp = atSplit[1]
+                if (!vkturnCertFpPattern.matches(fp)) return null
+                val parts = atSplit[0].split(':')
                 if (parts.size != 3) return null
                 val port = parts[2].toIntOrNull() ?: return null
                 if (!vkturnTermIdPattern.matches(parts[0])) return null
                 if (!isVkturnTerminatorHost(parts[1])) return null
                 if (port !in 1..65535) return null
-                VkturnTerminator(parts[0], parts[1], port)
+                VkturnTerminator(parts[0], parts[1], port, fp)
             }
             ?.takeIf { it.isNotEmpty() }
             ?: return null
-        val secret = fields["secret"]
+        val kid = fields["kid"]
+            ?.takeIf { vkturnKidPattern.matches(it) }
+            ?: return null
+        val usecret = fields["usec"]
             ?.takeIf { vkturnSecretPattern.matches(it) }
             ?.takeIf { decodedLength(it) >= 16 }
             ?: return null
         val streams = fields["streams"]?.toIntOrNull()?.takeIf { it in 1..8 } ?: return null
-        return VkturnMetadata(version = 1, terminators = terminators, secret = secret, streams = streams)
+        return VkturnMetadata(version = 2, terminators = terminators, kid = kid, userSecret = usecret, streams = streams)
     }
 
     private fun isVkturnTerminatorHost(host: String): Boolean {
