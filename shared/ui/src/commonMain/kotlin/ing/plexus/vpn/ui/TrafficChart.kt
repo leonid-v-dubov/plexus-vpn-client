@@ -454,13 +454,6 @@ fun TrafficMiniCard(
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = if (empty) "" else scaleText,
-                    color = colors.textMuted,
-                    fontSize = PlexusTypography.Caption.fontSize,
-                    lineHeight = PlexusTypography.Caption.lineHeight,
-                    maxLines = 1,
-                )
-                Text(
                     text = title,
                     modifier = Modifier.weight(1f),
                     color = colors.textPrimary,
@@ -502,11 +495,19 @@ fun TrafficMiniCard(
                     lineHeight = PlexusTypography.Caption.lineHeight,
                 )
             } else {
+                Text(
+                    text = scaleText,
+                    modifier = Modifier.padding(top = 4.dp),
+                    color = colors.textMuted,
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                    maxLines = 1,
+                )
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp)
-                        .padding(top = 8.dp),
+                        .padding(top = 2.dp),
                 ) {
                     TrafficStackedBarChart(
                         bars = bars,
