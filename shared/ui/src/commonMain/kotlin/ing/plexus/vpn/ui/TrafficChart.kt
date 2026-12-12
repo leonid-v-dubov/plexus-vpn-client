@@ -104,10 +104,11 @@ fun TrafficStackedBarChart(
     proxyColor: Color = plexusSemanticColors().accentPrimary,
     bypassColor: Color = plexusSemanticColors().warning,
     heightScale: Float = 1f,
+    scaleLineColor: Color = plexusSemanticColors().textMuted.copy(alpha = 0.55f),
 ) {
     Canvas(modifier = modifier) {
         if (bars.isEmpty()) return@Canvas
-        val maxValue = bars.maxOf { it.proxyBytes + it.bypassBytes }.coerceAtLeast(1L)
+        val maxValue = trafficScaleCeiling(bars.maxOf { it.proxyBytes + it.bypassBytes })
         val slotWidth = size.width / bars.size
         val barWidth = (slotWidth * 0.62f).coerceAtLeast(1f)
         val cornerRadius = CornerRadius(minOf(3.dp.toPx(), barWidth / 2f))
@@ -134,7 +135,23 @@ fun TrafficStackedBarChart(
                 )
             }
         }
+        val maxLineY = size.height * (1f - heightScale)
+        drawLine(
+            color = scaleLineColor,
+            start = Offset(0f, maxLineY),
+            end = Offset(size.width, maxLineY),
+            strokeWidth = 1.dp.toPx(),
+        )
     }
+}
+
+/** Scale ceiling for the mini traffic chart: the nice byte ceiling above the
+ *  data peak, stepped one ladder rung up when the peak would nearly touch it,
+ *  so bars keep visible headroom under the maximum marker line. */
+fun trafficScaleCeiling(value: Long): Long {
+    if (value <= 0L) return 1L
+    val base = niceByteCeiling(value)
+    return if (base.toDouble() / value.toDouble() < 1.3) niceByteCeiling(base + 1L) else base
 }
 
 /** Smallest "nice" byte ceiling at or above [value] from the 1/2/2.5/5 x10^n
@@ -509,6 +526,21 @@ fun TrafficMiniCard(
                 }
             }
             if (!empty) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    repeat(25) {
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(3.dp)
+                                .background(colors.textMuted.copy(alpha = 0.45f)),
+                        )
+                    }
+                }
                 Row(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = axisStartLabel,
