@@ -248,16 +248,16 @@ inside the existing hoster account — explicitly does not want a new hoster
 signup.
 
 Analysis of existing hosts:
-- `2.29.27.127` (main Plexus Hetzner VPS) is **disqualified**: the VPN edge
-  entry lives on the same IP (`/opt/edge`, VPN-вход на том же IP). The plan
-  forbids measurement traffic on edge IPs because VK relay-facing
-  rate-limit/flag fallout must not touch production VPN ingress.
-- MSK relay boxes (5.188.166.133 legacy, 157.228.138.103 current) are
-  Russian-fronting — wrong direction for a foreign terminator.
+- The main Plexus VPS is **disqualified**: the VPN edge entry lives on the
+  same host, and the plan forbids measurement traffic on edge IPs because
+  VK relay-facing rate-limit/flag fallout must not touch production VPN
+  ingress.
+- The MSK relay boxes are Russian-fronting — wrong direction for a foreign
+  terminator.
 
-Resolution path: a Hetzner API token already exists on the VPS in
-`/opt/plexus/ops-dashboard.env` (`hetzner-api` — read it there when needed,
-never copy into git). A throwaway CX22 (~€4/mo) in the existing account can
+Resolution path: a cloud-provider API token already exists on the ops host
+(read it there when needed, never copy into git). A throwaway CX22-class VM
+(~€4/mo) in the existing account can
 be created and destroyed without any human signup. Decision: create it
 lazily — right before live measurements, since creation takes minutes and
 there is no reason to burn euros while harvest recon is unfinished.

@@ -5,7 +5,7 @@ credentials, terminator secrets or payload contents are recorded here.
 
 ## 2026-12-09 — transport path proven end to end
 
-Terminator: experimental echo-mode `turnvk.service` on the main Hetzner VPS,
+Terminator: experimental echo-mode `turnvk.service` on the main VPS,
 UDP `:46000`, binary built from commit `d0a3e6e` (`feat: add bounded
 downstream throughput probe`). Client: Windows dev machine on a non-RU access
 network unless noted otherwise.
@@ -92,8 +92,8 @@ time-of-day behavior still need repeated measurements.
 
 ## 2026-12-09 — RU vantage measurement
 
-A fresh WorkSpace credential was harvested on the firstbyte MSK relay
-(`157.228.138.103`) using the same guest creation chain. Observed TURN
+A fresh WorkSpace credential was harvested on the MSK relay
+(`198.51.100.23`) using the same guest creation chain. Observed TURN
 endpoint pair: `91.231.135.146:19302` and `193.203.43.33:19302`.
 
 Single downstream stream, 3000 payloads, 4 ms spacing:
@@ -112,7 +112,7 @@ aggregate: 3.54 mbit/s downstream payload, zero observed loss
 
 This confirms UDP reachability and usable throughput from one Russian
 datacenter vantage on 2026-12-09. It does **not** prove residential-ISP or
-active-whitelist-mode survival: firstbyte is a datacenter network, and the
+active-whitelist-mode survival: the vantage is a datacenter network, and the
 measurement was not taken during a documented shutdown event.
 
 ## 2026-12-09 — concurrent allocation quota
@@ -253,10 +253,10 @@ more streams mostly add VK-side load and abuse surface.
 - Consequence for production design: reconnect must be driven by media-path
   health (heartbeat timeout), not by allocation-handle state.
 
-## 2026-12-09 — terminator migrated to firstbyte MSK (parallel)
+## 2026-12-09 — terminator migrated to MSK (parallel)
 
 Per user decision the terminator was deployed to the RF host
-`157.228.138.103:46000` (firstbyte MSK, systemd `turnvk.service`,
+`198.51.100.23:46000` (MSK, systemd `turnvk.service`,
 `-secret-file` mode — no secrets in process args). Verified end-to-end:
 16/16 echo, rtt_min 73 ms. The Finnish VPS terminator stays up until the
 running measurements complete, then is retired per the conditional-close
@@ -333,7 +333,7 @@ pathological network conditions, not capacity.
 
 ## 2026-12-10 — accelerated overlap-rotation soak
 
-Terminator: RF MSK echo-mode `turnvk.service` at `157.228.138.103:46000`.
+Terminator: RF MSK echo-mode `turnvk.service` at `198.51.100.23:46000`.
 Client: Windows dev machine on the non-RU access network. Fresh externally
 harvested credential supplied through `-cred`; terminator secret supplied
 through `-secret-file`. Pool shape: 2 streams, randomized rotation window
@@ -425,8 +425,8 @@ machine (Europe-side client position):
 userspace amneziawg client (netstack harness)
   -> 127.0.0.1:19305 vkturn shim (2 streams, harvested VK credential)
   -> VK TURN relay 91.231.135.92
-  -> MSK terminator in -forward mode (157.228.138.103:46001, new turnvk-forward.service)
-  -> production AWG server amneziawg-go (2.29.27.127:51820, Hetzner Finland)
+  -> MSK terminator in -forward mode (198.51.100.23:46001, new turnvk-forward.service)
+  -> production AWG server amneziawg-go (203.0.113.10:51820, Finland exit)
   -> container NAT masquerade -> internet
 ```
 
@@ -475,7 +475,7 @@ internet traffic through the tunnel.
 
 ### Production footprint left behind
 
-- `turnvk-forward.service` on MSK (:46001, `-forward 2.29.27.127:51820`) —
+- `turnvk-forward.service` on MSK (:46001, `-forward 203.0.113.10:51820`) —
   left active intentionally as the standing forward endpoint for further
   e2e/mobile testing; echo terminator :46000 untouched.
 - AWG test peer on the production server was runtime-only and removed after
@@ -515,7 +515,7 @@ VK TURN -> MSK forward :46001 -> production AWG -> NAT internet.
 
 | check | result |
 |---|---|
-| xray routing: non-bypass fetch api.ipify.org | 2.29.27.127 (Finland exit — full chain) |
+| xray routing: non-bypass fetch api.ipify.org | 203.0.113.10 (Finland exit — full chain) |
 | xray routing: bypass-listed ifconfig.me | real home ip (direct — routing before encapsulation proven) |
 | udp associate: dns query through xray socks udp -> upstream socks -> netstack -> tunnel | PASS (75-byte reply) |
 | remote hostname resolution through tunnel | PASS (Finland exit) |
