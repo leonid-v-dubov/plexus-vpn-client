@@ -53,8 +53,8 @@ jobs:
           fi
           yes | "$SDKMANAGER" --licenses >/dev/null
           "$SDKMANAGER" "ndk;28.2.13676358"
-          go install golang.org/x/mobile/cmd/gomobile@latest
-          go install golang.org/x/mobile/cmd/gobind@latest
+          go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20261210021432-8278c22f72ca
+          go install golang.org/x/mobile/cmd/gobind@v0.0.0-20261210021432-8278c22f72ca
 
       - name: Fetch and patch pristine xray-core
         run: |
@@ -83,7 +83,12 @@ jobs:
           echo "libXray pinned commit verified: $ACTUAL"
           go mod edit -replace github.com/xtls/xray-core="$PWD/../Xray-core-26.11.9"
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
-          "$(go env GOPATH)/bin/gomobile" bind -ldflags '-s -w -checklinkname=0' \
+          # determinism: -buildid= drops the random per-link build id and
+          # -trimpath strips the random gomobile-work tempdir prefix embedded
+          #   in the generated gobind file paths — without both, byte-level
+          #   rebuilds differ in exactly those two regions (cross-run diff-proven)
+          export GOFLAGS="-trimpath"
+          "$(go env GOPATH)/bin/gomobile" bind -ldflags '-s -w -buildid= -checklinkname=0' \
             -target android -androidapi 24 -o "$GITHUB_WORKSPACE/libXray-repro.aar" \
             github.com/xtls/libxray
 
