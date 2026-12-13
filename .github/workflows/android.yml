@@ -41,12 +41,12 @@ jobs:
       - name: Scan runtime dependencies for telemetry SDKs
         run: |
           mkdir -p build/verification
-          ./gradlew :androidApp:dependencies --configuration debugRuntimeClasspath --console=plain > build/verification/debug-runtime-dependencies.txt
+          ./gradlew :androidApp:dependencies --configuration fullDebugRuntimeClasspath --console=plain > build/verification/debug-runtime-dependencies.txt
           python3 scripts/check_zero_telemetry.py build/verification/debug-runtime-dependencies.txt
       - name: Upload debug APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: plexus-vpn-debug-apk
-          path: androidApp/build/outputs/apk/debug/*.apk
+          path: androidApp/build/outputs/apk/full/debug/*.apk
           if-no-files-found: error
           retention-days: 14
