@@ -21,17 +21,17 @@ class VpnSettingsStoreTest {
     }
 
     @Test
-    fun `kill switch defaults on for never-toggled installs`() {
-        assertTrue(store.killSwitchEnabled())
+    fun `kill switch stays opt-in for never-toggled installs`() {
+        assertFalse(store.killSwitchEnabled())
     }
 
     @Test
-    fun `kill switch explicit choice survives the default flip`() {
-        store.setKillSwitchEnabled(false)
-        assertFalse(store.killSwitchEnabled())
-
+    fun `kill switch explicit choice round-trips`() {
         store.setKillSwitchEnabled(true)
         assertTrue(store.killSwitchEnabled())
+
+        store.setKillSwitchEnabled(false)
+        assertFalse(store.killSwitchEnabled())
     }
 
     @Test
