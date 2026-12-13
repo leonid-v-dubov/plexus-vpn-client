@@ -58,16 +58,29 @@ jobs:
 
       - name: Fetch and patch pristine xray-core
         run: |
-          curl -fsSL -o xray-core.tar.gz https://github.com/XTLS/Xray-core/archive/refs/tags/v26.11.9.tar.gz
-          tar xzf xray-core.tar.gz
+          XRAY_CORE_COMMIT="$(python3 -c "import json; print(json.load(open('engines/xray/libs/UPSTREAM.json'))['xrayCoreCommit'])")"
+          git clone --depth 1 --branch v26.11.9 https://github.com/XTLS/Xray-core.git Xray-core-26.11.9
           cd Xray-core-26.11.9
+          ACTUAL="$(git rev-parse HEAD)"
+          if [ "$ACTUAL" != "$XRAY_CORE_COMMIT" ]; then
+            echo "::error::xray-core commit mismatch: tag v26.11.9 now resolves to $ACTUAL, pinned provenance is $XRAY_CORE_COMMIT — the upstream tag moved or the content was substituted"
+            exit 1
+          fi
+          echo "xray-core pinned commit verified: $ACTUAL"
           patch -p1 --no-backup-if-mismatch < "$GITHUB_WORKSPACE/engines/xray/patches/tls-sniff-multirecord.patch"
           echo "patch applied cleanly"
 
       - name: Build libXray.aar through the wrapper with the patched core
         run: |
+          LIBXRAY_COMMIT="$(python3 -c "import json; print(json.load(open('engines/xray/libs/UPSTREAM.json'))['libXrayCommit'])")"
           git clone --depth 1 --branch v26.11.9 https://github.com/XTLS/libXray.git libxray-wrapper
           cd libxray-wrapper
+          ACTUAL="$(git rev-parse HEAD)"
+          if [ "$ACTUAL" != "$LIBXRAY_COMMIT" ]; then
+            echo "::error::libXray commit mismatch: tag v26.11.9 now resolves to $ACTUAL, pinned provenance is $LIBXRAY_COMMIT — the upstream tag moved or the content was substituted"
+            exit 1
+          fi
+          echo "libXray pinned commit verified: $ACTUAL"
           go mod edit -replace github.com/xtls/xray-core="$PWD/../Xray-core-26.11.9"
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           "$(go env GOPATH)/bin/gomobile" bind -ldflags '-s -w -checklinkname=0' \
