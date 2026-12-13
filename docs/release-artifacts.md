@@ -147,19 +147,11 @@ Recommended publishing scheme on the host:
 bytes being served. The APK files themselves live outside any git repository
 (see the landing runbook in the `mind` repository for the serving layout).
 
-## Release push notification
+## Release update discovery
 
-After the versioned APKs and `latest.json` are live on both machine hosts,
-publish the release hint exactly once from the client repository checkout:
-
-```sh
-scripts/publish_release_push.sh <version> <versionCode>
-```
-
-The helper invokes the internal `plexus-push` endpoint on the production host
-and expects HTTP `202`. The push is only a data-only wake-up hint for the
-`full` flavor topic: it carries public version metadata, never artifact URLs,
-device identities or install instructions. Devices still use the normal
-manifest, byte-size and SHA-256 verification path before installation.
-Do not run it before the manifest is live; a push that arrives before the
-download channel is consistent only wastes the one-per-version notification.
+Devices discover new versions without any push channel: the update manifest
+is polled by the client itself — on app open, on manual version tap, and from
+the service loop while a tunnel session runs, all rate-limited. There is no
+server-side release fan-out and no device enrollment anywhere: publication
+ends at uploading the versioned APKs plus the signed `latest.json` to the
+download hosts.

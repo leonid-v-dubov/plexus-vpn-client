@@ -13,7 +13,7 @@ if not report.exists():
     sys.exit(2)
 text = report.read_text(encoding="utf-8", errors="replace")
 patterns = {
-    "firebase-analytics": r"com\.google\.firebase:firebase-(analytics|crashlytics|perf)",
+    "firebase-analytics": r"com\.google\.firebase:firebase-(analytics|crashlytics|perf|messaging)",
     "google-analytics": r"com\.google\.android\.gms:play-services-(analytics|ads|measurement)",
     "sentry": r"io\.sentry:",
     "datadog": r"com\.datadog:",
