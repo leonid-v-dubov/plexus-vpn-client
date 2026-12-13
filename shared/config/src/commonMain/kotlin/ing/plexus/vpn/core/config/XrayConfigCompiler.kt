@@ -21,6 +21,19 @@ import kotlinx.serialization.json.putJsonArray
 object XrayConfigCompiler {
     private val json = Json
 
+    /** DNS queries applications deliberately address at private resolvers
+     * (carrier-internal resolvers, home routers, loopback stubs) can only be
+     * answered by those resolvers: the tunnel blackholes private-IP UDP by
+     * design and the dns-filter rewrite to 1.1.1.1 cannot resolve
+     * carrier-internal names either. Sending them direct is privacy-neutral —
+     * the application itself chose a resolver its own network operator already
+     * sees. Explicit CIDRs instead of geoip:private so the rule does not depend
+     * on a bundled geoip database. */
+    private val privateResolverDnsCidrs = listOf(
+        "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",
+        "169.254.0.0/16", "127.0.0.0/8", "::1/128", "fc00::/7", "fe80::/10",
+    )
+
     fun clientConfig(
         endpoint: Endpoint,
         bypassDomains: List<String> = emptyList(),
@@ -75,12 +88,13 @@ object XrayConfigCompiler {
                 }
             })
         }
-        val effectiveAtoms = if (suppressBypass && splitTunnelMode == SplitTunnelMode.Exclude) {
+        val suppressDirects = suppressBypass && splitTunnelMode == SplitTunnelMode.Exclude
+        val effectiveAtoms = if (suppressDirects) {
             emptyList()
         } else {
             bypassDomains
         }
-        val rules = routingRules(effectiveAtoms, splitTunnelMode, dnsFilter)
+        val rules = routingRules(effectiveAtoms, splitTunnelMode, dnsFilter, directPrivateDns = !suppressDirects)
         return clientConfigJson(endpoint.title, proxy, rules, dnsFilter)
     }
 
@@ -182,7 +196,6 @@ object XrayConfigCompiler {
 
         val routing = (input["routing"] as? JsonObject)?.toMutableMap() ?: mutableMapOf()
         val rules = (routing["rules"] as? JsonArray)?.toMutableList() ?: mutableListOf()
-        val dnsInterceptionRuleCount = if (hasDnsInterceptionRulePair(rules)) 2 else 0
         rules.add(0, buildJsonObject {
             put("type", "field")
             putJsonArray("process") {
@@ -201,7 +214,13 @@ object XrayConfigCompiler {
         }
         if (proxiedProcessUids.isNotEmpty()) {
             val securityRuleCount = 1 + if (blockedProcessUids.isEmpty()) 0 else 1
-            rules.add(securityRuleCount + dnsInterceptionRuleCount, buildJsonObject {
+            val dnsFilterRuleIndex = rules.indexOfFirst { rule ->
+                val obj = rule as? JsonObject
+                (obj?.get("outboundTag") as? JsonPrimitive)?.content == "dns-filter" &&
+                    (obj["port"] as? JsonPrimitive)?.content == "53"
+            }
+            val insertIndex = if (dnsFilterRuleIndex >= 0) dnsFilterRuleIndex + 1 else securityRuleCount
+            rules.add(insertIndex, buildJsonObject {
                 put("type", "field")
                 putJsonArray("process") {
                     proxiedProcessUids.sorted().forEach { uid -> add(JsonPrimitive(uid.toString())) }
@@ -211,17 +230,6 @@ object XrayConfigCompiler {
         }
         routing["rules"] = JsonArray(rules)
         out["routing"] = JsonObject(routing)
-    }
-
-    private fun hasDnsInterceptionRulePair(rules: List<JsonElement>): Boolean {
-        val resolverRule = rules.getOrNull(0) as? JsonObject ?: return false
-        val port53Rule = rules.getOrNull(1) as? JsonObject ?: return false
-        val resolverTag = (resolverRule["outboundTag"] as? JsonPrimitive)?.content
-        val resolverInboundTags = resolverRule["inboundTag"] as? JsonArray
-        val port53Tag = (port53Rule["outboundTag"] as? JsonPrimitive)?.content
-        val port = (port53Rule["port"] as? JsonPrimitive)?.content
-        return resolverTag == "proxy" && port53Tag == "dns-filter" && port == "53" &&
-            resolverInboundTags?.any { (it as? JsonPrimitive)?.content == "dns-vpn" } == true
     }
 
     /** Loopback-only xray metrics endpoint plus outbound byte counters. The
@@ -313,11 +321,15 @@ object XrayConfigCompiler {
      * go proxy and an explicit terminal catch-all sends the rest direct.
      * Android adds per-UID proxy rules for included applications before these
      * rules, so app-only inclusion does not depend on xray's default outbound
-     * direction. */
+     * direction. The private-resolver DNS rule heads the list so it fires
+     * before the dns-filter interception pair — carrier/home resolvers can
+     * only answer through the physical network — and it is dropped together
+     * with every other direct rule in vkturn whitelist suppress-bypass mode. */
     private fun routingRules(
         bypassDomains: List<String>,
         mode: SplitTunnelMode,
         dnsFilter: DnsFilterConfig = DnsFilterConfig(),
+        directPrivateDns: Boolean = true,
     ): JsonArray {
         val domains = mutableListOf<String>()
         val ips = mutableListOf<String>()
@@ -330,6 +342,17 @@ object XrayConfigCompiler {
         }
         val listedTarget = if (mode == SplitTunnelMode.Include) "proxy" else "direct"
         val rules = mutableListOf<JsonObject>()
+        if (directPrivateDns) {
+            rules += buildJsonObject {
+                put("type", "field")
+                put("network", "tcp,udp")
+                put("port", "53")
+                putJsonArray("ip") {
+                    privateResolverDnsCidrs.forEach { add(JsonPrimitive(it)) }
+                }
+                put("outboundTag", "direct")
+            }
+        }
         if (dnsFilter.enabled) {
             rules += buildJsonObject {
                 put("type", "field")
