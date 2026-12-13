@@ -149,11 +149,30 @@ do not erode those boundaries inside this repository.
   dead address. Multiple physical exits may share one logical-exit title; each
   edge keeps its own direct slot, and the candidate window widens per additional
   edge so the relay and reserve seats are not squeezed out.
+- Relay SNI decoy variants collapse the same way by outer relay host:port: they
+  are censorship variants of one physical path, not independent failover paths.
+  The candidate window reserves seats for up to two physical relay groups before
+  the xhttp reserve, so a sibling relay is tried before the reserve instead of
+  being crowded out by decoy inventory. After a verification/TLS-shaped failure
+  the orchestrator may retry one alternate decoy of the relay box, but only
+  after independent sibling relays and only while that insertion cannot push
+  the reserve outside the total attempt budget; connect-level failure still
+  never retries the same dead host:port through another decoy.
+- Connect retries are breadth-first across physical candidates: every candidate
+  gets its first attempt before a retryable connect-level failure earns that
+  endpoint's later second attempt. This keeps sibling-relay failover operational
+  instead of burning the whole failover window on repeated timeouts of one outer
+  address.
 - Subscription links may carry optional `plexus-prio=<int>` ordering metadata.
   Higher values win only after the local health/static score and before the
   per-installation hash tiebreak; absent or malformed values are ignored, so a
   marker-free subscription keeps the legacy ordering exactly. Route ids and
   priorities are cached only inside the encrypted subscription snapshot.
+  Fail-forward stickiness is deliberate: once a client lands on a healthy
+  backup relay, recovery of the old relay at the same priority does not flap
+  it back. A strictly higher server priority is stronger than both the
+  current-endpoint bonus and reconnect hysteresis, so server demotion still
+  pulls the next reconnect away.
 - Relay endpoints collapse to physical relay groups by entry host:port (the
   SNI decoy variants of one box share that outer address), and each
   installation rendezvous-prefers one group inside the best `plexus-prio`
@@ -164,7 +183,9 @@ do not erode those boundaries inside this repository.
   group is never preferred because server priority is compared before the
   group stage. Group weights are deliberately equal: overload steering is the
   server's demotion priority, and capacity weighting would need a dedicated
-  subscription marker.
+  subscription marker. Relay subscription inventory is stable availability-independent
+  data — transient entry outages are handled by this client failover matrix,
+  not by waiting for routes to disappear from a refreshed subscription.
 - Relay locality inside one country uses the ping pool: foreground coverage
   probing measures one TCP-connect RTT per physical relay group (never only
   the currently preferred one, which would lock the pool onto the first hash
@@ -211,6 +232,17 @@ do not erode those boundaries inside this repository.
   unreported country is most likely a Russian network hiding it), and
   pre-marker subscriptions fall back to the same legacy behavior â€” relay
   country must stay server-published metadata, never new name heuristics.
+- Soft relay rebalancing is connect-time and jittered, never mid-tunnel. The
+  service monitor watches only the encrypted endpoint inventory/priority list;
+  when a foreground subscription refresh changes it, `RelayRebalancePolicy`
+  qualifies exactly three server-visible signals — the current relay is below
+  the best published relay priority, inventory gained a physical relay, or a
+  demoted relay regained priority. Even then only installations whose fresh
+  rendezvous assignment moved to another physical relay reconnect. The delay
+  is a deterministic per-installation 60–300 second jitter, the snapshot is
+  re-checked before the reconnect, and that one reconnect ranks with current
+  stickiness disabled. Equal-priority relay recovery alone is not a reason,
+  so healthy fail-forward clients do not flap back.
 - While a reserve is connected, `PlexusVpnService` probes primary transports
   outside the tunnel with credential-free TLS decoy fetches. Recovery requires a
   minimum reserve dwell, repeated probe successes and a pinned single-shot

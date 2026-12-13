@@ -41,6 +41,7 @@ import ing.plexus.vpn.core.control.EndpointHealthRepository
 import ing.plexus.vpn.core.control.EngineStartRequest
 import ing.plexus.vpn.core.control.PassiveThroughputWindowCounter
 import ing.plexus.vpn.core.control.ReconnectPolicy
+import ing.plexus.vpn.core.control.RelayRebalancePolicy
 import ing.plexus.vpn.core.control.StageResult
 import ing.plexus.vpn.core.control.ThroughputSampleSource
 import ing.plexus.vpn.core.config.VkturnShimConfig
@@ -301,6 +302,7 @@ class PlexusVpnService : VpnService() {
         startGeneration: Int,
         currentEndpointId: String?,
         pinnedEndpointId: String? = null,
+        ignoreCurrentStickiness: Boolean = false,
     ): ConnectRunResult {
         val orchestrator = ConnectOrchestrator(
             health = healthRepository,
@@ -319,6 +321,7 @@ class PlexusVpnService : VpnService() {
                 preferredEndpointId = failover.preferredEndpointId,
                 networkKey = activeNetworkKey,
                 currentEndpointId = currentEndpointId,
+                ignoreCurrentStickiness = ignoreCurrentStickiness,
                 selectionTiebreakSalt = installationIdentityStore.id,
                 pinnedEndpointId = pinnedEndpointId,
                 // vkturn candidates are appended beyond the regular window, so
@@ -423,6 +426,10 @@ class PlexusVpnService : VpnService() {
         var lastRecoveryProbeAtMs = 0L
         var nextDirectRuProbeAtMs = 0L
         var recoverySuppressedUntilMs = 0L
+        var activeMonitorRequest = request
+        var rebalanceBeforeEndpoints: List<Endpoint>? = null
+        var rebalanceAfterEndpoints: List<Endpoint>? = null
+        var rebalanceDueAtMs: Long? = null
         val recoverySuccesses = mutableMapOf<String, Int>()
         val throughputWindowCounter = PassiveThroughputWindowCounter()
         var throughputAttributionKey: String? = null
@@ -470,15 +477,15 @@ class PlexusVpnService : VpnService() {
                 return null
             }
             lastRecoveryProbeAtMs = now
-            val allRecoveryPrimaries = TransportFailoverPolicy.recoveryPrimaries(request.endpoints, endpoint)
+            val allRecoveryPrimaries = TransportFailoverPolicy.recoveryPrimaries(activeMonitorRequest.endpoints, endpoint)
             val primaries = allRecoveryPrimaries.take(RecoveryProbeEndpointLimit)
             if (primaries.isEmpty()) {
                 recoveryDiagnosticLog.verbose(
                     "reserve.recovery.skip",
                     "reason" to "no-primaries",
-                    "requestEndpoints" to request.endpoints.size,
-                    "sameExitEndpoints" to request.endpoints.count { TransportFailoverPolicy.sameExit(it, endpoint) },
-                    "supportedSameExitEndpoints" to request.endpoints.count {
+                    "requestEndpoints" to activeMonitorRequest.endpoints.size,
+                    "sameExitEndpoints" to activeMonitorRequest.endpoints.count { TransportFailoverPolicy.sameExit(it, endpoint) },
+                    "supportedSameExitEndpoints" to activeMonitorRequest.endpoints.count {
                         it.protocol != TransportProtocol.Unsupported && TransportFailoverPolicy.sameExit(it, endpoint)
                     },
                     "activeProtocol" to endpoint.protocol,
@@ -544,7 +551,12 @@ class PlexusVpnService : VpnService() {
             return ready
         }
 
-        suspend fun reconnect(endpoint: Endpoint, detail: String, pinnedEndpointId: String? = null): Boolean {
+        suspend fun reconnect(
+            endpoint: Endpoint,
+            detail: String,
+            pinnedEndpointId: String? = null,
+            ignoreCurrentStickiness: Boolean = false,
+        ): Boolean {
             stateMachine.reconnecting(
                 endpoint.id,
                 localizedEndpointTitle(endpoint),
@@ -552,10 +564,11 @@ class PlexusVpnService : VpnService() {
             )
             publishState()
             val reconnectResult = runConnect(
-                request,
+                activeMonitorRequest,
                 startGeneration,
                 currentEndpointId = endpoint.id,
                 pinnedEndpointId = pinnedEndpointId,
+                ignoreCurrentStickiness = ignoreCurrentStickiness,
             )
             if (startGeneration != generation) return false
             when (reconnectResult) {
@@ -636,6 +649,19 @@ class PlexusVpnService : VpnService() {
                 pinnedEndpointId = endpoint.id,
             )
         }
+
+        suspend fun storedSubscriptionEndpoints(): List<Endpoint>? = withContext(Dispatchers.IO) {
+            runCatching { EncryptedSubscriptionStore(applicationContext).load()?.endpoints }.getOrNull()
+        }
+
+        fun rebalanceDecision(before: List<Endpoint>, after: List<Endpoint>): RelayRebalancePolicy.Decision? =
+            RelayRebalancePolicy.evaluate(
+                beforeEndpoints = before,
+                afterEndpoints = after,
+                currentEndpointId = connectedEndpoint?.id,
+                networkKey = activeNetworkKey,
+                tiebreakSalt = installationIdentityStore.id,
+            )
 
         while (true) {
             // Probe traffic rides the tunnel and is metered against the user's
@@ -750,6 +776,49 @@ class PlexusVpnService : VpnService() {
                 recoverySuccesses.clear()
             }
             activeNetworkKey = networkIdentityProvider.currentNetworkKey()
+            val refreshedEndpoints = storedSubscriptionEndpoints()
+            if (refreshedEndpoints != null && refreshedEndpoints != activeMonitorRequest.endpoints) {
+                val decision = rebalanceDecision(activeMonitorRequest.endpoints, refreshedEndpoints)
+                if (decision == null) {
+                    rebalanceBeforeEndpoints = null
+                    rebalanceAfterEndpoints = null
+                    rebalanceDueAtMs = null
+                } else {
+                    rebalanceBeforeEndpoints = activeMonitorRequest.endpoints
+                    rebalanceAfterEndpoints = refreshedEndpoints
+                    rebalanceDueAtMs = SystemClock.elapsedRealtime() + decision.delayMs
+                }
+                // Even without a forced rebalance, later failure reconnects must
+                // use the fresh inventory/priority snapshot rather than the one
+                // frozen at tunnel start.
+                activeMonitorRequest = activeMonitorRequest.copy(endpoints = refreshedEndpoints)
+                activeRequest = activeMonitorRequest
+                TunnelRuntime.activeStart = activeMonitorRequest
+            }
+            val dueRebalanceAt = rebalanceDueAtMs
+            if (dueRebalanceAt != null && SystemClock.elapsedRealtime() >= dueRebalanceAt) {
+                rebalanceDueAtMs = null
+                val before = rebalanceBeforeEndpoints
+                val expectedAfter = rebalanceAfterEndpoints
+                val latest = storedSubscriptionEndpoints()
+                val stillNeeded = if (before != null && latest != null && latest == expectedAfter) {
+                    rebalanceDecision(before, latest)
+                } else {
+                    null
+                }
+                if (stillNeeded != null) {
+                    recoveryDiagnosticLog.verbose("relay.rebalance", "reason" to stillNeeded.reason.name)
+                    if (!reconnect(
+                            endpoint,
+                            text(R.string.status_reconnecting),
+                            ignoreCurrentStickiness = true,
+                        )
+                    ) {
+                        return
+                    }
+                    continue
+                }
+            }
             val engineRunning = withContext(Dispatchers.IO) {
                 runCatching { engine.isRunning() }.getOrDefault(false)
             }
@@ -794,7 +863,7 @@ class PlexusVpnService : VpnService() {
                         bytes = window.bytes,
                         durationMs = window.durationMs,
                         source = ThroughputSampleSource.PassiveTraffic,
-                        siblingEndpointIds = request.endpoints
+                        siblingEndpointIds = activeMonitorRequest.endpoints
                             .filter { TransportFailoverPolicy.sameExit(it, endpoint) }
                             .map { it.id }
                             .toSet(),

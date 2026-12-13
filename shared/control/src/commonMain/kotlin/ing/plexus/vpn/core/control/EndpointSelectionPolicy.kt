@@ -14,6 +14,7 @@ object EndpointSelectionPolicy {
     data class Config(
         val windowSize: Int = 10,
         val baseCandidates: Int = 3,
+        val relayGroupsBeforeReserve: Int = 2,
         val severeConnectFailureRate: Double = 0.30,
         val hardDownConnectFailureRate: Double = 0.50,
         val minimumAttemptsForRate: Int = 4,
@@ -90,6 +91,7 @@ object EndpointSelectionPolicy {
         preferredEndpointId: String?,
         networkKey: String,
         currentEndpointId: String? = null,
+        ignoreCurrentStickiness: Boolean = false,
         config: Config = Config(),
         tiebreakSalt: String? = null,
         nowEpochSeconds: Long? = null,
@@ -112,6 +114,21 @@ object EndpointSelectionPolicy {
             relayPingPool(endpoints, healthById, now, config.pingEvidence)
         }
         val preferredRelayGroup = selectPreferredRelayGroup(endpoints, tiebreakSalt, pingPool)
+        val bestRelayPriority = endpoints
+            .filter { it.routeClass == EndpointRouteClass.MskRelay && it.protocol != TransportProtocol.Unsupported }
+            .maxOfOrNull { it.routePriority ?: 0 }
+        val currentRelayServerDemoted = endpoints.firstOrNull { it.id == currentEndpointId }?.let { endpoint ->
+            endpoint.routeClass == EndpointRouteClass.MskRelay &&
+                bestRelayPriority != null &&
+                (endpoint.routePriority ?: 0) < bestRelayPriority
+        } == true
+        // A server demotion is stronger than every form of reconnect stickiness,
+        // including hysteresis against a nearby direct/static-priority score.
+        // Treat the current relay as absent for ranking; health evidence still
+        // applies to every candidate through the normal scoring path.
+        val stickyCurrentEndpointId = currentEndpointId.takeUnless {
+            ignoreCurrentStickiness || currentRelayServerDemoted
+        }
         val scored = endpoints
             .filter { it.protocol != TransportProtocol.Unsupported }
             .map { endpoint ->
@@ -131,9 +148,11 @@ object EndpointSelectionPolicy {
                 } else if (endpoint.id == preferredEndpointId) {
                     reasons += "manual-reserve:+0"
                 }
-                if (endpoint.id == currentEndpointId) {
+                if (endpoint.id == stickyCurrentEndpointId) {
                     score += config.currentStickinessBonus
                     reasons += "current:+${config.currentStickinessBonus}"
+                } else if (endpoint.id == currentEndpointId && currentRelayServerDemoted) {
+                    reasons += "current-server-demoted:+0"
                 }
                 if (assessment.connectAttempts >= config.minimumAttemptsForRate) {
                     val connectPenalty = (assessment.connectFailureRate * 300).toInt()
@@ -180,12 +199,18 @@ object EndpointSelectionPolicy {
                     .thenBy { it.endpoint.title },
             )
             .toMutableList()
-        applyHysteresis(scored, currentEndpointId, preferredEndpointId, config)
+        applyHysteresis(scored, stickyCurrentEndpointId, preferredEndpointId, config)
         collapseDirectDecoyVariants(scored)
+        collapseRelayDecoyVariants(scored)
         val directSlots = scored.count { it.endpoint.routeClass == EndpointRouteClass.Direct }
+        val relayGroupSlots = scored.count { it.endpoint.routeClass == EndpointRouteClass.MskRelay }
         val additionalDirectSlots = (directSlots - 1).coerceAtLeast(0)
-        guaranteeReserveSeat(scored, additionalDirectSlots)
-        val window = scored.take(config.baseCandidates + additionalDirectSlots).toMutableList()
+        val additionalRelayGroupSlots = (minOf(relayGroupSlots, config.relayGroupsBeforeReserve) - 1)
+            .coerceAtLeast(0)
+        guaranteeReserveSeat(scored, additionalDirectSlots + additionalRelayGroupSlots)
+        val window = scored.take(
+            config.baseCandidates + additionalDirectSlots + additionalRelayGroupSlots,
+        ).toMutableList()
         // A reserve transport that scores below the whole window is still the
         // documented last-resort fallback and must stay reachable: appending it
         // preserves "tried last" ordering without displacing scored candidates.
@@ -200,9 +225,10 @@ object EndpointSelectionPolicy {
      * inventory could consume the whole attempt budget before the alternate
      * transport is ever tried. The reserve may score higher naturally; this
      * only guarantees that it is never buried below the tail slot that belongs
-     * to it after independent direct slots take their own seats. */
-    private fun guaranteeReserveSeat(scored: MutableList<ScoredEndpoint>, additionalDirectSlots: Int) {
-        val reserveSeatIndex = 2 + additionalDirectSlots
+     * to it after independent direct slots and the guaranteed sibling-relay
+     * seat take their own seats. */
+    private fun guaranteeReserveSeat(scored: MutableList<ScoredEndpoint>, additionalPrimarySlots: Int) {
+        val reserveSeatIndex = 2 + additionalPrimarySlots
         if (scored.size <= reserveSeatIndex) return
         val reserveIndex = scored.indexOfFirst { TransportFailoverPolicy.isReserveTransport(it.endpoint) }
         if (reserveIndex < 0 || reserveIndex <= reserveSeatIndex || scored[reserveIndex].assessment.hardDown) return
@@ -227,6 +253,7 @@ object EndpointSelectionPolicy {
         val leader = scored.first()
         if (leader.endpoint.id == preferredEndpointId) return
         if (current.assessment.hardDown) return
+        if ((leader.endpoint.routePriority ?: 0) > (current.endpoint.routePriority ?: 0)) return
         if (leader.score - current.score < config.hysteresisMargin) {
             scored.removeAt(currentIndex)
             scored.add(0, current)
@@ -417,6 +444,23 @@ object EndpointSelectionPolicy {
             if (endpoint.routeClass != EndpointRouteClass.Direct) continue
             val key = endpoint.server.lowercase() + ":" + endpoint.port
             if (!seen.add(key)) iterator.remove()
+        }
+    }
+
+    /** Relay decoy variants share the same outer relay host:port and therefore
+     * are not independent physical failover paths. Keep only the best-scored
+     * representative per relay box in the ranked window. The orchestrator can
+     * still retry one alternate decoy of that box after a verification/TLS
+     * failure, but the candidate seats are reserved for sibling physical
+     * relays before the reserve transport. */
+    private fun collapseRelayDecoyVariants(scored: MutableList<ScoredEndpoint>) {
+        val seen = mutableSetOf<String>()
+        val iterator = scored.iterator()
+        while (iterator.hasNext()) {
+            val item = iterator.next()
+            val endpoint = item.endpoint
+            if (endpoint.routeClass != EndpointRouteClass.MskRelay) continue
+            if (!seen.add(relayGroupKey(endpoint))) iterator.remove()
         }
     }
 
