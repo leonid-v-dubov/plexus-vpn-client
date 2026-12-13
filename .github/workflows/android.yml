@@ -21,8 +21,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       - name: Install Android compile SDK
         run: |
-          yes | sdkmanager --licenses >/dev/null
-          sdkmanager "platforms;android-37.1" "build-tools;36.0.0"
+          # ubuntu-latest ships the Android SDK under $ANDROID_HOME but no longer
+          # puts sdkmanager on PATH; resolve it from the cmdline-tools layout and
+          # fail loudly with the actual directory listing when the image changes.
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found; cmdline-tools layout:" >&2
+            ls -laR "$ANDROID_HOME/cmdline-tools" 2>&1 | head -40 >&2
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          "$SDKMANAGER" "platforms;android-37.1" "build-tools;36.0.0"
       - name: Verify consumed design artifacts
         run: python3 scripts/check_design_drift.py
       - name: Verify module boundaries
