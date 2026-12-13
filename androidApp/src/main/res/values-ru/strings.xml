@@ -405,7 +405,11 @@
     <string name="vkturn_transport_title">Резервный транспорт VK Relay</string>
     <string name="vkturn_transport_summary">Гонит трафик туннеля через сторонние серверы VK при включении.</string>
     <string name="vkturn_consent_title">Включить транспорт VK Relay?</string>
-    <string name="vkturn_consent_body">Этот транспорт гонит VPN-трафик через сторонние TURN-серверы VK/mail.ru. Оператор релея видит метаданные соединения: ваш IP, IP сервера туннеля, объёмы и тайминги — содержимое остаётся сквозным шифрованием. Используется неофициальный путь доступа к API, который может сломаться в любой момент и нарушает условия использования оператора. Это запасной путь для жёстко ограниченных сетей, а не основной транспорт.</string>
+    <string name="vkturn_consent_body">Этот транспорт гонит VPN-трафик через сторонние TURN-серверы VK/mail.ru. Оператор релея видит метаданные соединения: ваш IP, IP сервера туннеля, объёмы и тайминги — содержимое остаётся сквозным шифрованием. Используется неофициальный путь доступа к API, который может сломаться в любой момент и нарушает условия использования оператора. Это запасной путь для жёстко ограниченных сетей, а не основной транспорт. Согласие действует 7 дней, затем будет запрошено снова при следующем сбое.</string>
     <string name="vkturn_consent_checkbox">Понимаю и принимаю эти риски</string>
     <string name="vkturn_enable">Включить</string>
+    <string name="vkturn_consent_contextual_lead">Все обычные транспорты сейчас недоступны.</string>
+    <string name="vkturn_consent_notification_channel_name">Оповещения о связи</string>
+    <string name="vkturn_consent_notification_title">Все подключения не удались</string>
+    <string name="vkturn_consent_notification_text">Доступен резервный канал. Нажмите, чтобы изучить риски и решить.</string>
 </resources>

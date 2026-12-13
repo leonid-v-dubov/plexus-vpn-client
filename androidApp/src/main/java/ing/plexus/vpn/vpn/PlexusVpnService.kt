@@ -64,6 +64,7 @@ import ing.plexus.vpn.storage.InstallationIdentityStore
 import ing.plexus.vpn.storage.JsonDirectReachabilityStore
 import ing.plexus.vpn.storage.JsonlEndpointHealthStore
 import ing.plexus.vpn.vkturn.VkturnConnectException
+import ing.plexus.vpn.vkturn.VkturnConsentNotifier
 import ing.plexus.vpn.vkturn.VkturnRuntime
 import ing.plexus.vpn.vkturn.VkturnSession
 import kotlinx.coroutines.CoroutineScope
@@ -266,6 +267,7 @@ class PlexusVpnService : VpnService() {
             when (result) {
                 is ConnectRunResult.Success -> {
                     if (!ephemeralTunnel) VpnReliabilityController.markConnected(applicationContext)
+                    clearVkturnConsentPrompt()
                     connectedEndpoint = result.endpoint
                     endpointId = result.endpoint.id
                     stateMachine.connected(
@@ -328,7 +330,7 @@ class PlexusVpnService : VpnService() {
     private suspend fun vkturnCandidates(endpoints: List<Endpoint>): List<Endpoint> =
         withContext(Dispatchers.IO) {
             if (!VkturnRuntime.gocorePresent) return@withContext emptyList()
-            if (!settingsStore.vkturnOptInEnabled()) return@withContext emptyList()
+            if (!settingsStore.vkturnConsentValid(System.currentTimeMillis())) return@withContext emptyList()
             val snapshot = runCatching { EncryptedSubscriptionStore(applicationContext).load() }.getOrNull()
             if (snapshot?.vkturn == null) return@withContext emptyList()
             TransportFailoverPolicy.vkturnCandidates(endpoints)
@@ -548,6 +550,7 @@ class PlexusVpnService : VpnService() {
             when (reconnectResult) {
                 is ConnectRunResult.Success -> {
                     val now = SystemClock.elapsedRealtime()
+                    clearVkturnConsentPrompt()
                     connectedEndpoint = reconnectResult.endpoint
                     endpointId = reconnectResult.endpoint.id
                     consecutiveSuccesses = 0
@@ -856,6 +859,37 @@ class PlexusVpnService : VpnService() {
         }
     }
 
+    /** Total connect failure is the exact "everything else failed" boundary
+     *  the reserve-channel consent is contextual to: when the subscription
+     *  carries vkturn terminator material (the server publishes it only for
+     *  the explicit role grant) but no valid consent exists, the user must
+     *  decide — in the foreground dialog when the app is open, otherwise
+     *  through the high-priority notification. Ephemeral measurement tunnels
+     *  never prompt: they are not the user's connectivity. */
+    private fun maybePromptVkturnConsent() {
+        if (ephemeralTunnel) return
+        val now = System.currentTimeMillis()
+        val snapshot = runCatching { EncryptedSubscriptionStore(applicationContext).load() }.getOrNull()
+        val shouldPrompt = ing.plexus.vpn.core.control.VkturnConsentPolicy.shouldPromptForConsent(
+            gocorePresent = VkturnRuntime.gocorePresent,
+            metadataPresent = snapshot?.vkturn != null,
+            consentValidNow = settingsStore.vkturnConsentValid(now),
+            declineCooldownActiveNow = settingsStore.vkturnConsentDeclineCooldownActive(now),
+        )
+        if (!shouldPrompt) return
+        settingsStore.markVkturnConsentPending(now)
+        VkturnConsentNotifier(applicationContext).postConsentNeeded()
+        DiagnosticLog(applicationContext).basic("vkturn.consent.prompted")
+    }
+
+    /** A working tunnel — on any transport — settles the reserve decision:
+     *  the pending prompt and its notification would outlive their meaning. */
+    private fun clearVkturnConsentPrompt() {
+        if (settingsStore.vkturnConsentPendingSinceMs() <= 0L) return
+        settingsStore.clearVkturnConsentPending()
+        VkturnConsentNotifier(applicationContext).cancel()
+    }
+
     private fun finishConnectFailure(result: ConnectRunResult.Failure, startGeneration: Int) {
         if (startGeneration != generation) return
         connectedEndpoint = null
@@ -880,6 +914,7 @@ class PlexusVpnService : VpnService() {
         }
         stateMachine.failed(endpoint?.id, errorCode, title, result.failureClass, detail)
         TunnelStateBus.publishSessionStatsBaseline(null)
+        maybePromptVkturnConsent()
         publishState()
         VpnReliabilityController.markConnectFailure(applicationContext)
         if (!preserveBlackhole) {

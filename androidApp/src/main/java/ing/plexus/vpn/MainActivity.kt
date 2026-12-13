@@ -227,6 +227,7 @@ class MainActivity : ComponentActivity() {
     private var vkturnOptIn by mutableStateOf(false)
     private var showVkturnConsent by mutableStateOf(false)
     private var vkturnConsentChecked by mutableStateOf(false)
+    private var vkturnConsentContextual by mutableStateOf(false)
     private var appUpdateDialogVisible by mutableStateOf(false)
     private var networkCountryIso by mutableStateOf<String?>(null)
     private var speedTestStates by mutableStateOf<Map<String, SpeedTestRowState>>(emptyMap())
@@ -348,7 +349,7 @@ class MainActivity : ComponentActivity() {
         snapshot = TunnelStateBus.lastSnapshot ?: ConnectionSnapshot()
         pausedUntilEpochMs = settingsStore.vpnPauseUntil()
         experimentalRevealed = settingsStore.experimentalRevealed()
-        vkturnOptIn = settingsStore.vkturnOptInEnabled()
+        vkturnOptIn = settingsStore.vkturnConsentValid(System.currentTimeMillis())
         VpnReliabilityController.evaluate(applicationContext, "activity-start")
         sessionStatsBaseline = TunnelStateBus.sessionStatsBaseline
         updateSessionStats()
@@ -365,6 +366,7 @@ class MainActivity : ComponentActivity() {
                 val phaseBeforeUpdate = snapshot.phase
                 snapshot = serviceSnapshot
                 pausedUntilEpochMs = settingsStore.vpnPauseUntil()
+                if (serviceSnapshot.phase == ConnectionPhase.Error) maybeShowVkturnConsentPrompt()
                 updateSessionStats()
                 if (phaseBeforeUpdate != ConnectionPhase.Connected && serviceSnapshot.phase == ConnectionPhase.Connected) {
                     // The machine hosts are often unreachable without the tunnel
@@ -1192,10 +1194,13 @@ class MainActivity : ComponentActivity() {
                 }
                 if (showVkturnConsent) {
                     PlexusAlertDialog(
-                        onDismissRequest = { showVkturnConsent = false },
+                        onDismissRequest = ::onVkturnConsentDeclined,
                         title = { Text(stringResource(R.string.vkturn_consent_title)) },
                         text = {
                             Column {
+                                if (vkturnConsentContextual) {
+                                    Text(stringResource(R.string.vkturn_consent_contextual_lead))
+                                }
                                 Text(stringResource(R.string.vkturn_consent_body))
                                 Row(
                                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
@@ -1215,17 +1220,13 @@ class MainActivity : ComponentActivity() {
                         confirmButton = {
                             Button(
                                 enabled = vkturnConsentChecked,
-                                onClick = {
-                                    vkturnOptIn = true
-                                    settingsStore.setVkturnOptInEnabled(true)
-                                    showVkturnConsent = false
-                                },
+                                onClick = ::onVkturnConsentConfirmed,
                             ) {
                                 Text(stringResource(R.string.vkturn_enable))
                             }
                         },
                         dismissButton = {
-                            TextButton(onClick = { showVkturnConsent = false }) {
+                            TextButton(onClick = ::onVkturnConsentDeclined) {
                                 Text(stringResource(R.string.cancel))
                             }
                         },
@@ -1365,9 +1366,25 @@ class MainActivity : ComponentActivity() {
         resumeAppUpdateObservation()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleVkturnConsentIntent(intent)
+    }
+
+    private fun handleVkturnConsentIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(
+                ing.plexus.vpn.vkturn.VkturnConsentNotifier.ExtraVkturnConsentRequest, false) == true) {
+            intent.removeExtra(ing.plexus.vpn.vkturn.VkturnConsentNotifier.ExtraVkturnConsentRequest)
+            maybeShowVkturnConsentPrompt()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         activityResumed = true
+        handleVkturnConsentIntent(intent)
+        maybeShowVkturnConsentPrompt()
         pausedUntilEpochMs = settingsStore.vpnPauseUntil()
         updateSessionStats()
         syncSessionStatsTicker()
@@ -3277,16 +3294,54 @@ class MainActivity : ComponentActivity() {
         settingsStore.setExperimentalRevealed(experimentalRevealed)
     }
 
-    /** Switching the opt-in off is immediate; switching it on always goes
-     *  through the explicit risk-consent dialog first. */
+    /** Revoking the consent is immediate; granting it always goes through
+     *  the explicit risk-consent dialog first. The consent expires after the
+     *  policy window and is then re-asked contextually at the next incident. */
     private fun onVkturnOptInClick() {
         if (vkturnOptIn) {
             vkturnOptIn = false
-            settingsStore.setVkturnOptInEnabled(false)
+            settingsStore.revokeVkturnConsent()
         } else {
             vkturnConsentChecked = false
+            vkturnConsentContextual = false
             showVkturnConsent = true
         }
+    }
+
+    /** The contextual entry into the risk-consent dialog: the tunnel service
+     *  marked a total-failure incident in which the unconsented vkturn reserve
+     *  was the only untried path. No-ops while a valid consent exists (the
+     *  transport already engages silently) or no incident marker stands. */
+    private fun maybeShowVkturnConsentPrompt() {
+        if (showVkturnConsent) return
+        val now = System.currentTimeMillis()
+        if (settingsStore.vkturnConsentValid(now)) return
+        if (settingsStore.vkturnConsentPendingSinceMs() <= 0L) return
+        vkturnConsentChecked = false
+        vkturnConsentContextual = true
+        showVkturnConsent = true
+    }
+
+    private fun onVkturnConsentConfirmed() {
+        settingsStore.grantVkturnConsent(System.currentTimeMillis())
+        vkturnOptIn = true
+        ing.plexus.vpn.vkturn.VkturnConsentNotifier(applicationContext).cancel()
+        val reconnect = vkturnConsentContextual && !snapshot.phase.isTunnelActive()
+        showVkturnConsent = false
+        vkturnConsentContextual = false
+        if (reconnect) {
+            // the consent exists to restore connectivity — leaving the user
+            // at a dead tunnel after they accepted the reserve would be a lie
+            beginVpnConsent()
+        }
+    }
+
+    private fun onVkturnConsentDeclined() {
+        settingsStore.markVkturnConsentDeclined(System.currentTimeMillis())
+        vkturnOptIn = false
+        ing.plexus.vpn.vkturn.VkturnConsentNotifier(applicationContext).cancel()
+        showVkturnConsent = false
+        vkturnConsentContextual = false
     }
 
     private fun pauseTunnel(untilEpochMs: Long) {

@@ -397,7 +397,11 @@
     <string name="vkturn_transport_title">VK-Relay-Reserve-Transport</string>
     <string name="vkturn_transport_summary">Leitet Tunnelverkehr über fremde VK-Server weiter, wenn aktiv.</string>
     <string name="vkturn_consent_title">VK-Relay-Transport aktivieren?</string>
-    <string name="vkturn_consent_body">Dieser Transport leitet VPN-Verkehr über TURN-Server von VK/mail.ru weiter. Der Relay-Betreiber sieht Verbindungsmetadaten: Ihre IP, die IP des Tunnelservers, Volumen und Zeitpunkte — niemals Inhalte, die Ende-zu-Ende verschlüsselt bleiben. Er nutzt einen inoffiziellen API-Zugang, der jederzeit ausfallen kann und die Nutzungsbedingungen des Betreibers verletzen kann. Ein Reservepfad für stark eingeschränkte Netze, kein Haupttransport.</string>
+    <string name="vkturn_consent_body">Dieser Transport leitet VPN-Verkehr über TURN-Server von VK/mail.ru weiter. Der Relay-Betreiber sieht Verbindungsmetadaten: Ihre IP, die IP des Tunnelservers, Volumen und Zeitpunkte — niemals Inhalte, die Ende-zu-Ende verschlüsselt bleiben. Er nutzt einen inoffiziellen API-Zugang, der jederzeit ausfallen kann und die Nutzungsbedingungen des Betreibers verletzen kann. Ein Reservepfad für stark eingeschränkte Netze, kein Haupttransport. Ihre Zustimmung wird 7 Tage gespeichert und dann beim nächsten Ausfall erneut abgefragt.</string>
     <string name="vkturn_consent_checkbox">Ich verstehe und akzeptiere diese Risiken</string>
     <string name="vkturn_enable">Aktivieren</string>
+    <string name="vkturn_consent_contextual_lead">Alle regulären Transporte sind gerade unerreichbar.</string>
+    <string name="vkturn_consent_notification_channel_name">Verbindungswarnungen</string>
+    <string name="vkturn_consent_notification_title">Alle Verbindungen fehlgeschlagen</string>
+    <string name="vkturn_consent_notification_text">Ein Reservekanal ist verfügbar. Tippen, um die Risiken zu prüfen und zu entscheiden.</string>
 </resources>

@@ -33,6 +33,10 @@ object VpnReliabilityController {
         settingsStore.setVpnPauseUntil(null)
         settingsStore.setVpnDesiredConnected(false)
         settingsStore.setVpnSessionWasConnected(false)
+        // an explicit disconnect settles any pending reserve-channel consent
+        // decision — prompting a user who switched the tunnel off would be noise
+        settingsStore.clearVkturnConsentPending()
+        ing.plexus.vpn.vkturn.VkturnConsentNotifier(context).cancel()
         resetRetryState(context)
         VpnReliabilityScheduler.cancelRestore(context)
         VpnReliabilityScheduler.cancelWatchdog(context)
