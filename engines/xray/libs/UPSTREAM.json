@@ -2,7 +2,9 @@
   "artifact": "libXray.aar",
   "repository": "XTLS/libXray",
   "baseRelease": "v26.11.9",
+  "libXrayCommit": "5a0f7d8d1c28b34afb5727b04b26a10f6dbac7e3",
   "xrayCore": "v26.11.9",
+  "xrayCoreCommit": "676eaf66f8f05d4d558ee7a74b4736623d3feeb9",
   "build": "rebuilt-from-source",
   "aarSha256": "648239128c8bdf5e287951c6b4da2b3ae6b55e37c674178ec340e28792fff873",
   "patches": [
