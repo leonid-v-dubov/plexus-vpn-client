@@ -40,7 +40,7 @@ offline owner custody. After downloading and verifying the bundle:
    notes, never in git):
 
    ```
-   apksigner sign --ks <keystore> --ks-key-alias <alias>      --out plexus-vpn-<version>-full-<abi>.apk      androidApp-full-<abi>-release.apk
+   apksigner sign --ks <keystore> --ks-key-alias <alias>      --out plexus-vpn-<version>-full-<abi>.apk      androidApp-full-<abi>-release-unsigned.apk
    ```
 
    (AGP zipaligns release APKs even when unsigned, so plain `apksigner sign`
@@ -53,7 +53,8 @@ offline owner custody. After downloading and verifying the bundle:
 ## What a release build produces
 
 `./gradlew :androidApp:assembleFullRelease` writes to
-`androidApp/build/outputs/apk/full/release/`:
+`androidApp/build/outputs/apk/full/release/` (CI-built files carry the
+`-unsigned` suffix because no signing config is present there):
 
 | File | Audience |
 | --- | --- |
