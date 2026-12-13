@@ -127,4 +127,9 @@ interface TransportEngine {
 data class EngineStartRequest(
     val engineConfigJson: String,
     val protectSocket: (Int) -> Boolean,
+    /** Probe-selected bootstrap resolver for the engine's own direct-path
+     * resolution, or null to keep the engine adapter's historical default.
+     * Selection never worsens connectivity: a null here means the network
+     * filtered every candidate and the default is as good as anything. */
+    val bootstrapDnsServer: String? = null,
 )

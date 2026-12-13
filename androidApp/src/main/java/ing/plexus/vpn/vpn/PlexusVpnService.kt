@@ -53,6 +53,7 @@ import ing.plexus.vpn.core.domain.SplitTunnelMode
 import ing.plexus.vpn.core.domain.TransportProtocol
 import ing.plexus.vpn.engine.xray.AndroidXrayTransportEngine
 import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
+import ing.plexus.vpn.net.BootstrapDnsResolverSelector
 import ing.plexus.vpn.net.DirectRuReachabilityProber
 import ing.plexus.vpn.net.PrimaryTransportProber
 import ing.plexus.vpn.net.protectTcpSocketBeforeConnect
@@ -102,6 +103,11 @@ class PlexusVpnService : VpnService() {
     private lateinit var installationIdentityStore: InstallationIdentityStore
     private lateinit var directReachabilityRepository: DirectReachabilityRepository
     private val verifier = TunnelTrafficVerifier()
+    private val bootstrapDnsSelector = BootstrapDnsResolverSelector()
+    /** Bootstrap resolver selection is cached per network key: probing costs
+     * up to ~1.5s of connect latency, and a network's filtering posture does
+     * not meaningfully change within one attachment. */
+    @Volatile private var bootstrapDnsSelection: Pair<String, String?>? = null
     private val primaryTransportProber = PrimaryTransportProber()
     private val directRuProber = DirectRuReachabilityProber()
     private var connectJob: Job? = null
@@ -1086,6 +1092,29 @@ class PlexusVpnService : VpnService() {
         vkturnSession = null
     }
 
+    /** The probe-selected bootstrap resolver for the current network, or null
+     * when every candidate is filtered — callers then keep the historical
+     * default, so selection can never make connectivity worse than before.
+     * Runs the probe at most once per network attachment. */
+    private fun bootstrapDnsServer(): String? {
+        val key = activeNetworkKey ?: return null
+        bootstrapDnsSelection?.let { (cachedKey, cached) ->
+            if (cachedKey == key) return cached
+        }
+        val selected = bootstrapDnsSelector.select(
+            BootstrapDnsProbeTimeoutMs,
+            protectSocket = { socket -> protect(socket) },
+            protectDatagram = { socket -> protect(socket) },
+        )
+        bootstrapDnsSelection = key to selected
+        DiagnosticLog(applicationContext).verbose(
+            "dns.bootstrap.select",
+            "networkKey" to key,
+            "selected" to (selected ?: "default-fallback"),
+        )
+        return selected
+    }
+
     private fun closeTunnel() {
         synchronized(tunnelLock) {
             runCatching { engine.stop() }
@@ -1284,7 +1313,7 @@ class PlexusVpnService : VpnService() {
                     metricsPort = metricsPort,
                     dnsFilterAssetDir = dnsFilterAssetDirectory,
                 )
-                engine.start(EngineStartRequest(compiled) { fd -> protect(fd) })
+                engine.start(EngineStartRequest(compiled, { fd -> protect(fd) }, bootstrapDnsServer()))
                 metricsPort
             }
             if (first.isSuccess) {
@@ -1306,7 +1335,7 @@ class PlexusVpnService : VpnService() {
                     metricsPort = metricsPort,
                     dnsFilterAssetDir = dnsFilterAssetDirectory,
                 )
-                engine.start(EngineStartRequest(compiled) { fd -> protect(fd) })
+                engine.start(EngineStartRequest(compiled, { fd -> protect(fd) }, bootstrapDnsServer()))
                 metricsPort
             }
             if (second.isSuccess) trafficMetricsPort = second.getOrNull() ?: 0
@@ -1333,7 +1362,7 @@ class PlexusVpnService : VpnService() {
                 .setSession(text(R.string.app_name))
                 .setMtu(mtu)
                 .addAddress(address, prefixLength)
-                .addDnsServer("1.1.1.1")
+                .addDnsServer(bootstrapDnsServer() ?: BootstrapDnsResolverSelector.DefaultCandidates.first())
                 .addRoute("0.0.0.0", 0)
             if (ipv6Available) {
                 builder.addAddress("fd00::2", 128)
@@ -1453,6 +1482,10 @@ class PlexusVpnService : VpnService() {
     }
 
     companion object {
+        /** Total deadline for the bootstrap resolver race; each candidate gets
+         * at most a fraction of it, so slow-but-alive networks still resolve
+         * while dead candidates stop costing connect latency quickly. */
+        private const val BootstrapDnsProbeTimeoutMs = 1_500L
         /** Mirrors the provider-baseline cache TTL used by the measurement UI. */
         private const val BaselineReferenceMaxAgeMs = 3L * 60 * 60 * 1000
         /** Process-wide hook let latency probes exclude their sockets from the
