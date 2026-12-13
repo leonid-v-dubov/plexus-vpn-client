@@ -102,6 +102,11 @@ jobs:
             echo "reproduced: \`$BUILT\`"
             echo "pinned:     \`$PINNED\`"
           } >> "$GITHUB_STEP_SUMMARY"
+          COMMITTED="$(sha256sum engines/xray/libs/libXray.aar | cut -d' ' -f1)"
+          if [ "$COMMITTED" != "$PINNED" ]; then
+            echo "::error::committed engines/xray/libs/libXray.aar ($COMMITTED) diverges from UPSTREAM.json aarSha256 ($PINNED) — the local-dev blob drifted from its provenance pin"
+            exit 1
+          fi
           if [ "$BUILT" = "$PINNED" ]; then
             echo "hash-match=true" >> "$GITHUB_OUTPUT"
             echo "**MATCH** — the committed blob is byte-identical to an independent rebuild from the pinned sources" >> "$GITHUB_STEP_SUMMARY"

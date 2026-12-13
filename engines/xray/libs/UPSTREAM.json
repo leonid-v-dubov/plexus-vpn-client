@@ -5,8 +5,8 @@
   "libXrayCommit": "5a0f7d8d1c28b34afb5727b04b26a10f6dbac7e3",
   "xrayCore": "v26.11.9",
   "xrayCoreCommit": "676eaf66f8f05d4d558ee7a74b4736623d3feeb9",
-  "build": "rebuilt-from-source",
-  "aarSha256": "648239128c8bdf5e287951c6b4da2b3ae6b55e37c674178ec340e28792fff873",
+  "build": "rebuilt-from-source-deterministic",
+  "aarSha256": "d7bc28ee6216c9599c52372f2b2fd52d5f050fbaec65e9917552728782c8817d",
   "patches": [
     "patches/tls-sniff-multirecord.patch"
   ],
@@ -16,5 +16,5 @@
     "https://github.com/XTLS/Xray-core/pull/7544"
   ],
   "buildInstructions": "patches/BUILD.md",
-  "note": "Rebuilt from pristine xray-core v26.11.9 plus the TLS ClientHello reassembly fix. Drop the patch and return to the official XTLS/libXray artifact once an upstream release contains XTLS/Xray-core#7544 (merged 2026-12-07, unreleased) and #7542."
+  "note": "Byte-deterministic rebuild from pristine xray-core v26.11.9 plus the TLS ClientHello reassembly fix, produced by the release workflow itself (pinned gomobile, -trimpath, -buildid=); two independent CI runs emit this exact hash. The committed blob is the CI artifact verbatim. Drop the patch and return to the official XTLS/libXray artifact once an upstream release contains XTLS/Xray-core#7544 (merged 2026-12-07, unreleased) and #7542."
 }
