@@ -3,7 +3,6 @@ import java.util.Properties
 plugins {
     id("com.android.application")
     kotlin("plugin.compose")
-    alias(libs.plugins.google.services)
 }
 
 val localProperties = Properties()
@@ -142,8 +141,6 @@ dependencies {
     implementation("androidx.credentials:credentials:1.5.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
-    implementation(platform(libs.firebase.bom))
-    implementation(libs.firebase.messaging)
     implementation(project(":shared:domain"))
     implementation(project(":shared:subscription"))
     implementation(project(":shared:api"))
@@ -162,9 +159,3 @@ dependencies {
     }
 }
 
-if (gocoreAar != null) {
-    // google-services.json has no client for the suffixed side-by-side package, so its
-    // Firebase resources are not generated; release pushes are unavailable there.
-    tasks.matching { it.name.startsWith("process") && it.name.endsWith("DebugGoogleServices") }
-        .configureEach { enabled = false }
-}

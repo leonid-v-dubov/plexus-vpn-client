@@ -201,18 +201,6 @@ class AppUpdateNotifier(private val context: Context) {
         DiscoveredNotificationResult.Posted
     }
 
-    /** Handles the server-wide release topic. The push is only a wake-up hint: it posts the
-     * normal local update notification and never downloads or installs anything by itself. */
-    fun notifyReleasePushHint(version: String, versionCode: Int, currentVersionCode: Int) {
-        if (!version.matches(VersionPattern)) return
-        if (versionCode <= currentVersionCode) return
-        val notifiedVersionCode = preferences.getInt(KeyNotifiedVersionCode, 0)
-        if (versionCode <= notifiedVersionCode) return
-        if (postNotification(version).posted) {
-            preferences.edit().putInt(KeyNotifiedVersionCode, versionCode).commit()
-        }
-    }
-
     private fun postNotification(version: String): NotificationPostResult {
         val manager = context.getSystemService(NotificationManager::class.java)
             ?: return NotificationPostResult(posted = false, notificationsEnabled = false)
