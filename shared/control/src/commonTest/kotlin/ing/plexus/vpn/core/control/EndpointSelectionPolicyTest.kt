@@ -5,6 +5,7 @@ import ing.plexus.vpn.core.domain.EndpointRouteClass
 import ing.plexus.vpn.core.domain.TransportProtocol
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class EndpointSelectionPolicyTest {
     private val network = "wifi:test"
@@ -150,6 +151,124 @@ class EndpointSelectionPolicyTest {
     }
 
     @Test
+    fun serverPriorityPromotionOverridesCurrentEndpointStickiness() {
+        val demoted = endpoint(
+            "relay-demoted",
+            EndpointRouteClass.MskRelay,
+            title = "relay-demoted",
+            server = "relay-a.example",
+            routePriority = 50,
+        )
+        val healthy = endpoint(
+            "relay-healthy",
+            EndpointRouteClass.MskRelay,
+            title = "relay-healthy",
+            server = "relay-b.example",
+            routePriority = 100,
+        )
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(demoted, healthy),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = network,
+            currentEndpointId = demoted.id,
+        )
+
+        assertEquals(healthy.id, ranked.first().endpoint.id,
+            "a healthy sibling must pull the next reconnect away from a server-demoted relay")
+    }
+
+    @Test
+    fun serverPriorityDemotionAlsoOverridesHysteresisAgainstDirect() {
+        val demoted = endpoint(
+            "relay-demoted",
+            EndpointRouteClass.MskRelay,
+            title = "relay-demoted",
+            server = "relay-a.example",
+            routePriority = 50,
+        )
+        val healthy = endpoint(
+            "relay-healthy",
+            EndpointRouteClass.MskRelay,
+            title = "relay-healthy",
+            server = "relay-b.example",
+            routePriority = 100,
+        )
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland")
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(demoted, healthy, direct),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = network,
+            currentEndpointId = demoted.id,
+        )
+
+        assertEquals(direct.id, ranked.first().endpoint.id,
+            "the demotion must disable hysteresis too; a close static score must not pin the dead priority tier")
+    }
+
+    @Test
+    fun relayRecoveryDoesNotFailBackWhileTheBackupRelayIsHealthy() {
+        val primary = endpoint(
+            "relay-primary",
+            EndpointRouteClass.MskRelay,
+            title = "relay-primary",
+            server = "relay-a.example",
+            routePriority = 100,
+        )
+        val backup = endpoint(
+            "relay-backup",
+            EndpointRouteClass.MskRelay,
+            title = "relay-backup",
+            server = "relay-b.example",
+            routePriority = 100,
+        )
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(primary, backup),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = network,
+            currentEndpointId = backup.id,
+        )
+
+        assertEquals(backup.id, ranked.first().endpoint.id,
+            "restoring the old relay's priority must not flap a healthy fail-forward client back")
+    }
+
+    @Test
+    fun softRebalanceRankingIgnoresCurrentEndpointStickiness() {
+        val primary = endpoint(
+            "relay-primary",
+            EndpointRouteClass.MskRelay,
+            title = "relay-a",
+            server = "relay-a.example",
+            routePriority = 100,
+        )
+        val backup = endpoint(
+            "relay-backup",
+            EndpointRouteClass.MskRelay,
+            title = "relay-b",
+            server = "relay-b.example",
+            routePriority = 100,
+        )
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(primary, backup),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = network,
+            currentEndpointId = backup.id,
+            ignoreCurrentStickiness = true,
+        )
+
+        assertEquals(primary.id, ranked.first().endpoint.id,
+            "a deliberate rebalance reconnect must be allowed to re-evaluate the rendezvous assignment")
+    }
+
+    @Test
     fun manualPreferenceOverridesCurrentEndpointStickiness() {
         val msk = endpoint("msk", EndpointRouteClass.MskRelay, title = "Moscow")
         val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland")
@@ -187,7 +306,9 @@ class EndpointSelectionPolicyTest {
 
     @Test
     fun equalScoreEndpointsKeepStableOrderForTheSameSalt() {
-        val relays = (1..4).map { endpoint("r$it", EndpointRouteClass.MskRelay, title = "relay-$it") }
+        val relays = (1..4).map {
+            endpoint("r$it", EndpointRouteClass.MskRelay, title = "relay-$it", server = "relay-$it.example")
+        }
         val first = EndpointSelectionPolicy.rank(
             endpoints = relays,
             records = emptyList(),
@@ -207,7 +328,9 @@ class EndpointSelectionPolicyTest {
 
     @Test
     fun equalScoreEndpointsSpreadAcrossTheFleet() {
-        val relays = (1..4).map { endpoint("r$it", EndpointRouteClass.MskRelay, title = "relay-$it") }
+        val relays = (1..4).map {
+            endpoint("r$it", EndpointRouteClass.MskRelay, title = "relay-$it", server = "relay-$it.example")
+        }
         val leaders = (1..40).map { index ->
             EndpointSelectionPolicy.rank(
                 endpoints = relays,
@@ -223,8 +346,8 @@ class EndpointSelectionPolicyTest {
     @Test
     fun nullSaltKeepsDeterministicTitleOrdering() {
         val relays = listOf(
-            endpoint("r1", EndpointRouteClass.MskRelay, title = "relay-d"),
-            endpoint("r2", EndpointRouteClass.MskRelay, title = "relay-b"),
+            endpoint("r1", EndpointRouteClass.MskRelay, title = "relay-d", server = "relay-d.example"),
+            endpoint("r2", EndpointRouteClass.MskRelay, title = "relay-b", server = "relay-b.example"),
         )
         val ranked = EndpointSelectionPolicy.rank(
             endpoints = relays,
@@ -237,8 +360,8 @@ class EndpointSelectionPolicyTest {
 
     @Test
     fun explicitServerPriorityWinsBeforeTheHashTiebreak() {
-        val low = endpoint("low", EndpointRouteClass.MskRelay, title = "relay-a", routePriority = 50)
-        val high = endpoint("high", EndpointRouteClass.MskRelay, title = "relay-z", routePriority = 100)
+        val low = endpoint("low", EndpointRouteClass.MskRelay, title = "relay-a", server = "relay-a.example", routePriority = 50)
+        val high = endpoint("high", EndpointRouteClass.MskRelay, title = "relay-z", server = "relay-z.example", routePriority = 100)
 
         val ranked = EndpointSelectionPolicy.rank(
             endpoints = listOf(low, high),
@@ -253,10 +376,10 @@ class EndpointSelectionPolicyTest {
 
     @Test
     fun mixedServerPriorityPresenceUsesZeroAsTheAbsentBaseline() {
-        val high = endpoint("high", EndpointRouteClass.MskRelay, title = "relay-z", routePriority = 100)
-        val medium = endpoint("medium", EndpointRouteClass.MskRelay, title = "relay-y", routePriority = 50)
-        val absent = endpoint("absent", EndpointRouteClass.MskRelay, title = "relay-a")
-        val negative = endpoint("negative", EndpointRouteClass.MskRelay, title = "relay-b", routePriority = -10)
+        val high = endpoint("high", EndpointRouteClass.MskRelay, title = "relay-z", server = "relay-z.example", routePriority = 100)
+        val medium = endpoint("medium", EndpointRouteClass.MskRelay, title = "relay-y", server = "relay-y.example", routePriority = 50)
+        val absent = endpoint("absent", EndpointRouteClass.MskRelay, title = "relay-a", server = "relay-a.example")
+        val negative = endpoint("negative", EndpointRouteClass.MskRelay, title = "relay-b", server = "relay-b.example", routePriority = -10)
 
         val ranked = EndpointSelectionPolicy.rank(
             endpoints = listOf(absent, negative, medium, high),
@@ -271,8 +394,8 @@ class EndpointSelectionPolicyTest {
 
     @Test
     fun localThroughputDemotionWinsOverHigherServerPriority() {
-        val slow = endpoint("slow", EndpointRouteClass.MskRelay, title = "Finland", routePriority = 100)
-        val fast = endpoint("fast", EndpointRouteClass.MskRelay, title = "Finland", routePriority = 50)
+        val slow = endpoint("slow", EndpointRouteClass.MskRelay, title = "Finland", server = "relay-slow.example", routePriority = 100)
+        val fast = endpoint("fast", EndpointRouteClass.MskRelay, title = "Finland", server = "relay-fast.example", routePriority = 50)
         val now = 10_000L
         val records = listOf(throughputRecord(slow.id, network, demotedAt = now))
 
@@ -608,6 +731,36 @@ class EndpointSelectionPolicyTest {
 
         assertEquals(listOf(relay.id, reserve.id), ranked.map { it.endpoint.id },
             "an unreported network country keeps the russian-fronting assumption")
+    }
+
+    @Test
+    fun relayDecoysCollapseAndTheSiblingRelayPrecedesTheReserve() {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland")
+        val relayA = relayVariants("a", "relay-a.example", 4)
+        val relayB = relayVariants("b", "relay-b.example", 4)
+        val reserve = endpoint(
+            "reserve",
+            EndpointRouteClass.XhttpFallback,
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+            server = "cdn.example",
+        )
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = relayB + reserve + direct + relayA,
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = network,
+            tiebreakSalt = "installation-collapse",
+        )
+        val relayEndpoints = ranked.filter { it.endpoint.routeClass == EndpointRouteClass.MskRelay }
+        val reserveIndex = ranked.indexOfFirst { it.endpoint.id == reserve.id }
+
+        assertEquals(4, ranked.size)
+        assertEquals(2, relayEndpoints.size)
+        assertEquals(setOf("relay-a.example", "relay-b.example"), relayEndpoints.map { it.endpoint.server }.toSet())
+        assertTrue(reserveIndex > ranked.indexOfLast { it.endpoint.routeClass == EndpointRouteClass.MskRelay },
+            "both physical relay representatives must be attempted before the reserve transport")
     }
 
     private fun relayVariants(groupTag: String, server: String, count: Int, routePriority: Int? = null): List<Endpoint> =

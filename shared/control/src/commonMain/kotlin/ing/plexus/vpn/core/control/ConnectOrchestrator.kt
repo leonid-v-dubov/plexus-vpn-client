@@ -25,6 +25,7 @@ data class ConnectPlan(
     val preferredEndpointId: String?,
     val networkKey: String,
     val currentEndpointId: String? = null,
+    val ignoreCurrentStickiness: Boolean = false,
     val selectionTiebreakSalt: String? = null,
     val pinnedEndpointId: String? = null,
     val maxTotalAttempts: Int = DefaultMaxTotalAttempts,
@@ -110,6 +111,7 @@ class ConnectOrchestrator(
             preferredEndpointId = null,
             networkKey = plan.networkKey,
             currentEndpointId = plan.currentEndpointId,
+            ignoreCurrentStickiness = plan.ignoreCurrentStickiness,
             config = selectionConfig,
             tiebreakSalt = plan.selectionTiebreakSalt,
             nowEpochSeconds = health.currentEpochSeconds(),
@@ -132,61 +134,58 @@ class ConnectOrchestrator(
         val attemptedEndpointIds = mutableSetOf<String>()
 
         var candidateIndex = 0
-        candidateLoop@ while (candidateIndex < queue.size) {
+        val attemptCountByEndpoint = mutableMapOf<String, Int>()
+        while (candidateIndex < queue.size && attempts < plan.maxTotalAttempts) {
             val endpoint = queue[candidateIndex]
             attemptedEndpointIds += endpoint.id
-            var endpointAttempt = 0
+            val endpointAttempt = (attemptCountByEndpoint[endpoint.id] ?: 0) + 1
+            attemptCountByEndpoint[endpoint.id] = endpointAttempt
+            attempts++
+            emit(
+                ConnectProgress.AttemptStarted(
+                    endpoint = endpoint,
+                    attemptNumber = attempts,
+                    maxAttempts = plan.maxTotalAttempts,
+                    retryOfEndpoint = endpointAttempt > 1,
+                ),
+            )
+            val outcome = runAttempt(endpoint, plan, operations)
+            if (outcome.failureClass == null) {
+                emit(ConnectProgress.AttemptSucceeded(endpoint, outcome.latencyMs))
+                return ConnectRunResult.Success(endpoint, outcome.latencyMs, attempts)
+            }
+            val failure = outcome.failureClass
+            lastFailureClass = failure
+            lastFailureEndpoint = endpoint
+            health.recordConnectFailure(endpoint.id, plan.networkKey, failure)
             val endpointAttemptLimit = if (endpoint.id == plan.pinnedEndpointId) 1 else plan.maxAttemptsPerEndpoint
-            while (endpointAttempt < endpointAttemptLimit && attempts < plan.maxTotalAttempts) {
-                endpointAttempt++
-                attempts++
-                emit(
-                    ConnectProgress.AttemptStarted(
-                        endpoint = endpoint,
-                        attemptNumber = attempts,
-                        maxAttempts = plan.maxTotalAttempts,
-                        retryOfEndpoint = endpointAttempt > 1,
-                    ),
-                )
-                val outcome = runAttempt(endpoint, plan, operations)
-                if (outcome.failureClass == null) {
-                    emit(ConnectProgress.AttemptSucceeded(endpoint, outcome.latencyMs))
-                    return ConnectRunResult.Success(endpoint, outcome.latencyMs, attempts)
-                }
-                val failure = outcome.failureClass
-                lastFailureClass = failure
-                lastFailureEndpoint = endpoint
-                health.recordConnectFailure(endpoint.id, plan.networkKey, failure)
-                val canRetryEndpoint = failure.isRetryableConnectLevel() &&
-                    endpointAttempt < endpointAttemptLimit &&
-                    attempts < plan.maxTotalAttempts
-                if (!canRetryEndpoint && failure in DECOY_RETRY_FAILURES) {
-                    alternateDecoy(endpoint, plan.endpoints, attemptedEndpointIds, queue, candidateIndex)?.let { sibling ->
-                        queue.add(candidateIndex + 1, sibling)
+            val canRetryEndpointLater = failure.isRetryableConnectLevel() &&
+                endpointAttempt < endpointAttemptLimit &&
+                attempts < plan.maxTotalAttempts
+            if (canRetryEndpointLater &&
+                (candidateIndex + 1 until queue.size).none { queue[it].id == endpoint.id }
+            ) {
+                // Breadth-first retry: a transient connect failure earns one later
+                // retry, but sibling physical paths get their first attempt before
+                // the client burns a second timeout on the same outer address.
+                queue.add(endpoint)
+            }
+            if (!canRetryEndpointLater && failure in DECOY_RETRY_FAILURES) {
+                alternateDecoy(endpoint, plan.endpoints, attemptedEndpointIds, queue, candidateIndex)?.let { sibling ->
+                    val insertionIndex = alternateInsertionIndex(endpoint, queue, candidateIndex)
+                    if (reserveStaysWithinBudget(queue, insertionIndex, candidateIndex, attempts, plan.maxTotalAttempts)) {
+                        queue.add(insertionIndex, sibling)
                     }
                 }
-                val nextEndpoint = when {
-                    canRetryEndpoint -> endpoint
-                    candidateIndex + 1 < queue.size -> queue[candidateIndex + 1]
-                    else -> null
-                }
-                emit(ConnectProgress.AttemptFailed(endpoint, failure, nextEndpoint))
-                if (canRetryEndpoint) {
-                    backoffIndex++
-                    val delayMs = backoffPolicy.delayMs(backoffIndex)
-                    emit(ConnectProgress.Backoff(delayMs, endpoint))
-                    if (delayMs > 0) delay(delayMs)
-                    continue
-                }
-                break
             }
-            if (candidateIndex + 1 < queue.size && attempts < plan.maxTotalAttempts) {
+            val nextEndpoint = queue.getOrNull(candidateIndex + 1)
+            emit(ConnectProgress.AttemptFailed(endpoint, failure, nextEndpoint))
+            if (nextEndpoint != null && attempts < plan.maxTotalAttempts) {
                 backoffIndex++
                 val delayMs = backoffPolicy.delayMs(backoffIndex)
-                emit(ConnectProgress.Backoff(delayMs, queue[candidateIndex + 1]))
+                emit(ConnectProgress.Backoff(delayMs, nextEndpoint))
                 if (delayMs > 0) delay(delayMs)
             }
-            if (attempts >= plan.maxTotalAttempts) break@candidateLoop
             candidateIndex++
         }
         return ConnectRunResult.Failure(lastFailureClass, lastFailureEndpoint, attempts)
@@ -203,10 +202,45 @@ class ConnectOrchestrator(
         )
     }
 
-    /** The other REALITY decoy of the same direct path: same edge server:port,
-     * different endpoint identity, never tried in this run. The selection policy
-     * drops such siblings from the ranked window so they cannot starve relays;
-     * this is the single controlled re-entry point for them. */
+    /** Relay decoys are refinements of one physical path, so independent
+     * sibling relays keep their seats first: the alternate is inserted after
+     * the contiguous relay group but before the reserve. The final budget
+     * guard is what makes that layering hard rather than cosmetic — a chain
+     * of burned decoys must never push the reserve transport outside
+     * maxTotalAttempts. */
+    private fun alternateInsertionIndex(
+        endpoint: Endpoint,
+        queue: List<Endpoint>,
+        candidateIndex: Int,
+    ): Int {
+        if (endpoint.routeClass != EndpointRouteClass.MskRelay) return candidateIndex + 1
+        var index = candidateIndex + 1
+        while (index < queue.size && queue[index].routeClass == EndpointRouteClass.MskRelay) {
+            index++
+        }
+        return index
+    }
+
+    private fun reserveStaysWithinBudget(
+        queue: List<Endpoint>,
+        insertionIndex: Int,
+        candidateIndex: Int,
+        attempts: Int,
+        maxTotalAttempts: Int,
+    ): Boolean {
+        val reserveIndex = (candidateIndex + 1 until queue.size)
+            .firstOrNull { TransportFailoverPolicy.isReserveTransport(queue[it]) }
+            ?: return true
+        val shiftedReserveIndex = if (insertionIndex <= reserveIndex) reserveIndex + 1 else reserveIndex
+        val projectedAttempt = attempts + (shiftedReserveIndex - candidateIndex)
+        return projectedAttempt <= maxTotalAttempts
+    }
+
+    /** The other REALITY decoy of the same physical path: same outer
+     * server:port, different endpoint identity, never tried in this run. The
+     * selection policy drops such siblings from the ranked window so they
+     * cannot starve independent physical paths; this is the single controlled
+     * re-entry point for them. */
     private fun alternateDecoy(
         endpoint: Endpoint,
         allEndpoints: List<Endpoint>,
@@ -214,10 +248,12 @@ class ConnectOrchestrator(
         queue: List<Endpoint>,
         candidateIndex: Int,
     ): Endpoint? {
-        if (endpoint.routeClass != EndpointRouteClass.Direct) return null
+        if (endpoint.routeClass != EndpointRouteClass.Direct && endpoint.routeClass != EndpointRouteClass.MskRelay) {
+            return null
+        }
         return allEndpoints.firstOrNull { candidate ->
             candidate.id != endpoint.id &&
-                candidate.routeClass == EndpointRouteClass.Direct &&
+                candidate.routeClass == endpoint.routeClass &&
                 candidate.server.equals(endpoint.server, ignoreCase = true) &&
                 candidate.port == endpoint.port &&
                 candidate.id !in attemptedEndpointIds &&
