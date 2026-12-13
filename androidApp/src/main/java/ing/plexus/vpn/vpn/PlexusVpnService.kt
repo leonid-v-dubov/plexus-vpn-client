@@ -324,6 +324,7 @@ class PlexusVpnService : VpnService() {
                 ignoreCurrentStickiness = ignoreCurrentStickiness,
                 selectionTiebreakSalt = installationIdentityStore.id,
                 pinnedEndpointId = pinnedEndpointId,
+                ipv6Available = underlyingHasGlobalIpv6(),
                 // vkturn candidates are appended beyond the regular window, so
                 // they need their own attempt budget on top of the default.
                 maxTotalAttempts = ConnectPlan.DefaultMaxTotalAttempts +

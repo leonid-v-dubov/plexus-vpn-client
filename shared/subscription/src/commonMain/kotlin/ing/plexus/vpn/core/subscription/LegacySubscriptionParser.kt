@@ -347,6 +347,7 @@ object LegacySubscriptionParser {
         when (routeHint?.lowercase()) {
             "reality" -> return EndpointRouteClass.Direct
             "reality-ru" -> return EndpointRouteClass.Direct
+            "reality-v6" -> return EndpointRouteClass.Direct
             "xhttp" -> return EndpointRouteClass.XhttpFallback
             "ru-exit" -> return EndpointRouteClass.MskRelay
         }

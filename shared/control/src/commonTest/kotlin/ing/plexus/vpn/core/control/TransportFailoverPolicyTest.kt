@@ -90,6 +90,21 @@ class TransportFailoverPolicyTest {
     }
 
     @Test
+    fun v6DirectEntryDoesNotBecomeASeparateLogicalRow() {
+        val direct = endpoint("direct", "Finland", TransportProtocol.VlessReality, EndpointRouteClass.Direct)
+        val v6 = endpoint("direct-v6", "Finland", TransportProtocol.VlessReality, EndpointRouteClass.Direct)
+        val relay = endpoint("relay", "Finland", TransportProtocol.VlessReality, EndpointRouteClass.MskRelay)
+
+        val visible = TransportFailoverPolicy.visibleEndpoints(
+            endpoints = listOf(direct, v6, relay),
+            activeEndpointId = null,
+        )
+
+        assertEquals(listOf(direct.id), visible.map { it.id },
+            "the UI ping path probes one representative of the logical exit, not every address-family variant")
+    }
+
+    @Test
     fun activeReserveRepresentsTheSameSingleLogicalRow() {
         val direct = endpoint("direct", "Finland", TransportProtocol.VlessReality, EndpointRouteClass.Direct)
         val reserve = endpoint("reserve", "Finland", TransportProtocol.VlessXhttp, EndpointRouteClass.XhttpFallback)
