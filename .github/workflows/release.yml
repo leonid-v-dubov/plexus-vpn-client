@@ -24,6 +24,7 @@ name: release
 
 on:
   workflow_dispatch:
+  pull_request:  # TEMPORARY — CI verification of the new workflow, removed before merge
 
 permissions:
   contents: read
