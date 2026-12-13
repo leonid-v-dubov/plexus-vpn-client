@@ -69,6 +69,61 @@ class AppUpdateManifestParserTest {
         assertNull(AppUpdateManifestParser.parse(body))
     }
 
+    @Test
+    fun absentSignatureBlockLeavesSignatureNull() {
+        val manifest = AppUpdateManifestParser.parse(validManifest)
+
+        assertNotNull(manifest)
+        assertNull(manifest.signature)
+    }
+
+    @Test
+    fun parsesWellShapedSignatureBlock() {
+        val manifest = AppUpdateManifestParser.parse(
+            signedManifest("""{"alg":"ECDSA_P256_SHA256","kid":"200D5DB5C4C2658D","value":"$validSignatureValue"}"""),
+        )
+
+        assertNotNull(manifest)
+        val signature = manifest.signature
+        assertNotNull(signature)
+        assertEquals("ECDSA_P256_SHA256", signature.alg)
+        // key ids normalize to lowercase so verification lookup is case-insensitive
+        assertEquals("200d5db5c4c2658d", signature.kid)
+        assertEquals(validSignatureValue, signature.value)
+    }
+
+    @Test
+    fun unknownSignatureAlgorithmInvalidatesTheWholeDocument() {
+        val body = signedManifest("""{"alg":"RSA","kid":"200d5db5c4c2658d","value":"$validSignatureValue"}""")
+
+        // a host serving a broken signature is indistinguishable from a
+        // stripped-down attack — the document must not degrade to unsigned
+        assertNull(AppUpdateManifestParser.parse(body))
+    }
+
+    @Test
+    fun malformedKeyIdInvalidatesTheWholeDocument() {
+        val body = signedManifest("""{"alg":"ECDSA_P256_SHA256","kid":"xyz","value":"$validSignatureValue"}""")
+
+        assertNull(AppUpdateManifestParser.parse(body))
+    }
+
+    @Test
+    fun malformedSignatureValueInvalidatesTheWholeDocument() {
+        val body = signedManifest("""{"alg":"ECDSA_P256_SHA256","kid":"200d5db5c4c2658d","value":"not!base64!"}""")
+
+        assertNull(AppUpdateManifestParser.parse(body))
+    }
+
+    private fun signedManifest(signatureJson: String): String =
+        validManifest.replace(
+            """"versionCode": 5""",
+            """"versionCode": 5, "signature": $signatureJson""",
+        )
+
+    private val validSignatureValue =
+        "MEYCIQDk5ztIQ1CUUBBFFA3Y015K/1/BrqehM45PgXQ4A1vxRwIhAO+auwGvymTvP6+95Bz026TCoBJh7tuZaIY3Rvzow1eb"
+
     private val validManifest = """
         {
           "version": "0.3.1",
