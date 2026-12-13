@@ -29,7 +29,7 @@ class AndroidXrayTransportEngine(context: Context) : TransportEngine {
             }
             LibXray.registerDialerController(controller)
             LibXray.registerProcessFinder(connectionOwnerFinder, Build.VERSION.SDK_INT.toLong())
-            LibXray.setDNS(controller, "1.1.1.1:53")
+            LibXray.setDNS(controller, (request.bootstrapDnsServer ?: DefaultBootstrapDns) + ":53")
             val payload = """{"xrayJson":${JSONObject.quote(request.engineConfigJson)}}"""
             val response = invoke("runXray", payload)
             if (!response.optBoolean("success")) {
@@ -55,6 +55,10 @@ class AndroidXrayTransportEngine(context: Context) : TransportEngine {
         }.getOrNull()
         if (state == false) running = false
         return state ?: running
+    }
+
+    private companion object {
+        const val DefaultBootstrapDns = "1.1.1.1"
     }
 
     private fun stopLocked() {
