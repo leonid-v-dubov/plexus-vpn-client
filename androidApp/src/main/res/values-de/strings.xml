@@ -188,6 +188,8 @@
         <item quantity="one">%1$d App nutzt das VPN</item>
         <item quantity="other">%1$d Apps nutzen das VPN</item>
     </plurals>
+    <string name="notification_blackhole_title">Verkehr zum Schutz zurückgehalten</string>
+    <string name="notification_blackhole_text">Der Tunnel ist ausgefallen und wird neu aufgebaut; der Kill-Switch blockiert allen Verkehr, damit nichts ungeschützt von diesem Gerät abgeht.</string>
     <string name="kill_switch_title">Kill Switch</string>
     <string name="enable_kill_switch">Kill Switch aktivieren</string>
     <string name="kill_switch_description">Wenn der Tunnel nach dem Aufbau seiner Schnittstelle ausfällt, hält Plexus die Schnittstelle als schwarzes Loch offen, statt normalen Verkehr still wieder zuzulassen. Das schützt nicht, wenn Android den App-Prozess beendet.</string>

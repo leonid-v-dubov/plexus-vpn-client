@@ -33,7 +33,7 @@ class VpnSettingsStore(context: Context) {
         dnsFilterAdsTrackersEnabled = dnsFilterAdsTrackersEnabled(),
         dnsFilterThreatsEnabled = dnsFilterThreatsEnabled(),
         dnsFilterAllowlist = dnsFilterAllowlist(),
-        killSwitchEnabled = preferences.getBoolean(KeyKillSwitchEnabled, false),
+        killSwitchEnabled = preferences.getBoolean(KeyKillSwitchEnabled, true),
         nightSaverEnabled = preferences.getBoolean(KeyNightSaverEnabled, false),
         nightSaverStartMinute = preferences.getInt(KeyNightSaverStartMinute, 0),
         nightSaverEndMinute = preferences.getInt(KeyNightSaverEndMinute, 6 * 60),
@@ -308,7 +308,7 @@ class VpnSettingsStore(context: Context) {
         preferences.edit().putBoolean(KeyKillSwitchEnabled, enabled).apply()
     }
 
-    fun killSwitchEnabled(): Boolean = preferences.getBoolean(KeyKillSwitchEnabled, false)
+    fun killSwitchEnabled(): Boolean = preferences.getBoolean(KeyKillSwitchEnabled, true)
 
     /** Last lockdown state observed by the running VPN service. The system only
      *  answers isLockdownEnabled() on a live service instance, so the UI falls

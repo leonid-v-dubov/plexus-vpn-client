@@ -21,6 +21,20 @@ class VpnSettingsStoreTest {
     }
 
     @Test
+    fun `kill switch defaults on for never-toggled installs`() {
+        assertTrue(store.killSwitchEnabled())
+    }
+
+    @Test
+    fun `kill switch explicit choice survives the default flip`() {
+        store.setKillSwitchEnabled(false)
+        assertFalse(store.killSwitchEnabled())
+
+        store.setKillSwitchEnabled(true)
+        assertTrue(store.killSwitchEnabled())
+    }
+
+    @Test
     fun `desired connected defaults to explicit off`() {
         assertFalse(store.vpnDesiredConnected())
         assertEquals(0L, store.vpnDesiredConnectedAt())
