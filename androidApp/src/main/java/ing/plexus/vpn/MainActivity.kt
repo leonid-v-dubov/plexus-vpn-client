@@ -210,12 +210,12 @@ class MainActivity : ComponentActivity() {
     private var settingsState by mutableStateOf(VpnSettingsUiState())
     private var batteryOptimizationExempt by mutableStateOf<Boolean?>(null)
     private var feedbackState by mutableStateOf(FeedbackUiState())
-    private var domainBypassSaving by mutableStateOf(false)
     private var domainBypassSaveError by mutableStateOf(false)
     private var dnsFilterAllowlistSaving by mutableStateOf(false)
     private var dnsFilterAllowlistSaveError by mutableStateOf(false)
     private var splitTunnelSyncBusy by mutableStateOf(false)
     private var splitTunnelSyncError by mutableStateOf(false)
+    private var splitTunnelDraft by mutableStateOf<SplitTunnelDraft?>(null)
     private var splitTunnelConflictState by mutableStateOf<VpnAuthClient.SplitTunnelAccountState?>(null)
     private var splitTunnelUploadJob: kotlinx.coroutines.Job? = null
     private var showVpnDisclosure by mutableStateOf(false)
@@ -441,6 +441,13 @@ class MainActivity : ComponentActivity() {
                     delay(30_000L)
                 }
             }
+            // Staged contour edits apply on every exit path (back, page
+            // switch, settings close): routing never lags what the user saw.
+            LaunchedEffect(settingsVisible, settingsPage) {
+                if (!settingsVisible || settingsPage != SettingsPage.SplitTunneling) {
+                    applySplitTunnelDraft()
+                }
+            }
             val connectGlyph = painterResource(R.drawable.ic_connect_tunnel)
             val finland = stringResource(R.string.endpoint_finland)
             val moscow = stringResource(R.string.endpoint_moscow)
@@ -622,15 +629,15 @@ class MainActivity : ComponentActivity() {
             } else {
                 stringResource(R.string.country_preset_unsupported, detectedCountryName)
             }
-            val domainBypassAtomsNow = effectiveSplitTunnelDomains()
-            val domainBypassAtomsDisplay = domainBypassAtomsNow.map(::displayableBypassAtom)
-            val includeDomainAtomsDisplay = settingsState.splitTunnelIncludeDomainAtoms.orEmpty().map(::displayableBypassAtom)
-            val domainPresetAtomsNow = domainPresetAtoms(detectedNetworkCountry)
-            val manualDomainBypassAtomsNow = settingsState.splitTunnelExcludeDomainAtoms ?: manualDomainBypassAtoms()
-            val domainPresetMatchesNow = manualDomainBypassAtomsNow == null ||
-                bypassAtomSet(manualDomainBypassAtomsNow) == bypassAtomSet(domainPresetAtomsNow)
-            val domainPresetCheckedNow = settingsState.domainBypassEnabled && domainPresetMatchesNow
-            val domainPresetOverwriteNeededNow = manualDomainBypassAtomsNow != null && !domainPresetMatchesNow
+            val splitDraftNow = splitTunnelDraft
+            val excludeAtomsRaw = when {
+                splitDraftNow?.excludeDomainAtoms != null -> splitDraftNow.excludeDomainAtoms
+                else -> effectiveSplitTunnelDomains(SplitTunnelMode.Exclude)
+            }
+            val domainBypassAtomsDisplay = excludeAtomsRaw.orEmpty().map(::displayableBypassAtom)
+            val includeDomainAtomsDisplay = (
+                splitDraftNow?.includeDomainAtoms ?: settingsState.splitTunnelIncludeDomainAtoms
+                ).orEmpty().map(::displayableBypassAtom)
             val nightSaverHomeSummary = stringResource(
                 R.string.night_saver_home_summary,
                 formatClockMinute(settingsState.nightSaverStartMinute),
@@ -680,6 +687,29 @@ class MainActivity : ComponentActivity() {
                 splitTunnelSyncTitle = stringResource(R.string.split_tunnel_sync_title),
                 splitTunnelSyncDescription = stringResource(R.string.split_tunnel_sync_description),
                 splitTunnelSyncError = stringResource(R.string.split_tunnel_sync_error),
+                splitTunnelSyncOn = stringResource(R.string.split_tunnel_sync_on),
+                splitTunnelSyncOff = stringResource(R.string.split_tunnel_sync_off),
+                splitTunnelTabApps = stringResource(R.string.split_tunnel_tab_apps),
+                splitTunnelTabDomains = stringResource(R.string.split_tunnel_tab_domains),
+                splitTunnelAppsContourTitle = stringResource(R.string.split_tunnel_apps_contour_title),
+                splitTunnelAppsContourSubtitle = stringResource(R.string.split_tunnel_apps_contour_subtitle),
+                splitTunnelDomainsContourTitle = stringResource(R.string.split_tunnel_domains_contour_title),
+                splitTunnelDomainsContourSubtitle = stringResource(R.string.split_tunnel_domains_contour_subtitle),
+                splitTunnelModeAppsExcludeDescription = stringResource(R.string.split_tunnel_mode_apps_exclude_description),
+                splitTunnelModeAppsIncludeDescription = stringResource(R.string.split_tunnel_mode_apps_include_description),
+                splitTunnelModeDomainsExcludeDescription = stringResource(R.string.split_tunnel_mode_domains_exclude_description),
+                splitTunnelModeDomainsIncludeDescription = stringResource(R.string.split_tunnel_mode_domains_include_description),
+                splitTunnelAppsBypassCount = stringResource(R.string.split_tunnel_apps_bypass_count),
+                splitTunnelAppsThroughCount = stringResource(R.string.split_tunnel_apps_through_count),
+                splitTunnelDomainsCount = stringResource(R.string.split_tunnel_domains_count),
+                splitTunnelAddDomainHint = stringResource(R.string.split_tunnel_add_domain_hint),
+                splitTunnelAddDomainButton = stringResource(R.string.split_tunnel_add_domain_button),
+                splitTunnelDomainsEmpty = stringResource(R.string.split_tunnel_domains_empty),
+                splitTunnelBulkEdit = stringResource(R.string.split_tunnel_bulk_edit),
+                splitTunnelSystemRules = stringResource(R.string.split_tunnel_system_rules),
+                splitTunnelSystemRulesBody = stringResource(R.string.split_tunnel_system_rules_body),
+                splitTunnelApplyBanner = stringResource(R.string.split_tunnel_apply_banner),
+                splitTunnelApplyAction = stringResource(R.string.split_tunnel_apply_action),
                 countryPresetTitle = stringResource(R.string.country_preset_title),
                 countryPresetCurrent = countryPresetStatusLine,
                 countryPresetDescription = stringResource(R.string.country_preset_description),
@@ -993,17 +1023,28 @@ class MainActivity : ComponentActivity() {
                             batteryOptimizationExempt = batteryOptimizationExempt,
                             splitTunnelSyncBusy = splitTunnelSyncBusy,
                             splitTunnelSyncError = splitTunnelSyncError,
+                            splitTunnelAppsEnabled = splitDraftNow?.appsEnabled ?: settingsState.splitTunnelAppsEnabled,
+                            splitTunnelAppsMode = splitDraftNow?.appsMode ?: settingsState.splitTunnelAppsMode,
+                            splitTunnelDomainsEnabled = splitDraftNow?.domainsEnabled ?: settingsState.splitTunnelDomainsEnabled,
+                            splitTunnelDomainsMode = splitDraftNow?.domainsMode ?: settingsState.splitTunnelDomainsMode,
+                            splitTunnelExclusions = splitDraftNow?.exclusions ?: settingsState.splitTunnelExclusions,
+                            splitTunnelInclusions = splitDraftNow?.inclusions ?: settingsState.splitTunnelInclusions,
+                            countryPresetEnabled = splitDraftNow?.countryPresetEnabled ?: settingsState.countryPresetEnabled,
+                            domainBypassEnabled = splitDraftNow?.domainBypassEnabled ?: settingsState.domainBypassEnabled,
+                            splitTunnelApplyPending = splitTunnelApplyPendingNow(),
                         ),
                         capabilities = AndroidCapabilityMatrix.capabilities,
                         onBack = { settingsVisible = false },
                         onThemeModeChange = ::setThemeMode,
                         onLanguageChange = ::setLanguage,
-                        onSplitTunnelEnabledChange = ::setSplitTunnelEnabled,
-                        onSplitTunnelModeChange = ::setSplitTunnelMode,
-                        onSplitTunnelAppToggle = ::setSplitTunnelAppToggle,
+                        onSplitTunnelAppsEnabledChange = ::draftSetAppsEnabled,
+                        onSplitTunnelAppsModeChange = ::draftSetAppsMode,
+                        onSplitTunnelDomainsEnabledChange = ::draftSetDomainsEnabled,
+                        onSplitTunnelDomainsModeChange = ::draftSetDomainsMode,
+                        onSplitTunnelAppToggle = ::draftToggleApp,
                         onSplitTunnelSyncEnabledChange = ::setSplitTunnelSyncEnabled,
-                        onCountryPresetChange = ::setCountryPresetEnabled,
-                        onDomainBypassChange = ::setDomainBypassEnabled,
+                        onCountryPresetChange = ::draftSetCountryPreset,
+                        onDomainBypassChange = ::draftSetDomainBypass,
                         onDnsFilterEnabledChange = ::setDnsFilterEnabled,
                         onDnsFilterAdsTrackersEnabledChange = ::setDnsFilterAdsTrackersEnabled,
                         onDnsFilterThreatsEnabledChange = ::setDnsFilterThreatsEnabled,
@@ -1013,13 +1054,11 @@ class MainActivity : ComponentActivity() {
                         countryPresetAvailable = countryPresetAvailableNow,
                         domainBypassAtoms = domainBypassAtomsDisplay,
                         includeDomainAtoms = includeDomainAtomsDisplay,
-                        domainBypassEditable = true,
-                        domainBypassSaving = domainBypassSaving,
                         domainBypassSaveError = domainBypassSaveError,
-                        domainPresetChecked = domainPresetCheckedNow,
-                        domainPresetOverwriteNeeded = domainPresetOverwriteNeededNow,
-                        onSplitTunnelDomainSave = ::saveSplitTunnelDomainRules,
-                        onDomainPresetOverwrite = ::enableDomainPresetWithOverwrite,
+                        onSplitTunnelDomainAdd = ::draftAddDomainAtom,
+                        onSplitTunnelDomainRemove = ::draftRemoveDomainAtom,
+                        onSplitTunnelDomainSave = ::draftSaveDomainRules,
+                        onSplitTunnelApply = ::applySplitTunnelDraft,
                         onKillSwitchEnabledChange = ::setKillSwitchEnabled,
                         onOpenSystemVpnSettings = ::openSystemVpnSettings,
                         onBatteryOptimizationAction = ::openBatteryOptimizationSettings,
@@ -2035,25 +2074,13 @@ class MainActivity : ComponentActivity() {
         recreate()
     }
 
-    private fun setSplitTunnelEnabled(enabled: Boolean) {
-        if (enabled && settingsState.splitTunnelMode == SplitTunnelMode.Include && !inclusionConfigurationValid()) {
-            Toast.makeText(this, R.string.split_tunnel_include_required, Toast.LENGTH_LONG).show()
-            return
-        }
-        settingsStore.setSplitTunnelEnabled(enabled)
-        settingsState = settingsState.copy(splitTunnelEnabled = enabled)
-    }
 
-    private fun inclusionConfigurationValid(
-        includeDomains: List<String>? = settingsState.splitTunnelIncludeDomainAtoms,
-        includeApps: Set<String> = settingsState.splitTunnelInclusions,
-    ): Boolean = !includeDomains.isNullOrEmpty() || includeApps.isNotEmpty()
 
     /** The local mirror is the routing authority on this device. Account sync
      * only reconciles into/out of it; the tunnel never branches on subscription
      * metadata directly. Null exclusion atoms mean the legacy server/catalog
      * behavior still applies for installations that never edited the list. */
-    private fun effectiveSplitTunnelDomains(mode: SplitTunnelMode = settingsState.splitTunnelMode): List<String> {
+    private fun effectiveSplitTunnelDomains(mode: SplitTunnelMode = settingsState.splitTunnelDomainsMode): List<String> {
         if (mode == SplitTunnelMode.Include) return settingsState.splitTunnelIncludeDomainAtoms.orEmpty()
         settingsState.splitTunnelExcludeDomainAtoms?.let { return it }
         val current = subscription
@@ -2065,27 +2092,250 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    /** Presentation-only rendering of a bypass atom: bare atoms gain the
+     * wildcard prefix users recognize from other software, punycode segments
+     * decode to their unicode zone. The tunnel compiler keeps consuming the
+     * untouched atoms — this transform exists exclusively for the rules dialog. */
+    private fun displayableBypassAtom(atom: String): String {
+        if (atom.contains(":")) {
+            return atom // domain:/geoip:-prefixed atoms are already explicit notation
+        }
+        val decoded = runCatching { java.net.IDN.toUnicode(atom) }.getOrDefault(atom)
+        return "*.$decoded"
+    }
+
+    /** Inverse of [displayableBypassAtom] for edit callbacks: the inline list
+     * renders decorated atoms, removals must strip the wildcard prefix and
+     * re-encode unicode zones to the stored punycode form. */
+    private fun rawBypassAtom(display: String): String {
+        if (display.contains(":")) return display
+        val bare = display.removePrefix("*.")
+        return runCatching { java.net.IDN.toASCII(bare) }.getOrDefault(bare)
+    }
+
     private fun localSplitTunnelState(): SplitTunnelV3 = SplitTunnelV3(
         version = 1,
-        mode = settingsStore.splitTunnelMode(),
+        // The legacy account-wide mode mirrors the domains contour: pre-split
+        // clients cannot express per-entity modes at all, and the domain side
+        // carries the anti-blocking behavior their safety depends on.
+        mode = settingsStore.splitTunnelDomainsMode(),
         updatedAtEpochMs = settingsStore.splitTunnelLocalUpdatedAt(),
         excludeDomains = settingsStore.splitTunnelExcludeDomainAtoms(),
         includeDomains = settingsStore.splitTunnelIncludeDomainAtoms(),
         excludeApps = settingsStore.splitTunnelExclusions().sorted(),
         includeApps = settingsStore.splitTunnelInclusions().sorted(),
+        appMode = settingsStore.splitTunnelAppsMode(),
+        domainMode = settingsStore.splitTunnelDomainsMode(),
     )
 
     private fun sameSplitTunnelContent(first: SplitTunnelV3, second: SplitTunnelV3): Boolean =
         first.mode == second.mode &&
+            first.effectiveAppMode == second.effectiveAppMode &&
+            first.effectiveDomainMode == second.effectiveDomainMode &&
             first.excludeDomains == second.excludeDomains &&
             first.includeDomains == second.includeDomains &&
             first.excludeApps.toSet() == second.excludeApps.toSet() &&
             first.includeApps.toSet() == second.includeApps.toSet()
 
+    /** Staged contour configuration of the redesigned split tunneling screen.
+     * Edits never write the routing authority (the prefs store) directly:
+     * they accumulate here so a multi-tap editing session restarts the tunnel
+     * once, when the user confirms with the apply banner or leaves the
+     * screen. A null draft means no staged session. */
+    data class SplitTunnelDraft(
+        val appsEnabled: Boolean,
+        val appsMode: SplitTunnelMode,
+        val domainsEnabled: Boolean,
+        val domainsMode: SplitTunnelMode,
+        val exclusions: Set<String>,
+        val inclusions: Set<String>,
+        val excludeDomainAtoms: List<String>?,
+        val includeDomainAtoms: List<String>?,
+        val countryPresetEnabled: Boolean,
+        val domainBypassEnabled: Boolean,
+    )
+
+    private fun splitTunnelSnapshot() = SplitTunnelDraft(
+        appsEnabled = settingsStore.splitTunnelAppsEnabled(),
+        appsMode = settingsStore.splitTunnelAppsMode(),
+        domainsEnabled = settingsStore.splitTunnelDomainsEnabled(),
+        domainsMode = settingsStore.splitTunnelDomainsMode(),
+        exclusions = settingsStore.splitTunnelExclusions(),
+        inclusions = settingsStore.splitTunnelInclusions(),
+        excludeDomainAtoms = settingsStore.splitTunnelExcludeDomainAtoms(),
+        includeDomainAtoms = settingsStore.splitTunnelIncludeDomainAtoms(),
+        countryPresetEnabled = settingsStore.countryPresetEnabled(),
+        domainBypassEnabled = settingsStore.domainBypassEnabled(),
+    )
+
+    private fun splitTunnelEditing(): SplitTunnelDraft = splitTunnelDraft ?: splitTunnelSnapshot()
+
+    private fun updateSplitTunnelDraft(transform: (SplitTunnelDraft) -> SplitTunnelDraft) {
+        splitTunnelDraft = transform(splitTunnelEditing())
+    }
+
+    private fun splitTunnelApplyPendingNow(): Boolean =
+        splitTunnelDraft != null && splitTunnelDraft != splitTunnelSnapshot()
+
+    /** The staged write: one transactional store update, so the service's
+     * debounced rebuild restarts the tunnel exactly once per apply. Sync
+     * uploads ride the usual trailing debounce afterwards. */
+    private fun applySplitTunnelDraft() {
+        val draft = splitTunnelDraft ?: return
+        val appsInvalid = draft.appsEnabled &&
+            draft.appsMode == SplitTunnelMode.Include && draft.inclusions.isEmpty()
+        val domainsInvalid = draft.domainsEnabled &&
+            draft.domainsMode == SplitTunnelMode.Include && draft.includeDomainAtoms.orEmpty().isEmpty()
+        if (draft != splitTunnelSnapshot() && (appsInvalid || domainsInvalid)) {
+            Toast.makeText(this, R.string.split_tunnel_include_required, Toast.LENGTH_LONG).show()
+            return
+        }
+        if (draft != splitTunnelSnapshot()) {
+            settingsStore.writeSplitTunnelContourState(
+                appsEnabled = draft.appsEnabled,
+                appsMode = draft.appsMode,
+                domainsEnabled = draft.domainsEnabled,
+                domainsMode = draft.domainsMode,
+                exclusions = draft.exclusions,
+                inclusions = draft.inclusions,
+                excludeDomainAtoms = draft.excludeDomainAtoms,
+                includeDomainAtoms = draft.includeDomainAtoms,
+                countryPresetEnabled = draft.countryPresetEnabled,
+                domainBypassEnabled = draft.domainBypassEnabled,
+            )
+        }
+        splitTunnelDraft = null
+        refreshSplitTunnelSettingsState()
+        scheduleSplitTunnelUpload()
+    }
+
+    // ---- Split tunneling draft mutations (redesigned contour screen) ----
+
+    private fun draftSetAppsEnabled(enabled: Boolean) =
+        updateSplitTunnelDraft { it.copy(appsEnabled = enabled) }
+
+    private fun draftSetDomainsEnabled(enabled: Boolean) =
+        updateSplitTunnelDraft { it.copy(domainsEnabled = enabled) }
+
+    private fun draftSetAppsMode(mode: SplitTunnelMode) =
+        updateSplitTunnelDraft { it.copy(appsMode = mode) }
+
+    private fun draftSetDomainsMode(mode: SplitTunnelMode) =
+        updateSplitTunnelDraft { it.copy(domainsMode = mode) }
+
+    private fun draftToggleApp(mode: SplitTunnelMode, packageName: String, selected: Boolean) =
+        updateSplitTunnelDraft { draft ->
+            when (mode) {
+                SplitTunnelMode.Exclude -> draft.copy(
+                    exclusions = if (selected) draft.exclusions + packageName else draft.exclusions - packageName,
+                )
+                SplitTunnelMode.Include -> draft.copy(
+                    inclusions = if (selected) draft.inclusions + packageName else draft.inclusions - packageName,
+                )
+            }
+        }
+
+    /** The apps preset unions its catalog packages into the draft exclusions
+     * exactly like the legacy immediate write did; unchecking subtracts them
+     * again, and a hand-toggled overlap stays wherever the user put it. */
+    private fun draftSetCountryPreset(enabled: Boolean) {
+        val packages = CountryBypassPresets.catalogFor(networkCountryIso).orEmpty()
+        updateSplitTunnelDraft { draft ->
+            draft.copy(
+                countryPresetEnabled = enabled,
+                appsEnabled = enabled || draft.appsEnabled,
+                exclusions = if (enabled) draft.exclusions + packages else draft.exclusions - packages,
+            )
+        }
+    }
+
+    /** The domains preset is subtractive over the effective list: checking
+     * unions the region catalog into the manual atoms (materializing a
+     * catalog-only null list first), unchecking subtracts the catalog again.
+     * Nothing silently disappears either direction because the user sees the
+     * materialized rows in the inline list. */
+    /** The domain preset is a pure gate over automatic catalog atoms — never
+     * an import. Flipping it rewrites nothing: while the manual list stays
+     * null the effective set simply gains or loses the catalog contribution,
+     * and a materialized manual list already overrides the catalog either
+     * way. List edits materialize through the add/remove paths instead. */
+    private fun draftSetDomainBypass(enabled: Boolean) {
+        updateSplitTunnelDraft { draft -> draft.copy(domainBypassEnabled = enabled) }
+    }
+
+    private val splitTunnelAtomPattern = Regex("(domain:|geosite:|geoip:|full:|keyword:)?[a-z0-9*_.-]+")
+
+    private fun validSplitTunnelAtoms(atoms: List<String>): Boolean =
+        atoms.size <= 100 && atoms.all { it.length <= 120 && splitTunnelAtomPattern.matches(it) }
+
+    /** Bulk paste editor save — the window the owner asked to keep alongside
+     * the inline list. Validates exactly like the legacy save did; the atoms
+     * land in the draft and apply with everything else. */
+    private fun draftSaveDomainRules(mode: SplitTunnelMode, raw: String): Boolean {
+        val atoms = normalizeBypassInput(raw)
+        if (!validSplitTunnelAtoms(atoms)) {
+            domainBypassSaveError = true
+            return false
+        }
+        domainBypassSaveError = false
+        updateSplitTunnelDraft { draft ->
+            if (mode == SplitTunnelMode.Include) {
+                draft.copy(includeDomainAtoms = atoms)
+            } else {
+                draft.copy(excludeDomainAtoms = atoms)
+            }
+        }
+        return true
+    }
+
+    /** Inline single-atom add of the redesigned domain list. The first manual
+     * edit on a catalog-only (null) exclusion list materializes the catalog
+     * into the manual atoms so adding one row never silently drops the
+     * region's anti-blocking bypass. */
+    private fun draftAddDomainAtom(raw: String): Boolean {
+        val atoms = normalizeBypassInput(raw)
+        if (atoms.size != 1 || !validSplitTunnelAtoms(atoms)) {
+            domainBypassSaveError = true
+            return false
+        }
+        val atom = atoms.first()
+        domainBypassSaveError = false
+        updateSplitTunnelDraft { draft ->
+            if (draft.domainsMode == SplitTunnelMode.Include) {
+                val current = draft.includeDomainAtoms.orEmpty()
+                if (atom in current) draft else draft.copy(includeDomainAtoms = listOf(atom) + current)
+            } else {
+                val current = draft.excludeDomainAtoms ?: effectiveSplitTunnelDomains(SplitTunnelMode.Exclude)
+                if (atom in current) {
+                    draft.copy(excludeDomainAtoms = current)
+                } else {
+                    draft.copy(excludeDomainAtoms = listOf(atom) + current)
+                }
+            }
+        }
+        return true
+    }
+
+    private fun draftRemoveDomainAtom(displayAtom: String) {
+        val atom = rawBypassAtom(displayAtom)
+        updateSplitTunnelDraft { draft ->
+            if (draft.domainsMode == SplitTunnelMode.Include) {
+                draft.copy(includeDomainAtoms = draft.includeDomainAtoms.orEmpty() - atom)
+            } else {
+                val current = draft.excludeDomainAtoms ?: effectiveSplitTunnelDomains(SplitTunnelMode.Exclude)
+                draft.copy(excludeDomainAtoms = current - atom)
+            }
+        }
+    }
+
     private fun refreshSplitTunnelSettingsState() {
         settingsState = settingsState.copy(
             splitTunnelEnabled = settingsStore.splitTunnelEnabled(),
             splitTunnelMode = settingsStore.splitTunnelMode(),
+            splitTunnelAppsEnabled = settingsStore.splitTunnelAppsEnabled(),
+            splitTunnelAppsMode = settingsStore.splitTunnelAppsMode(),
+            splitTunnelDomainsEnabled = settingsStore.splitTunnelDomainsEnabled(),
+            splitTunnelDomainsMode = settingsStore.splitTunnelDomainsMode(),
             splitTunnelExclusions = settingsStore.splitTunnelExclusions(),
             splitTunnelInclusions = settingsStore.splitTunnelInclusions(),
             splitTunnelExcludeDomainAtoms = settingsStore.splitTunnelExcludeDomainAtoms(),
@@ -2095,11 +2345,26 @@ class MainActivity : ComponentActivity() {
         updatePendingSplitTunnelRoute()
     }
 
+    /** The xray compiler input of the domains contour. The compiler still
+     * takes a single mode: exclusion atoms compile direction overrides,
+     * inclusion mode adds the terminal direct catch-all. A disabled contour
+     * compiles no domain rules at all, and inclusion with an empty list can
+     * never compile either — the catch-all would turn the whole tunnel into
+     * a pass-through, so the contour degrades to no rules instead. */
+    private fun splitTunnelDomainCompileInput(): Pair<List<String>, SplitTunnelMode> {
+        val domainsEnabled = settingsState.splitTunnelDomainsEnabled
+        val domainsMode = settingsState.splitTunnelDomainsMode
+        val atoms = if (domainsEnabled) effectiveSplitTunnelDomains(domainsMode) else emptyList()
+        val noOp = !domainsEnabled || (domainsMode == SplitTunnelMode.Include && atoms.isEmpty())
+        return (if (noOp) emptyList() else atoms) to (if (noOp) SplitTunnelMode.Exclude else domainsMode)
+    }
+
     private fun updatePendingSplitTunnelRoute() {
         val current = TunnelRuntime.pendingStart ?: TunnelRuntime.activeStart ?: return
+        val (atoms, mode) = splitTunnelDomainCompileInput()
         TunnelRuntime.pendingStart = current.copy(
-            bypassDomains = effectiveSplitTunnelDomains(),
-            splitTunnelMode = settingsState.splitTunnelMode,
+            bypassDomains = atoms,
+            splitTunnelMode = mode,
         )
     }
 
@@ -2111,62 +2376,8 @@ class MainActivity : ComponentActivity() {
             settingsStore.splitTunnelExcludeDomainAtoms() != null ||
             settingsStore.splitTunnelIncludeDomainAtoms() != null
 
-    private fun setSplitTunnelMode(mode: SplitTunnelMode) {
-        if (mode == settingsState.splitTunnelMode) return
-        if (mode == SplitTunnelMode.Include && !inclusionConfigurationValid()) {
-            Toast.makeText(this, R.string.split_tunnel_include_required, Toast.LENGTH_LONG).show()
-            return
-        }
-        settingsStore.setSplitTunnelMode(mode)
-        refreshSplitTunnelSettingsState()
-        scheduleSplitTunnelUpload()
-    }
 
-    private fun saveSplitTunnelDomainRules(mode: SplitTunnelMode, raw: String): Boolean {
-        if (domainBypassSaving) return false
-        val atoms = normalizeBypassInput(raw)
-        val atomPattern = Regex("(domain:|geosite:|geoip:|full:|keyword:)?[a-z0-9*_.-]+")
-        if (atoms.size > 100 || atoms.any { it.length > 120 || !atomPattern.matches(it) }) {
-            domainBypassSaveError = true
-            return false
-        }
-        if (mode == SplitTunnelMode.Include && atoms.isEmpty() && settingsState.splitTunnelInclusions.isEmpty() &&
-            settingsState.splitTunnelMode == SplitTunnelMode.Include
-        ) {
-            Toast.makeText(this, R.string.split_tunnel_include_required, Toast.LENGTH_LONG).show()
-            return false
-        }
-        if (mode == SplitTunnelMode.Include) {
-            settingsStore.setSplitTunnelIncludeDomainAtoms(atoms)
-        } else {
-            settingsStore.setSplitTunnelExcludeDomainAtoms(atoms)
-        }
-        domainBypassSaveError = false
-        Toast.makeText(this, R.string.country_preset_save_success, Toast.LENGTH_SHORT).show()
-        refreshSplitTunnelSettingsState()
-        scheduleSplitTunnelUpload()
-        return true
-    }
 
-    private fun setSplitTunnelAppIncluded(packageName: String, included: Boolean) {
-        if (!included && settingsState.splitTunnelMode == SplitTunnelMode.Include &&
-            settingsState.splitTunnelInclusions.size == 1 && packageName in settingsState.splitTunnelInclusions &&
-            settingsState.splitTunnelIncludeDomainAtoms.isNullOrEmpty()
-        ) {
-            Toast.makeText(this, R.string.split_tunnel_include_required, Toast.LENGTH_LONG).show()
-            return
-        }
-        settingsStore.setSplitTunnelIncluded(packageName, included)
-        settingsState = settingsState.copy(
-            splitTunnelInclusions = if (included) {
-                settingsState.splitTunnelInclusions + packageName
-            } else {
-                settingsState.splitTunnelInclusions - packageName
-            },
-        )
-        updatePendingSplitTunnelRoute()
-        scheduleSplitTunnelUpload()
-    }
 
     /** User edits upload in a trailing debounce: app-picker multi-select must
      * not turn into one whole-state write per tap. */
@@ -2200,6 +2411,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun applyRemoteSplitTunnelState(remote: VpnAuthClient.SplitTunnelAccountState) {
+        splitTunnelDraft = null
         settingsStore.applySyncedSplitTunnelState(remote.asV3(), syncEnabled = remote.syncEnabled)
         splitTunnelSyncError = false
         refreshSplitTunnelSettingsState()
@@ -2295,24 +2507,11 @@ class MainActivity : ComponentActivity() {
     /** Atoms of the domain preset for the detected network country. The v2
      * subscription catalog wins because the server owns catalog growth; the
      * bundled copy remains the pre-v2 fallback. */
-    private fun domainPresetAtoms(countryIso: String?): List<String> {
-        val fromSubscription = subscription?.bypassV2?.countryAtoms?.get(countryIso)
-        if (!fromSubscription.isNullOrEmpty()) return fromSubscription
-        return CountryBypassPresets.domainCatalogFor(countryIso)?.toList().orEmpty()
-    }
 
     /** The server-owned manual bypass state, or null when the peer still rides
      * the automatic/default catalog. Pre-v2 subscriptions cannot represent a
      * deliberately cleared list distinctly, so an empty legacy list stays
      * non-manual here exactly as the legacy resolver treats it. */
-    private fun manualDomainBypassAtoms(): List<String>? {
-        val current = subscription ?: return null
-        current.bypassV2?.let { return it.customAtoms }
-        val atoms = current.bypassDomains
-        if (atoms.isEmpty()) return null
-        val joined = atoms.joinToString(",") { it.trim().lowercase() }
-        return if (joined in CountryBypassPresets.shippedServerDomainDefaults) null else atoms
-    }
 
     /** Converts user-facing wildcard/unicode domain text back into the xray atom
      * form the server validates. `*.ru` and `ru` are the same atom; Cyrillic
@@ -2335,49 +2534,8 @@ class MainActivity : ComponentActivity() {
             .filter { it.isNotEmpty() }
             .map(::normalizeBypassAtomInput)
 
-    private fun bypassAtomSet(atoms: List<String>): Set<String> =
-        atoms.map(::normalizeBypassAtomInput).toSet()
 
-    /** Presentation-only rendering of a bypass atom: bare atoms gain the
-     * wildcard prefix users recognize from other software, punycode segments
-     * decode to their unicode zone. The tunnel compiler keeps consuming the
-     * untouched atoms — this transform exists exclusively for the rules dialog. */
-    private fun displayableBypassAtom(atom: String): String {
-        if (atom.contains(":")) {
-            return atom // domain:/geoip:-prefixed atoms are already explicit notation
-        }
-        val decoded = runCatching { java.net.IDN.toUnicode(atom) }.getOrDefault(atom)
-        return "*.$decoded"
-    }
 
-    private fun setSplitTunnelAppExcluded(packageName: String, excluded: Boolean) {
-        val catalog = CountryBypassPresets.catalogFor(networkCountryIso).orEmpty()
-        val breaksPreset = !excluded && settingsState.countryPresetEnabled && packageName in catalog
-        settingsStore.setSplitTunnelExcluded(packageName, excluded)
-        if (breaksPreset) {
-            // The preset promises the whole catalog; removing one member by hand
-            // voids the promise, so the checkbox must fall — but only the flag:
-            // the other catalog apps keep their exclusion as individually picked rows.
-            settingsStore.setCountryPresetFlagOnly(false)
-            settingsState = settingsState.copy(countryPresetEnabled = false)
-        }
-        settingsState = settingsState.copy(
-            splitTunnelExclusions = if (excluded) {
-                settingsState.splitTunnelExclusions + packageName
-            } else {
-                settingsState.splitTunnelExclusions - packageName
-            },
-        )
-        updatePendingSplitTunnelRoute()
-        scheduleSplitTunnelUpload()
-    }
-
-    private fun setSplitTunnelAppToggle(mode: SplitTunnelMode, packageName: String, selected: Boolean) {
-        when (mode) {
-            SplitTunnelMode.Exclude -> setSplitTunnelAppExcluded(packageName, selected)
-            SplitTunnelMode.Include -> setSplitTunnelAppIncluded(packageName, selected)
-        }
-    }
 
     private fun refreshNetworkCountryIso() {
         networkCountryIso = runCatching {
@@ -2407,30 +2565,10 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    private fun setCountryPresetEnabled(enabled: Boolean) {
-        val packages = CountryBypassPresets.catalogFor(networkCountryIso) ?: return
-        settingsStore.setCountryPresetEnabled(enabled, packages)
-        settingsState = settingsState.copy(
-            countryPresetEnabled = enabled,
-            splitTunnelEnabled = enabled || settingsState.splitTunnelEnabled,
-            splitTunnelExclusions = if (enabled) {
-                settingsState.splitTunnelExclusions + packages
-            } else {
-                settingsState.splitTunnelExclusions - packages
-            },
-        )
-    }
 
     /** Unlike the app preset this is a pure preference: it never edits the
      *  exclusion set, it only gates the automatic per-country domain atoms.
      *  An active tunnel restarts because the effective routing rules change. */
-    private fun setDomainBypassEnabled(enabled: Boolean) {
-        settingsStore.setDomainBypassEnabled(enabled)
-        settingsState = settingsState.copy(domainBypassEnabled = enabled)
-        if (snapshot.phase.isTunnelActive()) {
-            connectTunnel()
-        }
-    }
 
     private fun setDnsFilterEnabled(enabled: Boolean) {
         if (!dnsFilteringAvailable) return
@@ -3066,16 +3204,6 @@ class MainActivity : ComponentActivity() {
      * the user confirms the overwrite warning. The preset is materialized as
      * the local exclusion list exactly like the former server-side overwrite;
      * later catalog growth then no longer applies implicitly. */
-    private fun enableDomainPresetWithOverwrite() {
-        val atoms = domainPresetAtoms(networkCountryIso)
-        if (atoms.isEmpty()) return
-        settingsStore.setSplitTunnelExcludeDomainAtoms(atoms)
-        settingsStore.setDomainBypassEnabled(true)
-        settingsState = settingsState.copy(domainBypassEnabled = true)
-        domainBypassSaveError = false
-        refreshSplitTunnelSettingsState()
-        scheduleSplitTunnelUpload()
-    }
 
     private fun importSubscription(url: String) {
         if (importingSubscription) return
@@ -3410,8 +3538,7 @@ class MainActivity : ComponentActivity() {
         snapshot = stateMachine.snapshot
         errorMessage = null
         val (preferredEndpointId, orderedEndpoints) = debugEndpointInjection(endpoint, usableEndpoints)
-        val splitTunnelMode = settingsState.splitTunnelMode
-        val splitTunnelDomains = effectiveSplitTunnelDomains(splitTunnelMode)
+        val (splitTunnelDomains, splitTunnelMode) = splitTunnelDomainCompileInput()
         TunnelRuntime.pendingStart = PendingTunnelStart(
             preferredEndpointId = preferredEndpointId,
             endpoints = orderedEndpoints,

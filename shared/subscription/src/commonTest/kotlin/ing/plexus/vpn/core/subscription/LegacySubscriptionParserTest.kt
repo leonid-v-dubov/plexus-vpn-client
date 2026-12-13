@@ -8,6 +8,7 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -280,6 +281,47 @@ class LegacySubscriptionParserTest {
         val clearedSplit = cleared.splitTunnel!!
         assertEquals(emptyList(), clearedSplit.excludeDomains)
         assertEquals(emptyList(), clearedSplit.includeDomains)
+    }
+
+    @Test
+    fun v3SplitTunnelParsesPerEntityModePair() {
+        val success = assertIs<SubscriptionParseResult.Success>(LegacySubscriptionParser.parseEndpoints(
+            "#plexus-split-v3: v=1|mode=exclude|updated=1730000000000|appmode=include|domainmode=exclude\n$realityLink\n"))
+        val split = success.splitTunnel!!
+        assertEquals(SplitTunnelMode.Include, split.appMode)
+        assertEquals(SplitTunnelMode.Exclude, split.domainMode)
+        assertEquals(SplitTunnelMode.Include, split.effectiveAppMode)
+        assertEquals(SplitTunnelMode.Exclude, split.effectiveDomainMode)
+    }
+
+    @Test
+    fun v3SplitTunnelWithoutEntityModesFallsBackToAccountWideMode() {
+        val success = assertIs<SubscriptionParseResult.Success>(LegacySubscriptionParser.parseEndpoints(
+            "#plexus-split-v3: v=1|mode=exclude|updated=1730000000000\n$realityLink\n"))
+        val split = success.splitTunnel!!
+        assertNull(split.appMode)
+        assertNull(split.domainMode)
+        assertEquals(SplitTunnelMode.Exclude, split.effectiveAppMode)
+        assertEquals(SplitTunnelMode.Exclude, split.effectiveDomainMode)
+    }
+
+    @Test
+    fun malformedEntityModePairDropsOnlyThePairNeverTheLine() {
+        val cases = listOf(
+            "appmode=include",
+            "domainmode=exclude",
+            "appmode=sideways|domainmode=exclude",
+            "appmode=include|domainmode=",
+        )
+        for (pair in cases) {
+            val success = assertIs<SubscriptionParseResult.Success>(LegacySubscriptionParser.parseEndpoints(
+                "#plexus-split-v3: v=1|mode=exclude|updated=1730000000000|$pair\n$realityLink\n"))
+            val split = success.splitTunnel
+            assertNotNull(split, "malformed entity modes must not discard the line: $pair")
+            assertNull(split!!.appMode)
+            assertNull(split.domainMode)
+            assertEquals(SplitTunnelMode.Exclude, split.effectiveAppMode)
+        }
     }
 
     @Test

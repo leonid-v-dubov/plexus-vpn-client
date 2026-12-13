@@ -89,6 +89,10 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
         val includeApps: List<String>,
         val syncEnabled: Boolean,
         val updatedAtEpochMs: Long,
+        /** Effective per-entity contour modes. Null only when the server
+         * predates the additive contract; clients then fall back to [mode]. */
+        val appMode: SplitTunnelMode? = null,
+        val domainMode: SplitTunnelMode? = null,
     ) {
         fun asV3(): SplitTunnelV3 = SplitTunnelV3(
             version = 1,
@@ -98,6 +102,8 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
             includeDomains = includeDomains,
             excludeApps = excludeApps,
             includeApps = includeApps,
+            appMode = appMode,
+            domainMode = domainMode,
         )
     }
 
@@ -242,6 +248,8 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
             .put("excludeApps", state.excludeApps.joinToString(","))
             .put("includeApps", state.includeApps.joinToString(","))
             .put("syncEnabled", syncEnabled)
+            .put("appMode", state.effectiveAppMode.name.lowercase())
+            .put("domainMode", state.effectiveDomainMode.name.lowercase())
             .toString()
         val response = requestDetailed("PUT", "/vpn/split-tunnel", body, csrf = true) ?: return null
         return response.body?.let(::parseSplitTunnelState)
@@ -262,8 +270,17 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
             includeApps = splitTunnelAppList(json, "includeApps"),
             syncEnabled = json.optBoolean("syncEnabled", false),
             updatedAtEpochMs = json.optLong("updatedAt", 0L),
+            appMode = splitTunnelEntityMode(json, "appMode"),
+            domainMode = splitTunnelEntityMode(json, "domainMode"),
         )
     }.getOrNull()
+
+    private fun splitTunnelEntityMode(json: JSONObject, key: String): SplitTunnelMode? =
+        when (json.optString(key)) {
+            "exclude" -> SplitTunnelMode.Exclude
+            "include" -> SplitTunnelMode.Include
+            else -> null
+        }
 
     private fun splitTunnelDomainList(json: JSONObject, key: String): List<String>? {
         if (!json.has(key) || json.isNull(key)) return null

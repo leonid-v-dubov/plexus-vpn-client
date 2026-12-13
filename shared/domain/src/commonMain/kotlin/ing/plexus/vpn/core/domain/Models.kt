@@ -114,7 +114,17 @@ data class SplitTunnelV3(
     val includeDomains: List<String>? = null,
     val excludeApps: List<String> = emptyList(),
     val includeApps: List<String> = emptyList(),
-)
+    /** Per-entity contour modes of the redesigned client. Null means the peer
+     * wrote the state before the additive contract (or never knew it): both
+     * contours then follow the account-wide [mode]. Either both are present or
+     * neither is — the server rejects half-written pairs. */
+    val appMode: SplitTunnelMode? = null,
+    val domainMode: SplitTunnelMode? = null,
+) {
+    /** Effective per-entity modes with the legacy fallback applied. */
+    val effectiveAppMode: SplitTunnelMode get() = appMode ?: mode
+    val effectiveDomainMode: SplitTunnelMode get() = domainMode ?: mode
+}
 
 /** One vkturn fallback terminator advertised by the subscription metadata:
  * a logical id plus the reachable host:port of that terminator, and — since
