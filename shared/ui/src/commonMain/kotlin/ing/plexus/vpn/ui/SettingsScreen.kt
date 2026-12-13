@@ -1,5 +1,6 @@
 package ing.plexus.vpn.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -7,6 +8,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.CircleShape
@@ -39,6 +42,7 @@ import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -56,11 +60,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import ing.plexus.design.PlexusBrandColors
 import ing.plexus.design.PlexusRadius
 import ing.plexus.design.PlexusTypography
 import ing.plexus.vpn.core.domain.SplitTunnelMode
@@ -1053,6 +1059,103 @@ private fun SplitTunnelModeSelector(
 }
 
 @Composable
+private fun SplitTunnelAccentButton(
+    text: String,
+    enabled: Boolean,
+    containerColor: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = plexusSemanticColors()
+    Surface(
+        modifier = modifier.clip(RoundedCornerShape(PlexusRadius.Button)),
+        shape = RoundedCornerShape(PlexusRadius.Button),
+        color = if (enabled) containerColor else colors.elementHover,
+        onClick = onClick,
+        enabled = enabled,
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            color = if (enabled) PlexusBrandColors.Space950 else colors.textMuted,
+            fontSize = PlexusTypography.Button.fontSize,
+            lineHeight = PlexusTypography.Button.lineHeight,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+@Composable
+private fun SplitTunnelContourCard(
+    title: String,
+    subtitle: String,
+    enabled: Boolean,
+    onEnabledChange: (Boolean) -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = plexusSemanticColors()
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(PlexusRadius.Card),
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        color = colors.textPrimary,
+                        fontSize = PlexusTypography.Body.fontSize,
+                        lineHeight = PlexusTypography.Body.lineHeight,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = subtitle,
+                        color = colors.textMuted,
+                        fontSize = PlexusTypography.Caption.fontSize,
+                        lineHeight = PlexusTypography.Caption.lineHeight,
+                    )
+                }
+                Switch(
+                    checked = enabled,
+                    enabled = true,
+                    onCheckedChange = onEnabledChange,
+                    colors = SwitchDefaults.colors(
+                        checkedTrackColor = colors.accentBrand,
+                        checkedBorderColor = colors.accentBrand,
+                    ),
+                )
+            }
+            Box {
+                Column(
+                    modifier = Modifier.alpha(if (enabled) 1f else 0.38f),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    content = content,
+                )
+                if (!enabled) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {},
+                            ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SplitTunnelAppsContour(
     strings: SettingsScreenStrings,
     state: VpnSettingsUiState,
@@ -1062,60 +1165,50 @@ private fun SplitTunnelAppsContour(
     onAppToggle: (SplitTunnelMode, String, Boolean) -> Unit,
     onCountryPresetChange: (Boolean) -> Unit,
 ) {
-    val colors = plexusSemanticColors()
-    SettingsSection(title = null) {
-        FeatureSwitchRow(
-            title = strings.splitTunnelAppsContourTitle,
-            checked = state.splitTunnelAppsEnabled,
-            enabled = true,
-            onCheckedChange = onEnabledChange,
+    SplitTunnelContourCard(
+        title = strings.splitTunnelAppsContourTitle,
+        subtitle = strings.splitTunnelAppsContourSubtitle,
+        enabled = state.splitTunnelAppsEnabled,
+        onEnabledChange = onEnabledChange,
+    ) {
+        SplitTunnelModeSelector(
+            mode = state.splitTunnelAppsMode,
+            excludeTitle = strings.splitTunnelModeExclude,
+            excludeDescription = strings.splitTunnelModeAppsExcludeDescription,
+            includeTitle = strings.splitTunnelModeInclude,
+            includeDescription = strings.splitTunnelModeAppsIncludeDescription,
+            onModeChange = onModeChange,
         )
-        SettingsCaption(text = strings.splitTunnelAppsContourSubtitle)
-        if (state.splitTunnelAppsEnabled) {
-            SplitTunnelModeSelector(
-                mode = state.splitTunnelAppsMode,
-                excludeTitle = strings.splitTunnelModeExclude,
-                excludeDescription = strings.splitTunnelModeAppsExcludeDescription,
-                includeTitle = strings.splitTunnelModeInclude,
-                includeDescription = strings.splitTunnelModeAppsIncludeDescription,
-                onModeChange = onModeChange,
-            )
-            if (countryPresetAvailable && state.splitTunnelAppsMode == SplitTunnelMode.Exclude) {
-                CountryPresetRow(
-                    label = strings.countryPresetDescription,
-                    checked = state.countryPresetEnabled,
-                    onCheckedChange = onCountryPresetChange,
-                )
-            }
-            val selectedPackages = if (state.splitTunnelAppsMode == SplitTunnelMode.Include) {
-                state.splitTunnelInclusions
-            } else {
-                state.splitTunnelExclusions
-            }
-            Text(
-                text = java.lang.String.format(
-                    if (state.splitTunnelAppsMode == SplitTunnelMode.Include) {
-                        strings.splitTunnelAppsThroughCount
-                    } else {
-                        strings.splitTunnelAppsBypassCount
-                    },
-                    selectedPackages.size,
-                ),
-                color = colors.textMuted,
-                fontSize = PlexusTypography.Caption.fontSize,
-                lineHeight = PlexusTypography.Caption.lineHeight,
-            )
-            SelectableAppPicker(
-                searchLabel = strings.splitTunnelSearchLabel,
-                noAppsText = strings.splitTunnelNoApps,
-                onlySelectedLabel = strings.splitTunnelOnlySelected,
-                apps = state.splitTunnelApps,
-                selectedPackages = selectedPackages,
-                onAppToggle = { packageName, selected ->
-                    onAppToggle(state.splitTunnelAppsMode, packageName, selected)
-                },
+        if (countryPresetAvailable && state.splitTunnelAppsMode == SplitTunnelMode.Exclude) {
+            CountryPresetRow(
+                label = strings.countryPresetDescription,
+                checked = state.countryPresetEnabled,
+                onCheckedChange = onCountryPresetChange,
             )
         }
+        val selectedPackages = if (state.splitTunnelAppsMode == SplitTunnelMode.Include) {
+            state.splitTunnelInclusions
+        } else {
+            state.splitTunnelExclusions
+        }
+        SelectableAppPicker(
+            searchLabel = strings.splitTunnelSearchLabel,
+            noAppsText = strings.splitTunnelNoApps,
+            onlySelectedLabel = strings.splitTunnelOnlySelected,
+            counterText = java.lang.String.format(
+                if (state.splitTunnelAppsMode == SplitTunnelMode.Include) {
+                    strings.splitTunnelAppsThroughCount
+                } else {
+                    strings.splitTunnelAppsBypassCount
+                },
+                selectedPackages.size,
+            ),
+            apps = state.splitTunnelApps,
+            selectedPackages = selectedPackages,
+            onAppToggle = { packageName, selected ->
+                onAppToggle(state.splitTunnelAppsMode, packageName, selected)
+            },
+        )
     }
 }
 
@@ -1134,42 +1227,37 @@ private fun SplitTunnelDomainsContour(
     onDomainBypassChange: (Boolean) -> Unit,
     countryPresetAvailable: Boolean,
 ) {
-    val colors = plexusSemanticColors()
-    SettingsSection(title = null) {
-        FeatureSwitchRow(
-            title = strings.splitTunnelDomainsContourTitle,
-            checked = state.splitTunnelDomainsEnabled,
-            enabled = true,
-            onCheckedChange = onEnabledChange,
+    SplitTunnelContourCard(
+        title = strings.splitTunnelDomainsContourTitle,
+        subtitle = strings.splitTunnelDomainsContourSubtitle,
+        enabled = state.splitTunnelDomainsEnabled,
+        onEnabledChange = onEnabledChange,
+    ) {
+        SplitTunnelModeSelector(
+            mode = state.splitTunnelDomainsMode,
+            excludeTitle = strings.splitTunnelModeExclude,
+            excludeDescription = strings.splitTunnelModeDomainsExcludeDescription,
+            includeTitle = strings.splitTunnelModeInclude,
+            includeDescription = strings.splitTunnelModeDomainsIncludeDescription,
+            onModeChange = onModeChange,
         )
-        SettingsCaption(text = strings.splitTunnelDomainsContourSubtitle)
-        if (state.splitTunnelDomainsEnabled) {
-            SplitTunnelModeSelector(
-                mode = state.splitTunnelDomainsMode,
-                excludeTitle = strings.splitTunnelModeExclude,
-                excludeDescription = strings.splitTunnelModeDomainsExcludeDescription,
-                includeTitle = strings.splitTunnelModeInclude,
-                includeDescription = strings.splitTunnelModeDomainsIncludeDescription,
-                onModeChange = onModeChange,
-            )
-            if (countryPresetAvailable && state.splitTunnelDomainsMode == SplitTunnelMode.Exclude) {
-                CountryPresetRow(
-                    label = strings.countryPresetDomainsDescription,
-                    checked = state.domainBypassEnabled,
-                    onCheckedChange = onDomainBypassChange,
-                )
-            }
-            val atoms = if (state.splitTunnelDomainsMode == SplitTunnelMode.Include) includeAtoms else excludeAtoms
-            SplitTunnelDomainEditor(
-                strings = strings,
-                atoms = atoms,
-                saveError = saveError,
-                mode = state.splitTunnelDomainsMode,
-                onDomainAdd = onDomainAdd,
-                onDomainRemove = onDomainRemove,
-                onDomainBulkSave = onDomainBulkSave,
+        if (countryPresetAvailable && state.splitTunnelDomainsMode == SplitTunnelMode.Exclude) {
+            CountryPresetRow(
+                label = strings.countryPresetDomainsDescription,
+                checked = state.domainBypassEnabled,
+                onCheckedChange = onDomainBypassChange,
             )
         }
+        val atoms = if (state.splitTunnelDomainsMode == SplitTunnelMode.Include) includeAtoms else excludeAtoms
+        SplitTunnelDomainEditor(
+            strings = strings,
+            atoms = atoms,
+            saveError = saveError,
+            mode = state.splitTunnelDomainsMode,
+            onDomainAdd = onDomainAdd,
+            onDomainRemove = onDomainRemove,
+            onDomainBulkSave = onDomainBulkSave,
+        )
     }
 }
 
@@ -1195,15 +1283,19 @@ private fun SplitTunnelDomainEditor(
             modifier = Modifier.weight(1f),
             placeholder = { Text(strings.splitTunnelAddDomainHint) },
             singleLine = true,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = colors.accentBrand,
+                cursorColor = colors.accentBrand,
+            ),
         )
-        Button(
+        SplitTunnelAccentButton(
+            text = strings.splitTunnelAddDomainButton,
+            enabled = input.isNotBlank(),
+            containerColor = colors.accentBrand,
             onClick = {
                 if (onDomainAdd(input)) input = ""
             },
-            enabled = input.isNotBlank(),
-        ) {
-            Text(text = strings.splitTunnelAddDomainButton)
-        }
+        )
     }
     if (saveError) {
         SettingsCaption(text = strings.countryPresetSaveError, emphasis = true)
@@ -1217,12 +1309,20 @@ private fun SplitTunnelDomainEditor(
     if (atoms.isEmpty()) {
         SettingsCaption(text = strings.splitTunnelDomainsEmpty)
     } else {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            atoms.forEach { atom ->
+        Column {
+            atoms.forEachIndexed { index, atom ->
+                if (index > 0) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 0.5.dp)
+                            .background(colors.border.copy(alpha = 0.5f)),
+                    )
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 4.dp),
+                        .padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -1232,7 +1332,10 @@ private fun SplitTunnelDomainEditor(
                         fontSize = PlexusTypography.BodySmall.fontSize,
                         lineHeight = PlexusTypography.BodySmall.lineHeight,
                     )
-                    IconButton(onClick = { onDomainRemove(atom) }) {
+                    IconButton(
+                        onClick = { onDomainRemove(atom) },
+                        modifier = Modifier.size(34.dp),
+                    ) {
                         Text(
                             text = "×",
                             color = colors.textMuted,
@@ -1327,9 +1430,12 @@ private fun SplitTunnelApplyBanner(
                 fontSize = PlexusTypography.Caption.fontSize,
                 lineHeight = PlexusTypography.Caption.lineHeight,
             )
-            Button(onClick = onApply) {
-                Text(text = actionLabel)
-            }
+            SplitTunnelAccentButton(
+                text = actionLabel,
+                enabled = true,
+                containerColor = PlexusBrandColors.Amber500,
+                onClick = onApply,
+            )
         }
     }
 }
@@ -2134,21 +2240,36 @@ private fun CountryPresetRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val colors = plexusSemanticColors()
-    Row(
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) },
-        verticalAlignment = Alignment.CenterVertically,
+            .clip(RoundedCornerShape(PlexusRadius.Control)),
+        shape = RoundedCornerShape(PlexusRadius.Control),
+        color = colors.background,
+        border = BorderStroke(
+            1.dp,
+            if (checked) colors.accentBrand.copy(alpha = 0.6f) else colors.border,
+        ),
+        onClick = { onCheckedChange(!checked) },
     ) {
-        Text(
-            text = label,
-            modifier = Modifier.weight(1f),
-            color = colors.textPrimary,
-            fontSize = PlexusTypography.BodySmall.fontSize,
-            lineHeight = PlexusTypography.BodySmall.lineHeight,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Checkbox(checked = checked, onCheckedChange = onCheckedChange)
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                modifier = Modifier.weight(1f),
+                color = if (checked) colors.textPrimary else colors.textMuted,
+                fontSize = PlexusTypography.BodySmall.fontSize,
+                lineHeight = PlexusTypography.BodySmall.lineHeight,
+                fontWeight = FontWeight.Medium,
+            )
+            Checkbox(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                colors = CheckboxDefaults.colors(checkedColor = colors.accentBrand),
+            )
+        }
     }
 }
 
@@ -2169,41 +2290,93 @@ private fun SelectableAppPicker(
     searchLabel: String,
     noAppsText: String,
     onlySelectedLabel: String,
+    counterText: String = "",
     apps: List<SplitTunnelAppChoice>,
     selectedPackages: Set<String>,
     onAppToggle: (String, Boolean) -> Unit,
 ) {
     val colors = plexusSemanticColors()
     var query by remember { mutableStateOf("") }
+    val selectedApps = apps.filter { it.packageName in selectedPackages }
+    if (selectedApps.isNotEmpty()) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            selectedApps.forEach { app ->
+                Surface(
+                    modifier = Modifier.clip(RoundedCornerShape(PlexusRadius.Pill)),
+                    shape = RoundedCornerShape(PlexusRadius.Pill),
+                    color = colors.accentBrand.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, colors.accentBrand.copy(alpha = 0.6f)),
+                    onClick = { onAppToggle(app.packageName, false) },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 10.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = app.label,
+                            color = colors.accentBrand,
+                            fontSize = PlexusTypography.Caption.fontSize,
+                            lineHeight = PlexusTypography.Caption.lineHeight,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "×",
+                            color = colors.accentBrand,
+                            fontSize = 13.sp,
+                        )
+                    }
+                }
+            }
+        }
+    }
     OutlinedTextField(
         value = query,
         onValueChange = { query = it },
         modifier = Modifier.fillMaxWidth(),
         label = { Text(searchLabel) },
         singleLine = true,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = colors.accentBrand,
+            focusedLabelColor = colors.accentBrand,
+            cursorColor = colors.accentBrand,
+        ),
     )
     var onlySelected by remember { mutableStateOf(false) }
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 36.dp)
-            .clip(RoundedCornerShape(PlexusRadius.Control))
-            .clickable { onlySelected = !onlySelected }
-            .padding(horizontal = 4.dp),
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = onlySelectedLabel,
+            text = counterText,
             modifier = Modifier.weight(1f),
-            color = colors.textPrimary,
-            fontSize = PlexusTypography.BodySmall.fontSize,
-            lineHeight = PlexusTypography.BodySmall.lineHeight,
+            color = colors.textMuted,
+            fontSize = PlexusTypography.Caption.fontSize,
+            lineHeight = PlexusTypography.Caption.lineHeight,
         )
-        Checkbox(
-            checked = onlySelected,
-            onCheckedChange = { onlySelected = it },
-            colors = CheckboxDefaults.colors(checkedColor = colors.accentBrand),
-        )
+        Surface(
+            modifier = Modifier.clip(RoundedCornerShape(PlexusRadius.Pill)),
+            shape = RoundedCornerShape(PlexusRadius.Pill),
+            color = if (onlySelected) colors.accentBrand.copy(alpha = 0.14f) else colors.background,
+            border = BorderStroke(
+                1.dp,
+                if (onlySelected) colors.accentBrand else colors.border,
+            ),
+            onClick = { onlySelected = !onlySelected },
+        ) {
+            Text(
+                text = onlySelectedLabel,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                color = if (onlySelected) colors.accentBrand else colors.textMuted,
+                fontSize = PlexusTypography.Caption.fontSize,
+                lineHeight = PlexusTypography.Caption.lineHeight,
+                fontWeight = FontWeight.Medium,
+            )
+        }
     }
     val matchingApps = apps.filter {
         (query.isBlank() || it.label.contains(query, ignoreCase = true) || it.packageName.contains(query, ignoreCase = true))
