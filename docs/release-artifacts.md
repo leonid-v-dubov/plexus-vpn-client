@@ -21,9 +21,10 @@ Actions UI). It produces one `release-apks-unsigned` artifact bundle:
   is recorded in `build-manifest.json` — inspect it before publishing.
 - `SHA256SUMS.txt` and `build-manifest.json`. The manifest records the engine
   hash/match verdict and whether the vkturn harvester was included. The
-  harvester requires the `VKTURN_REPO_PAT` repository secret (read access to
-  the private companion repo); without it the manifest says `vkturnAar:
-  absent` and the artifacts **must not** be published as production releases.
+  harvester requires the `VKTURN_DEPLOY_KEY` repository secret (the private
+  half of the read-only deploy key registered on the private companion repo);
+  without it the manifest says `vkturnAar: absent` and the artifacts **must
+  not** be published as production releases.
 
 Local builds remain possible exactly as before (the gradle invocation is
 unchanged); the CI path exists so the published bytes carry transparent,

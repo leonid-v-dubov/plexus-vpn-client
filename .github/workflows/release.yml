@@ -17,9 +17,9 @@ name: release
 # apksigner -> upload (see docs/release-artifacts.md).
 #
 # vkturn harvester: the production feature set needs the optional private AAR.
-# When the VKTURN_REPO_PAT secret (fine-grained PAT, read access to
-# leonid-v-dubov/plexus-vpn-vkturn) is present the workflow builds and includes
-# it; otherwise the artifacts are honestly marked vkturn-absent in
+# When the VKTURN_DEPLOY_KEY secret (private half of the read-only deploy key
+# registered on leonid-v-dubov/plexus-vpn-vkturn) is present the workflow builds
+# and includes it; otherwise the artifacts are honestly marked vkturn-absent in
 # build-manifest.json and must not be published as production releases.
 
 on:
@@ -146,14 +146,21 @@ jobs:
       - name: Build the private vkturn harvester when the access secret exists
         id: vkturn
         env:
-          VKTURN_REPO_PAT: ${{ secrets.VKTURN_REPO_PAT }}
+          VKTURN_DEPLOY_KEY: ${{ secrets.VKTURN_DEPLOY_KEY }}
         run: |
-          if [ -z "$VKTURN_REPO_PAT" ]; then
+          if [ -z "$VKTURN_DEPLOY_KEY" ]; then
             echo "vkturn=absent" >> "$GITHUB_OUTPUT"
-            echo "::warning::VKTURN_REPO_PAT secret not set — artifacts will NOT contain the vkturn harvester and are not production-publishable"
+            echo "::warning::VKTURN_DEPLOY_KEY secret not set — artifacts will NOT contain the vkturn harvester and are not production-publishable"
             exit 0
           fi
-          git clone --depth 1 "https://x-access-token:${VKTURN_REPO_PAT}@github.com/leonid-v-dubov/plexus-vpn-vkturn.git" vkturn-src
+          install -m 700 -d "$RUNNER_TEMP/ssh"
+          echo "$VKTURN_DEPLOY_KEY" > "$RUNNER_TEMP/ssh/vkturn_key"
+          chmod 600 "$RUNNER_TEMP/ssh/vkturn_key"
+          # github.com ed25519 host key as published by GitHub (docs.github.com/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints)
+          echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "$RUNNER_TEMP/ssh/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/ssh/vkturn_key -o UserKnownHostsFile=$RUNNER_TEMP/ssh/known_hosts -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes"
+          git clone --depth 1 git@github.com:leonid-v-dubov/plexus-vpn-vkturn.git vkturn-src
+          rm -f "$RUNNER_TEMP/ssh/vkturn_key"
           cd vkturn-src
           ./gradlew :vkturnharvest:assembleRelease --console=plain
           AAR="$(find . -name 'vkturnharvest-release.aar' | head -1)"
