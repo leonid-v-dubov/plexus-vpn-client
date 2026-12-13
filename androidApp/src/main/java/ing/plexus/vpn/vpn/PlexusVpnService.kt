@@ -415,7 +415,7 @@ class PlexusVpnService : VpnService() {
         var reconnectRound = 0
         var reserveSinceMs: Long? = null
         var lastRecoveryProbeAtMs = 0L
-        var lastDirectRuProbeAtMs = 0L
+        var nextDirectRuProbeAtMs = 0L
         var recoverySuppressedUntilMs = 0L
         val recoverySuccesses = mutableMapOf<String, Int>()
         val throughputWindowCounter = PassiveThroughputWindowCounter()
@@ -600,8 +600,11 @@ class PlexusVpnService : VpnService() {
         suspend fun probeDirectRuReachability(endpoint: Endpoint, nightSaverActive: Boolean): Boolean {
             val now = SystemClock.elapsedRealtime()
             val intervalMs = if (nightSaverActive) NightDirectRuProbeIntervalMs else DirectRuProbeIntervalMs
-            if (now - lastDirectRuProbeAtMs < intervalMs) return true
-            lastDirectRuProbeAtMs = now
+            if (now < nextDirectRuProbeAtMs) return true
+            // The cadence carries 0–100% random extra slack per round: a fixed
+            // interval repeating in the same order is a behavioral DPI rhythm,
+            // jittered rounds are not.
+            nextDirectRuProbeAtMs = now + intervalMs + java.util.concurrent.ThreadLocalRandom.current().nextLong(intervalMs + 1)
             val (outcome, wasSuppressed, suppressed) = withContext(Dispatchers.IO) {
                 val result = directRuProber.probe(DirectRuProbeTimeoutMs) { socket -> protect(socket) }
                 Triple(

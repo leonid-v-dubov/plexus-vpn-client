@@ -24,12 +24,16 @@ class DirectRuReachabilityProber(
 
     /** One probe round over the reference set sharing a single deadline. The
      * round is reachable when any reference answers — one live direct path is
-     * enough evidence that whitelist mode is not fully closed. */
+     * enough evidence that whitelist mode is not fully closed. Target order is
+     * shuffled per round: a fixed vk.com→ya.ru→gosuslugi sequence repeating on
+     * a fixed cadence is exactly the behavioral rhythm DPI correlation looks
+     * for, while any single shuffled handshake stays indistinguishable from
+     * ordinary mass-market traffic. */
     fun probe(timeoutMs: Long, protectSocket: (Socket) -> Boolean): Result {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
         var succeeded = 0
         var failed = 0
-        for (target in targets) {
+        for (target in targets.shuffled()) {
             val remaining = remainingMs(deadline)
             if (remaining <= 0) {
                 failed += targets.size - succeeded - failed
