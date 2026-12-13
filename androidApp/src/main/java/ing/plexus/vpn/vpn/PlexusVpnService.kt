@@ -110,6 +110,7 @@ class PlexusVpnService : VpnService() {
     private var dnsFilterSettingsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
     private val dnsFilterArtifactStore by lazy { DnsFilterArtifactStore(applicationContext) }
     @Volatile private var appliedNightSaverActive = false
+    @Volatile private var blackholeActive = false
     @Volatile private var cachedNightBlockedProcessUids: Set<Int>? = null
     private val nightSaverEnvironmentReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -268,6 +269,10 @@ class PlexusVpnService : VpnService() {
                 is ConnectRunResult.Success -> {
                     if (!ephemeralTunnel) VpnReliabilityController.markConnected(applicationContext)
                     clearVkturnConsentPrompt()
+                    if (blackholeActive) {
+                        blackholeActive = false
+                        refreshForegroundNotification()
+                    }
                     connectedEndpoint = result.endpoint
                     endpointId = result.endpoint.id
                     stateMachine.connected(
@@ -898,6 +903,8 @@ class PlexusVpnService : VpnService() {
         val preserveBlackhole = tunnel != null && settingsStore.killSwitchEnabled()
         if (preserveBlackhole) {
             runCatching { engine.stop() }
+            blackholeActive = true
+            refreshForegroundNotification()
         } else {
             closeTunnel()
         }
@@ -1444,12 +1451,25 @@ class PlexusVpnService : VpnService() {
         } else {
             Notification.Builder(this)
         }
+        if (blackholeActive) {
+            builder
+                .setContentTitle(text(R.string.notification_blackhole_title))
+                .setContentText(text(R.string.notification_blackhole_text))
+        } else {
+            builder
+                .setContentTitle(text(R.string.app_name))
+                .setContentText(text(R.string.notification_text))
+        }
         return builder
-            .setContentTitle(text(R.string.app_name))
-            .setContentText(text(R.string.notification_text))
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setOngoing(true)
             .build()
+    }
+
+    private fun refreshForegroundNotification() {
+        runCatching {
+            getSystemService(NotificationManager::class.java).notify(NotificationId, notification())
+        }
     }
 
     companion object {

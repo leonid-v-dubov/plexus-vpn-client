@@ -196,6 +196,8 @@
         <item quantity="many">%1$d приложений используют VPN</item>
         <item quantity="other">%1$d приложения используют VPN</item>
     </plurals>
+    <string name="notification_blackhole_title">Трафик удерживается для защиты</string>
+    <string name="notification_blackhole_text">Туннель не работает, идёт переподключение. Kill switch блокирует весь трафик, чтобы ничего не ушло с устройства без защиты.</string>
     <string name="kill_switch_title">Kill switch</string>
     <string name="enable_kill_switch">Включить kill switch</string>
     <string name="kill_switch_description">Если туннель падает после создания интерфейса, Plexus оставляет интерфейс «чёрной дырой» вместо того, чтобы незаметно вернуть трафик в обычную сеть. Это не защищает трафик, если Android завершит процесс приложения.</string>
