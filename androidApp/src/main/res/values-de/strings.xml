@@ -146,6 +146,10 @@
     <string name="country_preset_unsupported">Aktuelles Land — %1$s. Voreinstellungen werden für dieses Land noch nicht unterstützt.</string>
     <string name="country_preset_country_unknown">unbekannt</string>
     <string name="country_preset_description">Wichtige Apps Ihres Aufenthaltslandes vom VPN-Verkehr ausschließen</string>
+    <string name="country_preset_apps_box_title">Lokale Apps (%1$s)</string>
+    <string name="country_preset_apps_box_sub">Banken, Behörden und Nahverkehr</string>
+    <string name="country_preset_domains_box_title">Lokale Domains (.%1$s und Dienste)</string>
+    <string name="country_preset_domains_box_sub">Automatischer Bypass für die Region</string>
     <string name="country_preset_domains_description">Websites und Dienste Ihres Aufenthaltslandes vom VPN-Verkehr ausschließen</string>
     <string name="country_preset_privacy_note">Ausgenommener Verkehr läuft direkt, am VPN vorbei, und bleibt für Ihren Internetanbieter sichtbar.</string>
     <string name="country_preset_view_rules">Umgehungsregeln</string>

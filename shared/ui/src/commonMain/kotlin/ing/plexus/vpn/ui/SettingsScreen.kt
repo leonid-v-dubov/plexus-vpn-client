@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
@@ -95,6 +98,7 @@ fun SettingsScreen(
     dnsFilterAllowlistSaveError: Boolean,
     onDnsFilterAllowlistSave: (String) -> Boolean,
     countryPresetAvailable: Boolean,
+    countryPresetFlag: String? = null,
     domainBypassAtoms: List<String>,
     includeDomainAtoms: List<String>,
     domainBypassSaveError: Boolean,
@@ -179,6 +183,7 @@ fun SettingsScreen(
             onCountryPresetChange = onCountryPresetChange,
             onDomainBypassChange = onDomainBypassChange,
             countryPresetAvailable = countryPresetAvailable,
+            countryPresetFlag = countryPresetFlag,
             domainBypassAtoms = domainBypassAtoms,
             includeDomainAtoms = includeDomainAtoms,
             domainBypassSaveError = domainBypassSaveError,
@@ -815,6 +820,7 @@ private fun SplitTunnelingSettingsScreen(
     onSplitTunnelDomainSave: (SplitTunnelMode, String) -> Boolean,
     onSplitTunnelApply: () -> Unit,
     modifier: Modifier = Modifier,
+    countryPresetFlag: String? = null,
 ) {
     var selectedTab by remember { mutableStateOf(SplitTunnelContourTab.Apps) }
     var showSystemRules by remember { mutableStateOf(false) }
@@ -857,6 +863,7 @@ private fun SplitTunnelingSettingsScreen(
                     strings = strings,
                     state = state,
                     countryPresetAvailable = countryPresetAvailable,
+                    countryPresetFlag = countryPresetFlag,
                     onEnabledChange = onSplitTunnelAppsEnabledChange,
                     onModeChange = onSplitTunnelAppsModeChange,
                     onAppToggle = onSplitTunnelAppToggle,
@@ -875,12 +882,14 @@ private fun SplitTunnelingSettingsScreen(
                     onDomainBulkSave = onSplitTunnelDomainSave,
                     onDomainBypassChange = onDomainBypassChange,
                     countryPresetAvailable = countryPresetAvailable,
+                    countryPresetFlag = countryPresetFlag,
                 )
             }
             SplitTunnelSystemRulesRow(
                 label = strings.splitTunnelSystemRules,
                 onClick = { showSystemRules = true },
             )
+            Spacer(modifier = Modifier.height(if (state.splitTunnelApplyPending) 72.dp else 24.dp))
         }
         if (state.splitTunnelApplyPending) {
             SplitTunnelApplyBanner(
@@ -1068,15 +1077,15 @@ private fun SplitTunnelAccentButton(
 ) {
     val colors = plexusSemanticColors()
     Surface(
-        modifier = modifier.clip(RoundedCornerShape(PlexusRadius.Button)),
-        shape = RoundedCornerShape(PlexusRadius.Button),
+        modifier = modifier.clip(RoundedCornerShape(PlexusRadius.Popover)),
+        shape = RoundedCornerShape(PlexusRadius.Popover),
         color = if (enabled) containerColor else colors.elementHover,
         onClick = onClick,
         enabled = enabled,
     ) {
         Text(
             text = text,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
             color = if (enabled) PlexusBrandColors.Space950 else colors.textMuted,
             fontSize = PlexusTypography.Button.fontSize,
             lineHeight = PlexusTypography.Button.lineHeight,
@@ -1101,8 +1110,8 @@ private fun SplitTunnelContourCard(
         border = BorderStroke(1.dp, colors.border),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1136,7 +1145,7 @@ private fun SplitTunnelContourCard(
             Box {
                 Column(
                     modifier = Modifier.alpha(if (enabled) 1f else 0.38f),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                     content = content,
                 )
                 if (!enabled) {
@@ -1160,6 +1169,7 @@ private fun SplitTunnelAppsContour(
     strings: SettingsScreenStrings,
     state: VpnSettingsUiState,
     countryPresetAvailable: Boolean,
+    countryPresetFlag: String? = null,
     onEnabledChange: (Boolean) -> Unit,
     onModeChange: (SplitTunnelMode) -> Unit,
     onAppToggle: (SplitTunnelMode, String, Boolean) -> Unit,
@@ -1181,7 +1191,9 @@ private fun SplitTunnelAppsContour(
         )
         if (countryPresetAvailable && state.splitTunnelAppsMode == SplitTunnelMode.Exclude) {
             CountryPresetRow(
-                label = strings.countryPresetDescription,
+                flag = countryPresetFlag,
+                title = strings.countryPresetAppsBoxTitle,
+                subtitle = strings.countryPresetAppsBoxSub,
                 checked = state.countryPresetEnabled,
                 onCheckedChange = onCountryPresetChange,
             )
@@ -1226,6 +1238,7 @@ private fun SplitTunnelDomainsContour(
     onDomainBulkSave: (SplitTunnelMode, String) -> Boolean,
     onDomainBypassChange: (Boolean) -> Unit,
     countryPresetAvailable: Boolean,
+    countryPresetFlag: String? = null,
 ) {
     SplitTunnelContourCard(
         title = strings.splitTunnelDomainsContourTitle,
@@ -1243,7 +1256,9 @@ private fun SplitTunnelDomainsContour(
         )
         if (countryPresetAvailable && state.splitTunnelDomainsMode == SplitTunnelMode.Exclude) {
             CountryPresetRow(
-                label = strings.countryPresetDomainsDescription,
+                flag = countryPresetFlag,
+                title = strings.countryPresetDomainsBoxTitle,
+                subtitle = strings.countryPresetDomainsBoxSub,
                 checked = state.domainBypassEnabled,
                 onCheckedChange = onDomainBypassChange,
             )
@@ -1300,12 +1315,34 @@ private fun SplitTunnelDomainEditor(
     if (saveError) {
         SettingsCaption(text = strings.countryPresetSaveError, emphasis = true)
     }
-    Text(
-        text = java.lang.String.format(strings.splitTunnelDomainsCount, atoms.size),
-        color = colors.textMuted,
-        fontSize = PlexusTypography.Caption.fontSize,
-        lineHeight = PlexusTypography.Caption.lineHeight,
-    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = java.lang.String.format(strings.splitTunnelDomainsCount, atoms.size),
+            modifier = Modifier.weight(1f),
+            color = colors.textMuted,
+            fontSize = PlexusTypography.Caption.fontSize,
+            lineHeight = PlexusTypography.Caption.lineHeight,
+        )
+        DomainBypassRulesRow(
+            label = strings.splitTunnelBulkEdit,
+            dialogTitle = strings.splitTunnelBulkEdit,
+            syntaxNote = strings.countryPresetRulesSyntax,
+            emptyText = strings.countryPresetRulesEmpty,
+            atoms = atoms,
+            editable = true,
+            saving = false,
+            saveError = saveError,
+            signInHint = strings.countryPresetEditSignIn,
+            saveErrorText = strings.countryPresetSaveError,
+            saveText = strings.save,
+            cancelText = strings.cancel,
+            onSave = { raw -> onDomainBulkSave(mode, raw) },
+            compact = true,
+        )
+    }
     if (atoms.isEmpty()) {
         SettingsCaption(text = strings.splitTunnelDomainsEmpty)
     } else {
@@ -1346,21 +1383,6 @@ private fun SplitTunnelDomainEditor(
             }
         }
     }
-    DomainBypassRulesRow(
-        label = strings.splitTunnelBulkEdit,
-        dialogTitle = strings.splitTunnelBulkEdit,
-        syntaxNote = strings.countryPresetRulesSyntax,
-        emptyText = strings.countryPresetRulesEmpty,
-        atoms = atoms,
-        editable = true,
-        saving = false,
-        saveError = saveError,
-        signInHint = strings.countryPresetEditSignIn,
-        saveErrorText = strings.countryPresetSaveError,
-        saveText = strings.save,
-        cancelText = strings.cancel,
-        onSave = { raw -> onDomainBulkSave(mode, raw) },
-    )
 }
 
 @Composable
@@ -2115,6 +2137,7 @@ private fun DomainBypassRulesRow(
     cancelText: String,
     onSave: (String) -> Boolean,
     editTrigger: Int = 0,
+    compact: Boolean = false,
 ) {
     val colors = plexusSemanticColors()
     var open by remember { mutableStateOf(false) }
@@ -2125,28 +2148,50 @@ private fun DomainBypassRulesRow(
             open = true
         }
     }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable {
+    if (compact) {
+        Surface(
+            modifier = Modifier.clip(RoundedCornerShape(PlexusRadius.Pill)),
+            shape = RoundedCornerShape(PlexusRadius.Pill),
+            color = colors.background,
+            border = BorderStroke(1.dp, colors.border),
+            onClick = {
                 draft = atoms.joinToString("\n")
                 open = true
             },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            modifier = Modifier.weight(1f),
-            color = colors.accentBrand,
-            fontSize = PlexusTypography.BodySmall.fontSize,
-            lineHeight = PlexusTypography.BodySmall.lineHeight,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = null,
-            tint = colors.accentBrand,
-        )
+        ) {
+            Text(
+                text = label,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                color = colors.accentBrand,
+                fontSize = PlexusTypography.Caption.fontSize,
+                lineHeight = PlexusTypography.Caption.lineHeight,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    } else {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    draft = atoms.joinToString("\n")
+                    open = true
+                },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                modifier = Modifier.weight(1f),
+                color = colors.accentBrand,
+                fontSize = PlexusTypography.BodySmall.fontSize,
+                lineHeight = PlexusTypography.BodySmall.lineHeight,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = colors.accentBrand,
+            )
+        }
     }
     if (open) {
         PlexusAlertDialog(
@@ -2235,7 +2280,9 @@ private fun DomainBypassRulesRow(
 
 @Composable
 private fun CountryPresetRow(
-    label: String,
+    flag: String?,
+    title: String,
+    subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
@@ -2255,15 +2302,29 @@ private fun CountryPresetRow(
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                text = label,
-                modifier = Modifier.weight(1f),
-                color = if (checked) colors.textPrimary else colors.textMuted,
-                fontSize = PlexusTypography.BodySmall.fontSize,
-                lineHeight = PlexusTypography.BodySmall.lineHeight,
-                fontWeight = FontWeight.Medium,
-            )
+            if (!flag.isNullOrEmpty()) {
+                Text(
+                    text = flag,
+                    fontSize = 18.sp,
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    color = colors.textPrimary,
+                    fontSize = PlexusTypography.BodySmall.fontSize,
+                    lineHeight = PlexusTypography.BodySmall.lineHeight,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    text = subtitle,
+                    color = colors.textMuted,
+                    fontSize = PlexusTypography.Caption.fontSize,
+                    lineHeight = PlexusTypography.Caption.lineHeight,
+                )
+            }
             Checkbox(
                 checked = checked,
                 onCheckedChange = onCheckedChange,
@@ -2338,11 +2399,17 @@ private fun SelectableAppPicker(
         value = query,
         onValueChange = { query = it },
         modifier = Modifier.fillMaxWidth(),
-        label = { Text(searchLabel) },
+        placeholder = { Text(searchLabel) },
+        leadingIcon = {
+            Icon(
+                imageVector = Icons.Filled.Search,
+                contentDescription = null,
+                tint = colors.textMuted,
+            )
+        },
         singleLine = true,
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = colors.accentBrand,
-            focusedLabelColor = colors.accentBrand,
             cursorColor = colors.accentBrand,
         ),
     )

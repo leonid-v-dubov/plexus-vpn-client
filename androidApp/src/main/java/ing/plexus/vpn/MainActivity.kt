@@ -624,6 +624,11 @@ class MainActivity : ComponentActivity() {
             val detectedCountryName = detectedNetworkCountry?.let {
                 java.util.Locale.Builder().setRegion(it.uppercase()).build().getDisplayCountry(java.util.Locale.getDefault())
             } ?: stringResource(R.string.country_preset_country_unknown)
+            val countryPresetFlagEmoji = detectedNetworkCountry?.takeIf { it.length == 2 }?.uppercase()?.let { iso ->
+                buildString {
+                    iso.forEach { ch -> append(String(Character.toChars(0x1F1E6 + (ch - 'A')))) }
+                }
+            }
             val countryPresetStatusLine = if (countryPresetAvailableNow) {
                 stringResource(R.string.country_preset_current, detectedCountryName)
             } else {
@@ -714,6 +719,13 @@ class MainActivity : ComponentActivity() {
                 countryPresetCurrent = countryPresetStatusLine,
                 countryPresetDescription = stringResource(R.string.country_preset_description),
                 countryPresetDomainsDescription = stringResource(R.string.country_preset_domains_description),
+                countryPresetAppsBoxTitle = stringResource(R.string.country_preset_apps_box_title, detectedCountryName),
+                countryPresetAppsBoxSub = stringResource(R.string.country_preset_apps_box_sub),
+                countryPresetDomainsBoxTitle = stringResource(
+                    R.string.country_preset_domains_box_title,
+                    detectedNetworkCountry.orEmpty(),
+                ),
+                countryPresetDomainsBoxSub = stringResource(R.string.country_preset_domains_box_sub),
                 countryPresetPrivacyNote = stringResource(R.string.country_preset_privacy_note),
                 countryPresetViewRules = stringResource(R.string.country_preset_view_rules),
                 countryPresetRulesTitle = stringResource(R.string.country_preset_rules_title),
@@ -1052,6 +1064,7 @@ class MainActivity : ComponentActivity() {
                         dnsFilterAllowlistSaveError = dnsFilterAllowlistSaveError,
                         onDnsFilterAllowlistSave = ::saveDnsFilterAllowlist,
                         countryPresetAvailable = countryPresetAvailableNow,
+                        countryPresetFlag = countryPresetFlagEmoji,
                         domainBypassAtoms = domainBypassAtomsDisplay,
                         includeDomainAtoms = includeDomainAtomsDisplay,
                         domainBypassSaveError = domainBypassSaveError,

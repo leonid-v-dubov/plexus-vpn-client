@@ -146,6 +146,10 @@
     <string name="country_preset_unsupported">Current country — %1$s. Presets are not supported for this country yet.</string>
     <string name="country_preset_country_unknown">unknown</string>
     <string name="country_preset_description">Exclude key apps of the country you are in from VPN traffic</string>
+    <string name="country_preset_apps_box_title">Local apps (%1$s)</string>
+    <string name="country_preset_apps_box_sub">Banks, government services and transport</string>
+    <string name="country_preset_domains_box_title">Local domains (.%1$s and services)</string>
+    <string name="country_preset_domains_box_sub">Automatic bypass for the region</string>
     <string name="country_preset_domains_description">Exclude websites and services of the country you are in from VPN traffic</string>
     <string name="country_preset_privacy_note">Bypassed traffic goes directly, outside the VPN, and stays visible to your internet provider.</string>
     <string name="country_preset_view_rules">Bypass rules</string>
