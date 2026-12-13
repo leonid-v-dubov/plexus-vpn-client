@@ -48,8 +48,9 @@ no separate DNS daemon are required.
    stay inside the selected tunnel even when inclusion mode otherwise ends in
    a direct catch-all.
 4. A second routing rule sends all TUN `tcp,udp` traffic with destination port
-   53 to the `dns-filter` outbound. The rule is deliberately separate from the
-   internal-resolver rule.
+   53 to the `dns-filter` outbound — except queries already addressed at private
+   resolver IPs, which never reach the filter (see below). The rule is
+   deliberately separate from the internal-resolver rule.
 5. `dns-filter` evaluates its rules in order:
    1. user allowlist domains: `direct`;
    2. `ext:plexus-filter.dat:ADTRACK`, when the category is enabled:
@@ -79,11 +80,29 @@ client rules. The effective order must remain:
 
 1. `INVALID_UID` (`-1`) blackhole;
 2. night-saver blocked application UID blackhole, when active;
-3. `inboundTag: dns-vpn -> proxy`;
-4. `network: tcp,udp` + `port: 53 -> dns-filter`;
-5. inclusion-mode proxied application UID rule, when present;
-6. split-tunnel domain/ip rules;
-7. inclusion-mode terminal `tcp,udp -> direct` catch-all, when present.
+3. `network: tcp,udp` + `port: 53` + private-resolver destination CIDRs ->
+   `direct` (the base-config head rule, compiled ahead of the interception
+   pair);
+4. `inboundTag: dns-vpn -> proxy`;
+5. `network: tcp,udp` + `port: 53 -> dns-filter`;
+6. inclusion-mode proxied application UID rule, when present;
+7. split-tunnel domain/ip rules;
+8. inclusion-mode terminal `tcp,udp -> direct` catch-all, when present.
+
+The private-resolver head rule is a deliberate carve-out: applications that
+bypass the tunnel resolver and address carrier-internal or home private
+resolvers directly (observed blackholed in edge warning logs as
+`udp:10.219.250.x:53` and `udp:192.168.1.254:53`) can only be answered by
+those resolvers — the tunnel blackholes private-IP UDP by design and the
+filter's 1.1.1.1 rewrite cannot resolve carrier-internal names either.
+Sending them direct is privacy-neutral because the application itself chose
+a resolver its own network operator already operates. The rule matches
+explicit CIDRs (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
+`100.64.0.0/10`, link-local, loopback, v6 ULA/link-local) rather than
+`geoip:private` so it does not depend on a bundled geoip database, and it
+is dropped together with every other direct rule in vkturn whitelist
+suppress-bypass mode, where the nothing-goes-direct invariant stays
+absolute.
 
 Do not move the DNS interception rule behind the inclusion UID rule, behind
 bypass rules or behind the terminal direct rule: non-blocked DNS still exits
