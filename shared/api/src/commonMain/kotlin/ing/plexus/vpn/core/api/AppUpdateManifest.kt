@@ -11,10 +11,22 @@ data class AppUpdateArtifact(
     val sizeBytes: Long,
 )
 
+/** Detached-signature envelope carried inside the manifest document. The
+ *  signature is detached in the cryptographic sense — it signs a canonical
+ *  rendering of the validated content fields, never the raw JSON bytes — but
+ *  embedded in the same file so publication stays atomic: one immutable
+ *  document either verifies as a whole or is worthless. */
+data class AppUpdateManifestSignature(
+    val alg: String,
+    val kid: String,
+    val value: String,
+)
+
 data class AppUpdateManifest(
     val version: String,
     val versionCode: Int,
     val artifacts: Map<String, AppUpdateArtifact>,
+    val signature: AppUpdateManifestSignature? = null,
 ) {
     fun selectArtifact(supportedAbis: List<String>): Pair<String, AppUpdateArtifact>? {
         supportedAbis.forEach { abi ->
@@ -25,6 +37,28 @@ data class AppUpdateManifest(
 
     companion object {
         const val UniversalAbi = "universal"
+
+        /** The canonical byte contract the update signature covers. Built
+         *  exclusively from validated, normalized model values — never from
+         *  raw JSON — so key ordering, whitespace and optional unknown fields
+         *  of the wire document cannot affect it, and a stripped or reordered
+         *  document verifies only when every content byte matches the signed
+         *  intent. Newlines are deterministic and abi keys sort ordinal. */
+        fun canonicalSignedContent(manifest: AppUpdateManifest): String {
+            val lines = mutableListOf(
+                "plexus-vpn-update-manifest/v1",
+                manifest.version,
+                manifest.versionCode.toString(),
+            )
+            manifest.artifacts.keys.sorted().forEach { abi ->
+                val artifact = manifest.artifacts.getValue(abi)
+                lines.add(
+                    listOf(abi, artifact.fileName, artifact.sha256.lowercase(), artifact.sizeBytes.toString())
+                        .joinToString("|"),
+                )
+            }
+            return lines.joinToString("\n", postfix = "\n")
+        }
     }
 }
 
@@ -54,8 +88,33 @@ object AppUpdateManifestParser {
             abi to AppUpdateArtifact(fileName, sha256, sizeBytes)
         }
         if (artifacts.isEmpty()) return null
-        AppUpdateManifest(version, versionCode, artifacts)
+        val signature = parseSignature(root)
+        AppUpdateManifest(version, versionCode, artifacts, signature)
     }.getOrNull()
+
+    private val kidPattern = Regex("[0-9a-fA-F]{16}")
+    private val signatureValuePattern = Regex("[A-Za-z0-9+/=]{64,200}")
+
+    /** The signature object is optional at parse time — enforcement lives in
+     *  the update controller — but when present it must be exactly shaped:
+     *  a malformed signature block invalidates the whole document, because a
+     *  host stripped down to a broken signature is indistinguishable from an
+     *  attack and must never silently degrade to unsigned acceptance. */
+    private fun parseSignature(root: JsonObject): AppUpdateManifestSignature? {
+        val signatureObject = root["signature"] as? JsonObject ?: return null
+        val alg = signatureObject.string("alg")
+            ?.takeIf { it == SignatureAlgorithm }
+            ?: throw IllegalArgumentException("unknown update signature algorithm")
+        val kid = signatureObject.string("kid")
+            ?.takeIf { kidPattern.matches(it) }?.lowercase()
+            ?: throw IllegalArgumentException("malformed update signature key id")
+        val value = signatureObject.string("value")
+            ?.takeIf { signatureValuePattern.matches(it) }
+            ?: throw IllegalArgumentException("malformed update signature value")
+        return AppUpdateManifestSignature(alg, kid, value)
+    }
+
+    const val SignatureAlgorithm = "ECDSA_P256_SHA256"
 
     private fun JsonObject.string(name: String): String? =
         (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }

@@ -115,6 +115,17 @@ class AppUpdateController(private val context: Context) {
                     )
                     throw IOException("invalid update manifest")
                 }
+                if (!AppUpdateSignatureVerifier.verify(manifest)) {
+                    // unsigned or wrongly signed manifests are attack-shaped
+                    // exactly like malformed ones — TLS and the artifact hash
+                    // alone never proved the document came from the owner
+                    diagnosticLog?.basic(
+                        "update.manifest.signature-invalid",
+                        "source" to source.wireValue,
+                        "host" to hostLabel,
+                    )
+                    throw IOException("update manifest signature invalid")
+                }
                 diagnosticLog?.verbose(
                     "update.manifest.parsed",
                     "source" to source.wireValue,
