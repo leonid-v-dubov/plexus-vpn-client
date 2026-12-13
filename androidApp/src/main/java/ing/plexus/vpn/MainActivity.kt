@@ -212,10 +212,8 @@ class MainActivity : ComponentActivity() {
     private var feedbackState by mutableStateOf(FeedbackUiState())
     private var domainBypassSaving by mutableStateOf(false)
     private var domainBypassSaveError by mutableStateOf(false)
-    private var domainBypassSaveSuccess by mutableStateOf(false)
     private var dnsFilterAllowlistSaving by mutableStateOf(false)
     private var dnsFilterAllowlistSaveError by mutableStateOf(false)
-    private var dnsFilterAllowlistSaveSuccess by mutableStateOf(false)
     private var splitTunnelSyncBusy by mutableStateOf(false)
     private var splitTunnelSyncError by mutableStateOf(false)
     private var splitTunnelConflictState by mutableStateOf<VpnAuthClient.SplitTunnelAccountState?>(null)
@@ -692,7 +690,6 @@ class MainActivity : ComponentActivity() {
                 countryPresetRulesSyntax = stringResource(R.string.country_preset_rules_syntax),
                 countryPresetRulesEmpty = stringResource(R.string.country_preset_rules_empty),
                 countryPresetEditSignIn = stringResource(R.string.country_preset_edit_sign_in),
-                countryPresetSaveSuccess = stringResource(R.string.country_preset_save_success),
                 countryPresetSaveError = stringResource(R.string.country_preset_save_error),
                 countryPresetOverwriteTitle = stringResource(R.string.country_preset_overwrite_title),
                 countryPresetOverwriteText = stringResource(R.string.country_preset_overwrite_text),
@@ -1012,7 +1009,6 @@ class MainActivity : ComponentActivity() {
                         onDnsFilterThreatsEnabledChange = ::setDnsFilterThreatsEnabled,
                         dnsFilterAllowlistSaving = dnsFilterAllowlistSaving,
                         dnsFilterAllowlistSaveError = dnsFilterAllowlistSaveError,
-                        dnsFilterAllowlistSaveSuccess = dnsFilterAllowlistSaveSuccess,
                         onDnsFilterAllowlistSave = ::saveDnsFilterAllowlist,
                         countryPresetAvailable = countryPresetAvailableNow,
                         domainBypassAtoms = domainBypassAtomsDisplay,
@@ -1020,7 +1016,6 @@ class MainActivity : ComponentActivity() {
                         domainBypassEditable = true,
                         domainBypassSaving = domainBypassSaving,
                         domainBypassSaveError = domainBypassSaveError,
-                        domainBypassSaveSuccess = domainBypassSaveSuccess,
                         domainPresetChecked = domainPresetCheckedNow,
                         domainPresetOverwriteNeeded = domainPresetOverwriteNeededNow,
                         onSplitTunnelDomainSave = ::saveSplitTunnelDomainRules,
@@ -2127,20 +2122,19 @@ class MainActivity : ComponentActivity() {
         scheduleSplitTunnelUpload()
     }
 
-    private fun saveSplitTunnelDomainRules(mode: SplitTunnelMode, raw: String) {
-        if (domainBypassSaving) return
+    private fun saveSplitTunnelDomainRules(mode: SplitTunnelMode, raw: String): Boolean {
+        if (domainBypassSaving) return false
         val atoms = normalizeBypassInput(raw)
         val atomPattern = Regex("(domain:|geosite:|geoip:|full:|keyword:)?[a-z0-9*_.-]+")
         if (atoms.size > 100 || atoms.any { it.length > 120 || !atomPattern.matches(it) }) {
             domainBypassSaveError = true
-            domainBypassSaveSuccess = false
-            return
+            return false
         }
         if (mode == SplitTunnelMode.Include && atoms.isEmpty() && settingsState.splitTunnelInclusions.isEmpty() &&
             settingsState.splitTunnelMode == SplitTunnelMode.Include
         ) {
             Toast.makeText(this, R.string.split_tunnel_include_required, Toast.LENGTH_LONG).show()
-            return
+            return false
         }
         if (mode == SplitTunnelMode.Include) {
             settingsStore.setSplitTunnelIncludeDomainAtoms(atoms)
@@ -2148,9 +2142,10 @@ class MainActivity : ComponentActivity() {
             settingsStore.setSplitTunnelExcludeDomainAtoms(atoms)
         }
         domainBypassSaveError = false
-        domainBypassSaveSuccess = true
+        Toast.makeText(this, R.string.country_preset_save_success, Toast.LENGTH_SHORT).show()
         refreshSplitTunnelSettingsState()
         scheduleSplitTunnelUpload()
+        return true
     }
 
     private fun setSplitTunnelAppIncluded(packageName: String, included: Boolean) {
@@ -2455,8 +2450,8 @@ class MainActivity : ComponentActivity() {
         settingsState = settingsState.copy(dnsFilterThreatsEnabled = enabled)
     }
 
-    private fun saveDnsFilterAllowlist(raw: String) {
-        if (!dnsFilteringAvailable || dnsFilterAllowlistSaving) return
+    private fun saveDnsFilterAllowlist(raw: String): Boolean {
+        if (!dnsFilteringAvailable || dnsFilterAllowlistSaving) return false
         val tokens = raw.lineSequence()
             .map { it.substringBefore('#') }
             .joinToString(" ")
@@ -2466,16 +2461,16 @@ class MainActivity : ComponentActivity() {
         val converted = tokens.map { atom -> runCatching { IDN.toASCII(atom).lowercase() }.getOrNull() }
         if (tokens.size > 100 || converted.any { it == null || invalidDnsAllowlistAtom(it) }) {
             dnsFilterAllowlistSaveError = true
-            dnsFilterAllowlistSaveSuccess = false
-            return
+            return false
         }
         val atoms = converted.filterNotNull().distinct()
         dnsFilterAllowlistSaving = true
         settingsStore.setDnsFilterAllowlist(atoms)
         dnsFilterAllowlistSaving = false
         dnsFilterAllowlistSaveError = false
-        dnsFilterAllowlistSaveSuccess = true
+        Toast.makeText(this, R.string.country_preset_save_success, Toast.LENGTH_SHORT).show()
         settingsState = settingsState.copy(dnsFilterAllowlist = atoms)
+        return true
     }
 
     private fun invalidDnsAllowlistAtom(atom: String): Boolean {
@@ -3078,7 +3073,6 @@ class MainActivity : ComponentActivity() {
         settingsStore.setDomainBypassEnabled(true)
         settingsState = settingsState.copy(domainBypassEnabled = true)
         domainBypassSaveError = false
-        domainBypassSaveSuccess = true
         refreshSplitTunnelSettingsState()
         scheduleSplitTunnelUpload()
     }

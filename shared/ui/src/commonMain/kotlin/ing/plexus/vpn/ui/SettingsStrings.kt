@@ -54,7 +54,6 @@ data class SettingsScreenStrings(
     val countryPresetRulesSyntax: String,
     val countryPresetRulesEmpty: String,
     val countryPresetEditSignIn: String,
-    val countryPresetSaveSuccess: String,
     val countryPresetSaveError: String,
     val countryPresetOverwriteTitle: String,
     val countryPresetOverwriteText: String,

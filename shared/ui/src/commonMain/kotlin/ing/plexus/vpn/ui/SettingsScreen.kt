@@ -84,18 +84,16 @@ fun SettingsScreen(
     onDnsFilterThreatsEnabledChange: (Boolean) -> Unit,
     dnsFilterAllowlistSaving: Boolean,
     dnsFilterAllowlistSaveError: Boolean,
-    dnsFilterAllowlistSaveSuccess: Boolean,
-    onDnsFilterAllowlistSave: (String) -> Unit,
+    onDnsFilterAllowlistSave: (String) -> Boolean,
     countryPresetAvailable: Boolean,
     domainBypassAtoms: List<String>,
     includeDomainAtoms: List<String>,
     domainBypassEditable: Boolean,
     domainBypassSaving: Boolean,
     domainBypassSaveError: Boolean,
-    domainBypassSaveSuccess: Boolean,
     domainPresetChecked: Boolean,
     domainPresetOverwriteNeeded: Boolean,
-    onSplitTunnelDomainSave: (SplitTunnelMode, String) -> Unit,
+    onSplitTunnelDomainSave: (SplitTunnelMode, String) -> Boolean,
     onDomainPresetOverwrite: () -> Unit,
     onKillSwitchEnabledChange: (Boolean) -> Unit,
     onOpenSystemVpnSettings: () -> Unit,
@@ -177,7 +175,6 @@ fun SettingsScreen(
             domainBypassEditable = domainBypassEditable,
             domainBypassSaving = domainBypassSaving,
             domainBypassSaveError = domainBypassSaveError,
-            domainBypassSaveSuccess = domainBypassSaveSuccess,
             domainPresetChecked = domainPresetChecked,
             domainPresetOverwriteNeeded = domainPresetOverwriteNeeded,
             onSplitTunnelDomainSave = onSplitTunnelDomainSave,
@@ -193,7 +190,6 @@ fun SettingsScreen(
             onDnsFilterThreatsEnabledChange = onDnsFilterThreatsEnabledChange,
             allowlistSaving = dnsFilterAllowlistSaving,
             allowlistSaveError = dnsFilterAllowlistSaveError,
-            allowlistSaveSuccess = dnsFilterAllowlistSaveSuccess,
             onAllowlistSave = onDnsFilterAllowlistSave,
             modifier = modifier,
         )
@@ -807,10 +803,9 @@ private fun SplitTunnelingSettingsScreen(
     domainBypassEditable: Boolean,
     domainBypassSaving: Boolean,
     domainBypassSaveError: Boolean,
-    domainBypassSaveSuccess: Boolean,
     domainPresetChecked: Boolean,
     domainPresetOverwriteNeeded: Boolean,
-    onSplitTunnelDomainSave: (SplitTunnelMode, String) -> Unit,
+    onSplitTunnelDomainSave: (SplitTunnelMode, String) -> Boolean,
     onDomainPresetOverwrite: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -919,9 +914,7 @@ private fun SplitTunnelingSettingsScreen(
                     editable = domainBypassEditable,
                     saving = domainBypassSaving,
                     saveError = domainBypassSaveError,
-                    saveSuccess = domainBypassSaveSuccess,
                     signInHint = strings.countryPresetEditSignIn,
-                    saveSuccessText = strings.countryPresetSaveSuccess,
                     saveErrorText = strings.countryPresetSaveError,
                     saveText = strings.save,
                     cancelText = strings.cancel,
@@ -960,9 +953,7 @@ private fun SplitTunnelingSettingsScreen(
                     editable = true,
                     saving = domainBypassSaving,
                     saveError = domainBypassSaveError,
-                    saveSuccess = domainBypassSaveSuccess,
                     signInHint = strings.countryPresetEditSignIn,
-                    saveSuccessText = strings.countryPresetSaveSuccess,
                     saveErrorText = strings.countryPresetSaveError,
                     saveText = strings.save,
                     cancelText = strings.cancel,
@@ -1045,8 +1036,7 @@ private fun DnsFilteringSettingsScreen(
     onDnsFilterThreatsEnabledChange: (Boolean) -> Unit,
     allowlistSaving: Boolean,
     allowlistSaveError: Boolean,
-    allowlistSaveSuccess: Boolean,
-    onAllowlistSave: (String) -> Unit,
+    onAllowlistSave: (String) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     SettingsScaffold(
@@ -1093,9 +1083,7 @@ private fun DnsFilteringSettingsScreen(
                 editable = true,
                 saving = allowlistSaving,
                 saveError = allowlistSaveError,
-                saveSuccess = allowlistSaveSuccess,
                 signInHint = "",
-                saveSuccessText = strings.countryPresetSaveSuccess,
                 saveErrorText = strings.dnsFilterAllowlistSaveError,
                 saveText = strings.save,
                 cancelText = strings.cancel,
@@ -1704,13 +1692,11 @@ private fun DomainBypassRulesRow(
     editable: Boolean,
     saving: Boolean,
     saveError: Boolean,
-    saveSuccess: Boolean,
     signInHint: String,
-    saveSuccessText: String,
     saveErrorText: String,
     saveText: String,
     cancelText: String,
-    onSave: (String) -> Unit,
+    onSave: (String) -> Boolean,
     editTrigger: Int = 0,
 ) {
     val colors = plexusSemanticColors()
@@ -1752,7 +1738,9 @@ private fun DomainBypassRulesRow(
                 if (editable) {
                     TextButton(
                         enabled = !saving,
-                        onClick = { onSave(draft) },
+                        onClick = {
+                            if (onSave(draft)) open = false
+                        },
                     ) {
                         Text(text = saveText)
                     }
@@ -1818,14 +1806,6 @@ private fun DomainBypassRulesRow(
                         Text(
                             text = saveErrorText,
                             color = colors.warning,
-                            fontSize = PlexusTypography.Caption.fontSize,
-                            lineHeight = PlexusTypography.Caption.lineHeight,
-                        )
-                    }
-                    if (saveSuccess) {
-                        Text(
-                            text = saveSuccessText,
-                            color = colors.accentPrimary,
                             fontSize = PlexusTypography.Caption.fontSize,
                             lineHeight = PlexusTypography.Caption.lineHeight,
                         )
