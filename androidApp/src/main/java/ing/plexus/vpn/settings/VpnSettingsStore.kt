@@ -378,12 +378,72 @@ class VpnSettingsStore(context: Context) {
             .apply()
     }
 
-    /** Hidden opt-in for the vkturn relay transport: off by default, only
-     *  meaningful on builds that carry the private harvester artifact. */
-    fun vkturnOptInEnabled(): Boolean = preferences.getBoolean(KeyVkturnOptIn, false)
+    /** Time-bounded consent for the vkturn relay transport. The consent is
+     *  granted contextually — when every regular transport has failed — and
+     *  expires after VkturnConsentPolicy.ConsentValidityMs; the transport
+     *  never engages on a stored permanent opt-in. The legacy boolean is
+     *  migrated once into a fresh grant window: a user who already accepted
+     *  the risks keeps the feature for one validity period, then re-confirms
+     *  at the next incident like everyone else. */
+    fun vkturnConsentExpiresAtMs(nowEpochMs: Long): Long {
+        val stored = preferences.getLong(KeyVkturnConsentExpiresAt, 0L)
+        if (stored > 0L) return stored
+        if (!preferences.getBoolean(KeyVkturnOptIn, false)) return 0L
+        val migrated = ing.plexus.vpn.core.control.VkturnConsentPolicy.consentExpiryFor(nowEpochMs)
+        preferences.edit()
+            .remove(KeyVkturnOptIn)
+            .putLong(KeyVkturnConsentExpiresAt, migrated)
+            .apply()
+        return migrated
+    }
 
-    fun setVkturnOptInEnabled(enabled: Boolean) {
-        preferences.edit().putBoolean(KeyVkturnOptIn, enabled).apply()
+    fun vkturnConsentValid(nowEpochMs: Long): Boolean =
+        ing.plexus.vpn.core.control.VkturnConsentPolicy.consentValid(
+            vkturnConsentExpiresAtMs(nowEpochMs), nowEpochMs)
+
+    fun grantVkturnConsent(nowEpochMs: Long) {
+        preferences.edit()
+            .putLong(KeyVkturnConsentExpiresAt,
+                ing.plexus.vpn.core.control.VkturnConsentPolicy.consentExpiryFor(nowEpochMs))
+            .remove(KeyVkturnConsentDeclinedAt)
+            .remove(KeyVkturnConsentPendingSince)
+            .apply()
+    }
+
+    fun revokeVkturnConsent() {
+        preferences.edit()
+            .remove(KeyVkturnConsentExpiresAt)
+            .remove(KeyVkturnConsentPendingSince)
+            .apply()
+    }
+
+    /** The most recent contextual-prompt decline instant, or 0. */
+    fun vkturnConsentDeclinedAtMs(): Long = preferences.getLong(KeyVkturnConsentDeclinedAt, 0L)
+
+    fun markVkturnConsentDeclined(nowEpochMs: Long) {
+        preferences.edit()
+            .putLong(KeyVkturnConsentDeclinedAt, nowEpochMs)
+            .remove(KeyVkturnConsentPendingSince)
+            .apply()
+    }
+
+    fun vkturnConsentDeclineCooldownActive(nowEpochMs: Long): Boolean =
+        ing.plexus.vpn.core.control.VkturnConsentPolicy.declineCooldownActive(
+            vkturnConsentDeclinedAtMs(), nowEpochMs)
+
+    /** Incident marker written by the service when a total connect failure
+     *  leaves the unconsented reserve as the only untried path. The activity
+     *  surfaces the consent decision while the marker stands; success,
+     *  consent and decline all clear it. */
+    fun vkturnConsentPendingSinceMs(): Long = preferences.getLong(KeyVkturnConsentPendingSince, 0L)
+
+    fun markVkturnConsentPending(nowEpochMs: Long) {
+        if (preferences.getLong(KeyVkturnConsentPendingSince, 0L) > 0L) return
+        preferences.edit().putLong(KeyVkturnConsentPendingSince, nowEpochMs).apply()
+    }
+
+    fun clearVkturnConsentPending() {
+        preferences.edit().remove(KeyVkturnConsentPendingSince).apply()
     }
 
     /** Whether the experimental settings section has been revealed
@@ -421,6 +481,9 @@ class VpnSettingsStore(context: Context) {
         private const val KeyVpnPauseUntil = "vpn_pause_until"
         private const val KeyAutomaticSubscriptionRefreshAttemptAt = "automatic_subscription_refresh_attempt_at"
         private const val KeyVkturnOptIn = "vkturn_opt_in"
+        private const val KeyVkturnConsentExpiresAt = "vkturn_consent_expires_at"
+        private const val KeyVkturnConsentDeclinedAt = "vkturn_consent_declined_at"
+        private const val KeyVkturnConsentPendingSince = "vkturn_consent_pending_since"
         private const val KeyExperimentalRevealed = "experimental_revealed"
         private const val KeyNightSaverEnabled = "night_saver_enabled"
         private const val KeyNightSaverStartMinute = "night_saver_start_minute"

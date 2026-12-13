@@ -397,7 +397,11 @@
     <string name="vkturn_transport_title">VK Relay fallback transport</string>
     <string name="vkturn_transport_summary">Relays tunnel traffic through third-party VK servers when enabled.</string>
     <string name="vkturn_consent_title">Enable VK Relay transport?</string>
-    <string name="vkturn_consent_body">This transport relays VPN traffic through third-party TURN servers operated by VK/mail.ru. The relay operator can see connection metadata: your IP, the tunnel server IP, traffic volume and timing — never the contents, which stay end-to-end encrypted. It uses an unofficial API access path that may break at any time and may violate the operator\'s terms of service. It is a bonus path for heavily restricted networks, not a primary transport.</string>
+    <string name="vkturn_consent_body">This transport relays VPN traffic through third-party TURN servers operated by VK/mail.ru. The relay operator can see connection metadata: your IP, the tunnel server IP, traffic volume and timing — never the contents, which stay end-to-end encrypted. It uses an unofficial API access path that may break at any time and may violate the operator\'s terms of service. It is a bonus path for heavily restricted networks, not a primary transport. Your consent is remembered for 7 days, then asked again at the next outage.</string>
     <string name="vkturn_consent_checkbox">I understand and accept these risks</string>
     <string name="vkturn_enable">Enable</string>
+    <string name="vkturn_consent_contextual_lead">All regular transports are unreachable right now.</string>
+    <string name="vkturn_consent_notification_channel_name">Connectivity alerts</string>
+    <string name="vkturn_consent_notification_title">All connections failed</string>
+    <string name="vkturn_consent_notification_text">A reserve channel is available. Tap to review its risks and decide.</string>
 </resources>
