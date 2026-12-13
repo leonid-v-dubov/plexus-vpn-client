@@ -1,10 +1,54 @@
 # Release artifact layout (direct distribution)
 
-The `full` flavor is the direct-distribution channel: signed APKs are built
-locally and uploaded to the website (vpn.plexus.ing) out-of-band — they are
+The `full` flavor is the direct-distribution channel: unsigned APKs are built
+by the manual `release` GitHub workflow, signed locally with the offline-held
+upload key and uploaded to the website (vpn.plexus.ing) out-of-band — they are
 never committed to git. The `play` flavor ships as an AAB to Google Play,
 which performs its own ABI delivery, so the split configuration below only
 matters for `full`.
+
+## CI release build (canonical path)
+
+Trigger the `release` workflow manually (`gh workflow run release.yml` or the
+Actions UI). It produces one `release-apks-unsigned` artifact bundle:
+
+- the four per-abi APKs below, built **against a CI-reproduced engine blob** —
+  the workflow rebuilds `libXray.aar` from pristine xray-core v26.11.9 plus
+  the in-repo TLS sniff patch on every run and compares the hash against
+  `engines/xray/libs/UPSTREAM.json`. A match independently confirms the
+  committed blob's provenance; a mismatch means toolchain drift, and the
+  CI-built engine (transparent by construction) is authoritative. The verdict
+  is recorded in `build-manifest.json` — inspect it before publishing.
+- `SHA256SUMS.txt` and `build-manifest.json`. The manifest records the engine
+  hash/match verdict and whether the vkturn harvester was included. The
+  harvester requires the `VKTURN_REPO_PAT` repository secret (read access to
+  the private companion repo); without it the manifest says `vkturnAar:
+  absent` and the artifacts **must not** be published as production releases.
+
+Local builds remain possible exactly as before (the gradle invocation is
+unchanged); the CI path exists so the published bytes carry transparent,
+independently auditable provenance.
+
+## Signing and publishing
+
+The CI artifacts are unsigned because the upload signing key never leaves
+offline owner custody. After downloading and verifying the bundle:
+
+1. Verify the APK hashes against `SHA256SUMS.txt` and inspect
+   `build-manifest.json` (engine verdict, vkturn presence).
+2. Sign each APK locally (keystore parameters live in the owner's private
+   notes, never in git):
+
+   ```
+   apksigner sign --ks <keystore> --ks-key-alias <alias>      --out plexus-vpn-<version>-full-<abi>.apk      androidApp-full-<abi>-release.apk
+   ```
+
+   (AGP zipaligns release APKs even when unsigned, so plain `apksigner sign`
+   is sufficient.) Alternatively a local `./gradlew assembleFullRelease` with
+   the `upload*` gradle properties set still produces signed APKs directly.
+3. Rename to the immutable versioned scheme below if not already named so,
+   and follow the website publish runbook — the manifest signer there hashes
+   the *signed* files.
 
 ## What a release build produces
 
