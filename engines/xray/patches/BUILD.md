@@ -42,6 +42,11 @@ validation, plus the dispatcher `payload.IsFull()` early exit from the same PR.
    `-checklinkname=0` is the documented workaround for `wlynxg/anet`'s
    `net.zoneCache` linkname on current Go; `-s -w` keeps the artifact at the
    official size profile (~32 MB per ABI unstripped-by-default otherwise).
+   For byte-reproducible output add `-buildid=` to the ldflags and export
+   `GOFLAGS=-trimpath`: the stock build embeds a random per-link build id and
+   the random `gomobile-work` tempdir prefix in the generated gobind file
+   paths, so unflagged rebuilds differ in exactly those regions even when
+   every input is identical.
 5. Verify the artifact hash matches `libs/UPSTREAM.json` `aarSha256`.
 
 Once an official `XTLS/libXray` release contains both fixes, delete this file
