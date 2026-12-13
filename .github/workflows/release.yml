@@ -1,0 +1,181 @@
+name: release
+
+# Manual release build for the direct-distribution full flavor.
+#
+# What this pipeline proves and produces:
+#   1. reproduce-libxray rebuilds the xray engine blob from the pinned upstream
+#      sources plus the in-repo patch — transparently, in the open — instead of
+#      trusting the committed self-attested artifact. The hash is compared
+#      against engines/xray/libs/UPSTREAM.json; a match independently confirms
+#      the shipped blob's provenance, a mismatch means toolchain drift, in
+#      which case the CI-built artifact is the one with transparent provenance.
+#   2. build-release-apks assembles the unsigned per-abi release APKs against
+#      the reproduced engine blob, never the committed one.
+#
+# The APKs are deliberately UNSIGNED: the upload signing key stays in offline
+# owner custody. Publishing is build here -> verify hashes -> sign locally with
+# apksigner -> upload (see docs/release-artifacts.md).
+#
+# vkturn harvester: the production feature set needs the optional private AAR.
+# When the VKTURN_REPO_PAT secret (fine-grained PAT, read access to
+# leonid-v-dubov/plexus-vpn-vkturn) is present the workflow builds and includes
+# it; otherwise the artifacts are honestly marked vkturn-absent in
+# build-manifest.json and must not be published as production releases.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reproduce-libxray:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      aar-sha256: ${{ steps.hash.outputs.aar-sha256 }}
+      hash-match: ${{ steps.hash.outputs.hash-match }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: "1.27.3"
+          cache: false
+
+      - name: Install pinned NDK and gomobile
+        run: |
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found; cmdline-tools layout:" >&2
+            ls -laR "$ANDROID_HOME/cmdline-tools" 2>&1 | head -40 >&2
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          "$SDKMANAGER" "ndk;28.2.13676358"
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+
+      - name: Fetch and patch pristine xray-core
+        run: |
+          curl -fsSL -o xray-core.tar.gz https://github.com/XTLS/Xray-core/archive/refs/tags/v26.11.9.tar.gz
+          tar xzf xray-core.tar.gz
+          cd Xray-core-26.11.9
+          patch -p1 --no-backup-if-mismatch < "$GITHUB_WORKSPACE/engines/xray/patches/tls-sniff-multirecord.patch"
+          echo "patch applied cleanly"
+
+      - name: Build libXray.aar through the wrapper with the patched core
+        run: |
+          git clone --depth 1 --branch v26.11.9 https://github.com/XTLS/libXray.git libxray-wrapper
+          cd libxray-wrapper
+          go mod edit -replace github.com/xtls/xray-core="$PWD/../Xray-core-26.11.9"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          "$(go env GOPATH)/bin/gomobile" bind -ldflags '-s -w -checklinkname=0' \
+            -target android -androidapi 24 -o "$GITHUB_WORKSPACE/libXray-repro.aar" \
+            github.com/xtls/libxray
+
+      - name: Compare against the committed provenance hash
+        id: hash
+        run: |
+          BUILT="$(sha256sum libXray-repro.aar | cut -d' ' -f1)"
+          PINNED="$(python3 -c "import json; print(json.load(open('engines/xray/libs/UPSTREAM.json'))['aarSha256'])")"
+          echo "aar-sha256=$BUILT" >> "$GITHUB_OUTPUT"
+          {
+            echo "reproduced: \`$BUILT\`"
+            echo "pinned:     \`$PINNED\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$BUILT" = "$PINNED" ]; then
+            echo "hash-match=true" >> "$GITHUB_OUTPUT"
+            echo "**MATCH** — the committed blob is byte-identical to an independent rebuild from the pinned sources" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "hash-match=false" >> "$GITHUB_OUTPUT"
+            echo "**MISMATCH** — toolchain drift or provenance divergence; the CI artifact (transparent build) is authoritative, investigate before adopting" >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::libXray reproduction hash differs from UPSTREAM.json — see step summary"
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: libxray-reproduced
+          path: libXray-repro.aar
+          if-no-files-found: error
+          retention-days: 30
+
+  build-release-apks:
+    needs: reproduce-libxray
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Install Android compile SDK
+        run: |
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found; cmdline-tools layout:" >&2
+            ls -laR "$ANDROID_HOME/cmdline-tools" 2>&1 | head -40 >&2
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          "$SDKMANAGER" "platforms;android-37.1" "build-tools;36.0.0"
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: libxray-reproduced
+          path: engine-out
+
+      - name: Build the private vkturn harvester when the access secret exists
+        id: vkturn
+        env:
+          VKTURN_REPO_PAT: ${{ secrets.VKTURN_REPO_PAT }}
+        run: |
+          if [ -z "$VKTURN_REPO_PAT" ]; then
+            echo "vkturn=absent" >> "$GITHUB_OUTPUT"
+            echo "::warning::VKTURN_REPO_PAT secret not set — artifacts will NOT contain the vkturn harvester and are not production-publishable"
+            exit 0
+          fi
+          git clone --depth 1 "https://x-access-token:${VKTURN_REPO_PAT}@github.com/leonid-v-dubov/plexus-vpn-vkturn.git" vkturn-src
+          cd vkturn-src
+          ./gradlew :vkturnharvest:assembleRelease --console=plain
+          AAR="$(find . -name 'vkturnharvest-release.aar' | head -1)"
+          if [ -z "$AAR" ]; then
+            echo "::error::vkturn AAR build produced no artifact"
+            exit 1
+          fi
+          cp "$AAR" "$GITHUB_WORKSPACE/vkturn.aar"
+          echo "vkturn=present" >> "$GITHUB_OUTPUT"
+
+      - name: Assemble unsigned release APKs against the reproduced engine
+        run: |
+          ARGS="-Pplexus.gocoreAar=$GITHUB_WORKSPACE/engine-out/libXray-repro.aar"
+          if [ -f vkturn.aar ]; then
+            ARGS="$ARGS -Pplexus.vkturnAar=$GITHUB_WORKSPACE/vkturn.aar"
+          fi
+          ./gradlew :androidApp:assembleFullRelease $ARGS --console=plain
+
+      - name: Checksums and build manifest
+        env:
+          ENGINE_AAR_SHA256: ${{ needs.reproduce-libxray.outputs.aar-sha256 }}
+          ENGINE_HASH_MATCH: ${{ needs.reproduce-libxray.outputs.hash-match }}
+          VKTURN_VERDICT: ${{ steps.vkturn.outputs.vkturn }}
+        run: |
+          cd androidApp/build/outputs/apk/full/release
+          sha256sum *.apk > "$GITHUB_WORKSPACE/SHA256SUMS.txt"
+          cd "$GITHUB_WORKSPACE"
+          python3 scripts/write_release_manifest.py
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-apks-unsigned
+          path: |
+            androidApp/build/outputs/apk/full/release/*.apk
+            SHA256SUMS.txt
+            build-manifest.json
+          if-no-files-found: error
+          retention-days: 30
