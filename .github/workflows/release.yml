@@ -55,6 +55,7 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null
           "$SDKMANAGER" "ndk;28.2.13676358"
           go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
 
       - name: Fetch and patch pristine xray-core
         run: |
