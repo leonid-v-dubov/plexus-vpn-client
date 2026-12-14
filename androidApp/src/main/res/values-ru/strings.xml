@@ -430,9 +430,10 @@
     <string name="split_tunnel_mode_apps_include_description">Остальные идут мимо VPN</string>
     <string name="split_tunnel_mode_domains_exclude_description">Эти сайты без VPN</string>
     <string name="split_tunnel_mode_domains_include_description">Только эти сайты через VPN</string>
-    <string name="split_tunnel_apps_bypass_count">В обходе VPN: %1$d</string>
-    <string name="split_tunnel_apps_through_count">Через VPN: %1$d</string>
-    <string name="split_tunnel_domains_count">Доменов в списке: %1$d</string>
+    <string name="split_tunnel_apps_bypass_count">Выбрано: %1$d (обходят VPN)</string>
+    <string name="split_tunnel_apps_through_count">Выбрано: %1$d (идут через VPN)</string>
+    <string name="split_tunnel_domains_bypass_count">В списке: %1$d (обходят VPN)</string>
+    <string name="split_tunnel_domains_through_count">В списке: %1$d (идут через VPN)</string>
     <string name="split_tunnel_add_domain_hint">например, bahn.de или *.ru</string>
     <string name="split_tunnel_add_domain_button">Добавить</string>
     <string name="split_tunnel_domains_empty">Домены не добавлены</string>

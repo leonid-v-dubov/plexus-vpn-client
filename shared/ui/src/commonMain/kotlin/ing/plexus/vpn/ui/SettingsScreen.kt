@@ -1320,7 +1320,14 @@ private fun SplitTunnelDomainEditor(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = java.lang.String.format(strings.splitTunnelDomainsCount, atoms.size),
+            text = java.lang.String.format(
+                if (mode == SplitTunnelMode.Include) {
+                    strings.splitTunnelDomainsThroughCount
+                } else {
+                    strings.splitTunnelDomainsBypassCount
+                },
+                atoms.size,
+            ),
             modifier = Modifier.weight(1f),
             color = colors.textMuted,
             fontSize = PlexusTypography.Caption.fontSize,
@@ -2453,16 +2460,24 @@ private fun SelectableAppPicker(
     if (visibleApps.isEmpty()) {
         SettingsCaption(text = noAppsText)
     } else {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            visibleApps.forEach { app ->
+        Column {
+            visibleApps.forEachIndexed { index, app ->
                 val excluded = app.packageName in selectedPackages
+                if (index > 0) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 0.5.dp)
+                            .background(colors.border.copy(alpha = 0.5f)),
+                    )
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 44.dp)
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(PlexusRadius.Control))
                         .clickable { onAppToggle(app.packageName, !excluded) }
-                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                        .padding(horizontal = 4.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -2488,14 +2503,22 @@ private fun SelectableAppPicker(
                             )
                         }
                     }
-                    Text(
-                        text = app.label,
-                        modifier = Modifier.weight(1f),
-                        color = colors.textPrimary,
-                        fontSize = PlexusTypography.BodySmall.fontSize,
-                        lineHeight = PlexusTypography.BodySmall.lineHeight,
-                        maxLines = 1,
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = app.label,
+                            color = colors.textPrimary,
+                            fontSize = PlexusTypography.BodySmall.fontSize,
+                            lineHeight = PlexusTypography.BodySmall.lineHeight,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = app.packageName,
+                            color = colors.textMuted,
+                            fontSize = PlexusTypography.Caption.fontSize,
+                            lineHeight = PlexusTypography.Caption.lineHeight,
+                            maxLines = 1,
+                        )
+                    }
                     Checkbox(
                         checked = excluded,
                         onCheckedChange = { checked -> onAppToggle(app.packageName, checked) },

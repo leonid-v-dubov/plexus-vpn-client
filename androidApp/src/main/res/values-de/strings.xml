@@ -422,9 +422,10 @@
     <string name="split_tunnel_mode_apps_include_description">Alle anderen gehen am VPN vorbei</string>
     <string name="split_tunnel_mode_domains_exclude_description">Diese Websites ohne VPN</string>
     <string name="split_tunnel_mode_domains_include_description">Nur diese Websites über das VPN</string>
-    <string name="split_tunnel_apps_bypass_count">Umgehen VPN: %1$d</string>
-    <string name="split_tunnel_apps_through_count">Über VPN: %1$d</string>
-    <string name="split_tunnel_domains_count">Domains in der Liste: %1$d</string>
+    <string name="split_tunnel_apps_bypass_count">Ausgewählt: %1$d (ohne VPN)</string>
+    <string name="split_tunnel_apps_through_count">Ausgewählt: %1$d (über VPN)</string>
+    <string name="split_tunnel_domains_bypass_count">In der Liste: %1$d (ohne VPN)</string>
+    <string name="split_tunnel_domains_through_count">In der Liste: %1$d (über VPN)</string>
     <string name="split_tunnel_add_domain_hint">z. B. bahn.de oder *.ru</string>
     <string name="split_tunnel_add_domain_button">Hinzufügen</string>
     <string name="split_tunnel_domains_empty">Noch keine Domains hinzugefügt</string>
