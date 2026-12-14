@@ -420,7 +420,13 @@ class PlexusVpnService : VpnService() {
             applicationContext,
             trafficStatsStore,
             excludedPackages = {
-                if (settingsStore.splitTunnelEnabled()) settingsStore.splitTunnelExclusions() else emptySet()
+                if (settingsStore.splitTunnelAppsEnabled() &&
+                    settingsStore.splitTunnelAppsMode() == SplitTunnelMode.Exclude
+                ) {
+                    settingsStore.splitTunnelExclusions()
+                } else {
+                    emptySet()
+                }
             },
         )
         trafficSampler = sampler
@@ -1060,13 +1066,13 @@ class PlexusVpnService : VpnService() {
     }
 
     private fun applySplitTunneling(builder: Builder) {
-        if (!settingsStore.splitTunnelEnabled()) return
+        if (!settingsStore.splitTunnelAppsEnabled()) return
         // While the night restriction is active the tunnel must capture the
         // disallowed apps before xray can blackhole them. Split-tunnel
         // exclusions therefore apply again only after the normal daytime
         // policy is restored.
         if (nightSaverController.activeNow() && settingsStore.nightSaverTrafficLimitEnabled()) return
-        when (settingsStore.splitTunnelMode()) {
+        when (settingsStore.splitTunnelAppsMode()) {
             SplitTunnelMode.Exclude -> settingsStore.splitTunnelExclusions().forEach { packageName ->
                 runCatching { builder.addDisallowedApplication(packageName) }
             }
@@ -1082,8 +1088,14 @@ class PlexusVpnService : VpnService() {
      * direct catch-all, so app-only inclusion cannot be inverted into direct
      * traffic by the domain catch-all. */
     private fun currentSplitTunnelProxiedProcessUids(): Set<Int> {
-        if (!settingsStore.splitTunnelEnabled()) return emptySet()
-        if (settingsStore.splitTunnelMode() != SplitTunnelMode.Include) return emptySet()
+        // The pin is only needed when a terminal direct catch-all exists at
+        // all — that rule is present exactly when the domains contour runs in
+        // inclusion mode. Without it the default xray direction already
+        // proxies everything inside the tunnel.
+        if (!settingsStore.splitTunnelAppsEnabled()) return emptySet()
+        if (settingsStore.splitTunnelAppsMode() != SplitTunnelMode.Include) return emptySet()
+        if (!settingsStore.splitTunnelDomainsEnabled()) return emptySet()
+        if (settingsStore.splitTunnelDomainsMode() != SplitTunnelMode.Include) return emptySet()
         if (nightSaverController.activeNow() && settingsStore.nightSaverTrafficLimitEnabled()) return emptySet()
         val includedPackages = settingsStore.splitTunnelInclusions()
         if (includedPackages.isEmpty()) return emptySet()

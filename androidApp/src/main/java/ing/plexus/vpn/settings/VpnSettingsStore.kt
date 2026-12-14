@@ -22,6 +22,10 @@ class VpnSettingsStore(context: Context) {
             ?: PlexusLanguage.System,
         splitTunnelEnabled = preferences.getBoolean(KeySplitTunnelEnabled, false),
         splitTunnelMode = splitTunnelMode(),
+        splitTunnelAppsEnabled = splitTunnelAppsEnabled(),
+        splitTunnelAppsMode = splitTunnelAppsMode(),
+        splitTunnelDomainsEnabled = splitTunnelDomainsEnabled(),
+        splitTunnelDomainsMode = splitTunnelDomainsMode(),
         splitTunnelExclusions = effectiveSplitTunnelExclusions(),
         splitTunnelInclusions = splitTunnelInclusions(),
         splitTunnelExcludeDomainAtoms = splitTunnelExcludeDomainAtoms(),
@@ -51,6 +55,60 @@ class VpnSettingsStore(context: Context) {
 
     fun setSplitTunnelEnabled(enabled: Boolean) {
         preferences.edit().putBoolean(KeySplitTunnelEnabled, enabled).apply()
+    }
+
+    /** Per-entity apps contour enable. Installs migrating from the unified
+     * model fall back to the legacy master switch, so an active setup keeps
+     * both contours enabled and an inactive one keeps them off. */
+    fun splitTunnelAppsEnabled(): Boolean =
+        if (preferences.contains(KeySplitTunnelAppsEnabled)) {
+            preferences.getBoolean(KeySplitTunnelAppsEnabled, false)
+        } else {
+            splitTunnelEnabled()
+        }
+
+    fun setSplitTunnelAppsEnabled(enabled: Boolean) {
+        // enable flags are device-local and never part of the synced content,
+        // so flipping a contour must not dirty the sync mirror
+        preferences.edit().putBoolean(KeySplitTunnelAppsEnabled, enabled).apply()
+    }
+
+    /** Per-entity domains contour enable. The migration fallback is on
+     * whenever anything domain-side was already live — the master switch, the
+     * default-on country catalog or a hand-edited atom list — because the
+     * catalog bypass is load-bearing anti-blocking behavior that a migration
+     * must never silently switch off. */
+    fun splitTunnelDomainsEnabled(): Boolean =
+        if (preferences.contains(KeySplitTunnelDomainsEnabled)) {
+            preferences.getBoolean(KeySplitTunnelDomainsEnabled, false)
+        } else {
+            splitTunnelEnabled() || domainBypassEnabled() ||
+                preferences.contains(KeySplitTunnelExcludeDomains) ||
+                preferences.contains(KeySplitTunnelIncludeDomains)
+        }
+
+    fun setSplitTunnelDomainsEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KeySplitTunnelDomainsEnabled, enabled).apply()
+    }
+
+    fun splitTunnelAppsMode(): SplitTunnelMode =
+        preferences.getString(KeySplitTunnelAppsMode, null)
+            ?.let { runCatching { SplitTunnelMode.valueOf(it) }.getOrNull() }
+            ?: splitTunnelMode()
+
+    fun setSplitTunnelAppsMode(mode: SplitTunnelMode) {
+        preferences.edit().putString(KeySplitTunnelAppsMode, mode.name).apply()
+        markSplitTunnelLocalEdited()
+    }
+
+    fun splitTunnelDomainsMode(): SplitTunnelMode =
+        preferences.getString(KeySplitTunnelDomainsMode, null)
+            ?.let { runCatching { SplitTunnelMode.valueOf(it) }.getOrNull() }
+            ?: splitTunnelMode()
+
+    fun setSplitTunnelDomainsMode(mode: SplitTunnelMode) {
+        preferences.edit().putString(KeySplitTunnelDomainsMode, mode.name).apply()
+        markSplitTunnelLocalEdited()
     }
 
     /** The country preset is a persistent checkbox: enabling unions the preset
@@ -172,6 +230,8 @@ class VpnSettingsStore(context: Context) {
     fun applySyncedSplitTunnelState(state: SplitTunnelV3, syncEnabled: Boolean = true) {
         val editor = preferences.edit()
             .putString(KeySplitTunnelMode, state.mode.name)
+            .putString(KeySplitTunnelAppsMode, state.effectiveAppMode.name)
+            .putString(KeySplitTunnelDomainsMode, state.effectiveDomainMode.name)
             .putStringSet(KeySplitTunnelExclusions, state.excludeApps.toSet() - ownPackageName)
             .putStringSet(KeySplitTunnelInclusions, state.includeApps.toSet() - ownPackageName)
             .putBoolean(KeySplitTunnelSyncEnabled, syncEnabled)
@@ -180,6 +240,41 @@ class VpnSettingsStore(context: Context) {
         putDomainAtoms(editor, KeySplitTunnelExcludeDomains, state.excludeDomains)
         putDomainAtoms(editor, KeySplitTunnelIncludeDomains, state.includeDomains)
         editor.apply()
+    }
+
+    /** Transactional whole-contour write of the redesigned split tunneling
+     * apply step. Everything lands in one editor batch so the change listener
+     * collapses into a single debounced tunnel rebuild; the sync mirror is
+     * dirtied once because the modes and lists are account-owned content. */
+    fun writeSplitTunnelContourState(
+        appsEnabled: Boolean,
+        appsMode: SplitTunnelMode,
+        domainsEnabled: Boolean,
+        domainsMode: SplitTunnelMode,
+        exclusions: Set<String>,
+        inclusions: Set<String>,
+        excludeDomainAtoms: List<String>?,
+        includeDomainAtoms: List<String>?,
+        countryPresetEnabled: Boolean,
+        domainBypassEnabled: Boolean,
+    ) {
+        val editor = preferences.edit()
+            .putBoolean(KeySplitTunnelAppsEnabled, appsEnabled)
+            .putString(KeySplitTunnelAppsMode, appsMode.name)
+            .putBoolean(KeySplitTunnelDomainsEnabled, domainsEnabled)
+            .putString(KeySplitTunnelDomainsMode, domainsMode.name)
+            // the legacy unified fields follow the domains contour so a
+            // rollback install still reads a coherent whole state
+            .putBoolean(KeySplitTunnelEnabled, appsEnabled || domainsEnabled)
+            .putString(KeySplitTunnelMode, domainsMode.name)
+            .putStringSet(KeySplitTunnelExclusions, exclusions - ownPackageName)
+            .putStringSet(KeySplitTunnelInclusions, inclusions - ownPackageName)
+            .putBoolean(KeyCountryPresetEnabled, countryPresetEnabled)
+            .putBoolean(KeyDomainBypassEnabled, domainBypassEnabled)
+        putDomainAtoms(editor, KeySplitTunnelExcludeDomains, excludeDomainAtoms)
+        putDomainAtoms(editor, KeySplitTunnelIncludeDomains, includeDomainAtoms)
+        editor.apply()
+        markSplitTunnelLocalEdited()
     }
 
     fun markSplitTunnelSynced(updatedAtEpochMs: Long) {
@@ -459,6 +554,10 @@ class VpnSettingsStore(context: Context) {
         private const val KeyThemeMode = "theme_mode"
         private const val KeyLanguage = "language"
         private const val KeySplitTunnelEnabled = "split_tunnel_enabled"
+        private const val KeySplitTunnelAppsEnabled = "split_tunnel_apps_enabled"
+        private const val KeySplitTunnelAppsMode = "split_tunnel_apps_mode"
+        private const val KeySplitTunnelDomainsEnabled = "split_tunnel_domains_enabled"
+        private const val KeySplitTunnelDomainsMode = "split_tunnel_domains_mode"
         private const val KeySplitTunnelExclusions = "split_tunnel_exclusions"
         private const val KeySplitTunnelInclusions = "split_tunnel_inclusions"
         private const val KeySplitTunnelMode = "split_tunnel_mode"
@@ -492,6 +591,10 @@ class VpnSettingsStore(context: Context) {
         private const val KeyNightSaverAllowedApps = "night_saver_allowed_apps"
         private val SplitTunnelPreferenceKeys = setOf(
             KeySplitTunnelEnabled,
+            KeySplitTunnelAppsEnabled,
+            KeySplitTunnelAppsMode,
+            KeySplitTunnelDomainsEnabled,
+            KeySplitTunnelDomainsMode,
             KeySplitTunnelExclusions,
             KeySplitTunnelInclusions,
             KeySplitTunnelMode,

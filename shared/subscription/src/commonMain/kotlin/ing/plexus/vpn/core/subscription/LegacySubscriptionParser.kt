@@ -150,6 +150,7 @@ object LegacySubscriptionParser {
         if (mode == SplitTunnelMode.Include && includeDomains.isNullOrEmpty() && includeApps.isEmpty()) {
             return null
         }
+        val entityModes = parseSplitTunnelEntityModes(fields["appmode"], fields["domainmode"])
         return SplitTunnelV3(
             version = 1,
             mode = mode,
@@ -158,7 +159,29 @@ object LegacySubscriptionParser {
             includeDomains = includeDomains,
             excludeApps = excludeApps,
             includeApps = includeApps,
+            appMode = entityModes?.first,
+            domainMode = entityModes?.second,
         )
+    }
+
+    /** The additive `appmode`/`domainmode` keys travel as a pair or not at
+     * all — the server never emits half of it. An absent pair is the pre-split
+     * contract and means both contours follow the account-wide mode; a
+     * malformed value discards the pair only, never the whole line, because
+     * the account-wide mode is still a safe whole-state fallback. */
+    private fun parseSplitTunnelEntityModes(
+        appMode: String?,
+        domainMode: String?,
+    ): Pair<SplitTunnelMode, SplitTunnelMode>? {
+        if (appMode == null && domainMode == null) return null
+        fun modeOf(raw: String?): SplitTunnelMode? = when (raw) {
+            "exclude" -> SplitTunnelMode.Exclude
+            "include" -> SplitTunnelMode.Include
+            else -> null
+        }
+        val app = modeOf(appMode) ?: return null
+        val domain = modeOf(domainMode) ?: return null
+        return app to domain
     }
 
     /** Null key absence is meaningful for domain lists: exclusion then keeps
