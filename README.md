@@ -1,4 +1,4 @@
-# Plexus VPN client
+# Muwaan VPN client
 
 Privacy-first Android VPN client of the Plexus family — Kotlin, Jetpack Compose,
 a self-hosted update channel and a zero-telemetry posture. The repository is a

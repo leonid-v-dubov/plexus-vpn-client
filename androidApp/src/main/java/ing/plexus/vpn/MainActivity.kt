@@ -1107,7 +1107,7 @@ class MainActivity : ComponentActivity() {
                             settingsPage = page
                             if (page != SettingsPage.Subscription) subscriptionEditorVisible = false
                         },
-                        versionText = "Plexus VPN " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")",
+                        versionText = "Muwaan VPN " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")",
                         onVersionClick = ::checkForAppUpdateManually,
                         vkturnOptInVisible = VkTurnHarvesterProviders.present && experimentalRevealed,
                         vkturnOptInChecked = vkturnOptIn,
@@ -2798,7 +2798,7 @@ class MainActivity : ComponentActivity() {
             }
             val body = buildString {
                 append(text)
-                append("\n\n---\nPlexus VPN Android ")
+                append("\n\n---\nMuwaan VPN Android ")
                 append(BuildConfig.VERSION_NAME)
                 append(" (")
                 append(BuildConfig.VERSION_CODE)
@@ -2847,9 +2847,9 @@ class MainActivity : ComponentActivity() {
                 runCatching {
                     val directory = File(cacheDir, "diagnostic-export")
                     directory.listFiles()
-                        ?.filter { it.isFile && it.name.startsWith("plexus-vpn-diagnostics-") }
+                        ?.filter { it.isFile && it.name.startsWith("plexus-vpn-diagnostics-") || it.name.startsWith("muwaan-vpn-diagnostics-") }
                         ?.forEach { it.delete() }
-                    val target = File(directory, "plexus-vpn-diagnostics-${System.currentTimeMillis()}.txt")
+                    val target = File(directory, "muwaan-vpn-diagnostics-${System.currentTimeMillis()}.txt")
                     if (diagnosticLog.exportTo(target)) target else null
                 }.getOrNull()
             }

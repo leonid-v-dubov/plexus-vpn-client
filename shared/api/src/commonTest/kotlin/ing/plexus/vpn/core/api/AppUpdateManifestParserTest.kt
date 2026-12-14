@@ -18,6 +18,19 @@ class AppUpdateManifestParserTest {
     }
 
     @Test
+    fun acceptsMuwaanPrefixedArtifactNames() {
+        val body = validManifest.replace(
+            "plexus-vpn-0.3.1-full-arm64-v8a.apk",
+            "muwaan-vpn-0.4.0-full-arm64-v8a.apk",
+        )
+
+        val manifest = AppUpdateManifestParser.parse(body)
+
+        assertNotNull(manifest)
+        assertEquals("muwaan-vpn-0.4.0-full-arm64-v8a.apk", manifest.artifacts.getValue("arm64-v8a").fileName)
+    }
+
+    @Test
     fun selectsFirstSupportedAbiBeforeUniversalFallback() {
         val manifest = AppUpdateManifestParser.parse(validManifest)!!
 

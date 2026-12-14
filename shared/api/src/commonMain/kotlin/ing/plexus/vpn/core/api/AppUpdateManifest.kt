@@ -67,7 +67,7 @@ data class AppUpdateManifest(
  * strict: no path-bearing file names, exact hex digests and positive sizes. */
 object AppUpdateManifestParser {
     private val json = Json { ignoreUnknownKeys = true }
-    private val fileNamePattern = Regex("plexus-vpn-[A-Za-z0-9.+-]+-full-[A-Za-z0-9_-]+\\.apk")
+    private val fileNamePattern = Regex("(?:plexus|muwaan)-vpn-[A-Za-z0-9.+-]+-full-[A-Za-z0-9_-]+\\.apk")
     private val sha256Pattern = Regex("[0-9a-fA-F]{64}")
 
     fun parse(body: String): AppUpdateManifest? = runCatching {

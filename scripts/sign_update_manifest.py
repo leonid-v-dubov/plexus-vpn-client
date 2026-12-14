@@ -41,7 +41,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives import hashes, serialization
 
 HEADER = "plexus-vpn-update-manifest/v1"
-FILE_NAME_RE = re.compile(r"plexus-vpn-[A-Za-z0-9.+-]+-full-[A-Za-z0-9_-]+\.apk")
+FILE_NAME_RE = re.compile(r"(?:plexus|muwaan)-vpn-[A-Za-z0-9.+-]+-full-[A-Za-z0-9_-]+\.apk")
 
 
 def load_key(path):

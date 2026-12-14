@@ -207,7 +207,7 @@ class AppUpdateController(private val context: Context) {
         }
         if (target.exists() && !target.delete()) throw IOException("stale update download is locked")
         val request = DownloadManager.Request(Uri.parse(update.downloadUrl))
-            .setTitle("Plexus VPN ${update.version}")
+            .setTitle("Muwaan VPN ${update.version}")
             .setMimeType(ApkMimeType)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
             .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, update.artifact.fileName)

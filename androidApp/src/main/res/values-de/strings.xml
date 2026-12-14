@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Plexus VPN</string>
+    <string name="app_name">Muwaan VPN</string>
     <string name="settings">Einstellungen</string>
     <string name="close">Schließen</string>
     <string name="connect">Verbinden</string>
@@ -200,7 +200,7 @@
     <string name="kill_switch_description">Wenn der Tunnel nach dem Aufbau seiner Schnittstelle ausfällt, hält Plexus die Schnittstelle als schwarzes Loch offen, statt normalen Verkehr still wieder zuzulassen. Das schützt nicht, wenn Android den App-Prozess beendet.</string>
     <string name="kill_switch_unsupported">Ein weicher Kill Switch ist auf dieser Plattform nicht verfügbar.</string>
     <string name="hard_kill_switch_title">Harte Systemsperre</string>
-    <string name="hard_kill_switch_description">Aktivieren Sie für Schutz gegen Prozessende in den Android-Einstellungen „Immer aktives VPN“ und „Verbindungen ohne VPN blockieren“ für Plexus VPN.</string>
+    <string name="hard_kill_switch_description">Aktivieren Sie für Schutz gegen Prozessende in den Android-Einstellungen „Immer aktives VPN“ und „Verbindungen ohne VPN blockieren“ für Muwaan VPN.</string>
     <string name="hard_kill_switch_enabled">Android-Sperre ist aktiviert</string>
     <string name="hard_kill_switch_disabled">Android-Sperre ist nicht aktiviert</string>
     <string name="hard_kill_switch_unknown">Der Android-Sperrstatus ist unbekannt, bis das VPN läuft</string>
@@ -249,11 +249,11 @@
     <string name="delete_account">Konto löschen</string>
     <string name="delete_account_summary">Öffnet die sichere Plexus-Löschseite</string>
     <string name="vpn_disclosure_title">Hinweis zur VPN-Verbindung</string>
-    <string name="vpn_disclosure_body">Plexus VPN verwendet Android VpnService, um einen verschlüsselten geräteweiten Tunnel zu dem von Ihnen gewählten VPN-Endpunkt aufzubauen. Ihr Netzwerkverkehr wird über nutzerverwaltete Plexus-Server geleitet, damit er über diesen Endpunkt das Internet erreicht. Die App erhebt keine Telemetrie, keinen Browserverlauf und keine personenbezogenen Daten und gibt keine Verkehrsdaten an Dritte weiter. Android fragt anschließend die VPN-Berechtigung ab.</string>
+    <string name="vpn_disclosure_body">Muwaan VPN verwendet Android VpnService, um einen verschlüsselten geräteweiten Tunnel zu dem von Ihnen gewählten VPN-Endpunkt aufzubauen. Ihr Netzwerkverkehr wird über nutzerverwaltete Plexus-Server geleitet, damit er über diesen Endpunkt das Internet erreicht. Die App erhebt keine Telemetrie, keinen Browserverlauf und keine personenbezogenen Daten und gibt keine Verkehrsdaten an Dritte weiter. Android fragt anschließend die VPN-Berechtigung ab.</string>
     <string name="vpn_disclosure_continue">Fortfahren</string>
     <string name="vpn_disclosure_not_now">Nicht jetzt</string>
     <string name="privacy_policy">Datenschutzerklärung</string>
-    <string name="sign_in_title">Bei Plexus VPN anmelden</string>
+    <string name="sign_in_title">Bei Muwaan VPN anmelden</string>
     <string name="sign_in_explanation">Bei der ersten Anmeldung wird das enthaltene VPN-Europe-Profil automatisch vorbereitet.</string>
     <string name="sign_in_google">Mit Google fortfahren</string>
     <string name="sign_in_email">E-Mail</string>
@@ -300,7 +300,7 @@
     <string name="update_check_failed">Update-Prüfung fehlgeschlagen</string>
     <string name="update_available_title">Update %1$s verfügbar</string>
     <string name="update_notification_channel_name">App-Updates</string>
-    <string name="update_notification_title">Plexus VPN %1$s verfügbar</string>
+    <string name="update_notification_title">Muwaan VPN %1$s verfügbar</string>
     <string name="update_notification_text">Eine neue Version ist bereit. Tippen, um die App zu öffnen und zu installieren.</string>
     <string name="update_available_body">Ein neuer Plexus-VPN-Build ist bereit. Die APK wird vom Plexus-Update-Server geladen und vor der Installation geprüft.</string>
     <string name="update_download">Herunterladen</string>
@@ -315,7 +315,7 @@
     <string name="update_failed_body">Das Update konnte nicht geladen oder geprüft werden. Es wurden keine Änderungen vorgenommen.</string>
     <string name="update_retry">Wiederholen</string>
     <string name="update_permission_title">App-Updates erlauben</string>
-    <string name="update_permission_body">Android verlangt eine Erlaubnis für App-Updates. Erlaube sie einmal für Plexus VPN und kehre dann hierher zurück.</string>
+    <string name="update_permission_body">Android verlangt eine Erlaubnis für App-Updates. Erlaube sie einmal für Muwaan VPN und kehre dann hierher zurück.</string>
     <string name="update_permission_action">Einstellungen öffnen</string>
     <string name="reserve_transport_active">Reserve-Transport aktiv</string>
     <string name="vkturn_fallback_active">Zensur-Umgehungskanal aktiv</string>
@@ -388,12 +388,12 @@
     <string name="reliability_battery_restricted">Eingeschränkt</string>
     <string name="reliability_battery_unknown">Unbekannt</string>
     <string name="battery_optimization_section_title">Akkuoptimierung</string>
-    <string name="battery_optimization_description">Wenn die Akkuoptimierung für Plexus VPN aktiv ist, kann Android die App nachts oder im Tiefschlaf einfrieren, und der Tunnel bricht ab, bis Sie die App wieder öffnen. Eine Ausnahme hält das VPN über Nacht aktiv.</string>
+    <string name="battery_optimization_description">Wenn die Akkuoptimierung für Muwaan VPN aktiv ist, kann Android die App nachts oder im Tiefschlaf einfrieren, und der Tunnel bricht ab, bis Sie die App wieder öffnen. Eine Ausnahme hält das VPN über Nacht aktiv.</string>
     <string name="battery_optimization_state_exempted">Die App ist von der Akkuoptimierung ausgenommen.</string>
     <string name="battery_optimization_state_restricted">Die Akkuoptimierung ist für diese App aktiv.</string>
     <string name="battery_optimization_action">Zulassen</string>
     <string name="reliability_always_on_title">Immer aktiv</string>
-    <string name="reliability_always_on_description">Android kann den Tunnel automatisch neu starten, wenn der App-Prozess beendet wird. Aktivieren Sie „Immer aktiv“ für Plexus VPN in den System-VPN-Einstellungen; „Verbindungen ohne VPN blockieren“ verhindert zusätzlich Datenlecks.</string>
+    <string name="reliability_always_on_description">Android kann den Tunnel automatisch neu starten, wenn der App-Prozess beendet wird. Aktivieren Sie „Immer aktiv“ für Muwaan VPN in den System-VPN-Einstellungen; „Verbindungen ohne VPN blockieren“ verhindert zusätzlich Datenlecks.</string>
     <string name="reliability_banner_ok">Hintergrundbetrieb uneingeschränkt</string>
     <string name="reliability_banner_limited">Hintergrundbetrieb eingeschränkt</string>
     <string name="settings_support_diagnostics">Support &amp; Diagnose</string>

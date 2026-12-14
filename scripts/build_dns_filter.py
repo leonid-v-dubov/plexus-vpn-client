@@ -383,7 +383,7 @@ def build(args: argparse.Namespace) -> int:
     ]
     write_lines_atomic(Path(args.manifest), manifest_lines)
 
-    notice = f"""Plexus VPN DNS filter data
+    notice = f"""Muwaan VPN DNS filter data
 
 Generated: {built_date}
 
@@ -401,7 +401,7 @@ commit {shadow_commit} ({shadow_date}), licensed under the Unlicense:
 {SHADOWWHISPERER_REPO}
 Combined source SHA-256: {shadow_combined_hash.hexdigest()}
 
-The data is distributed as part of the GPL-3.0-only Plexus VPN client. Upstream
+The data is distributed as part of the GPL-3.0-only Muwaan VPN client. Upstream
 list licenses and upstream attribution are retained here; Plexus does not claim
 authorship of the underlying domain intelligence.
 """

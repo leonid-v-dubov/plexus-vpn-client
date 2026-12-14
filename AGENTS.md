@@ -1,6 +1,6 @@
 # plexus-vpn-client
 
-Compose Multiplatform Plexus VPN client monorepo. The normative module
+Compose Multiplatform Muwaan VPN client monorepo. The normative module
 architecture lives in `plexus-vpn-project/module-architecture.md`;
 do not erode those boundaries inside this repository.
 
