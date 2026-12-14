@@ -8,6 +8,9 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.BitmapFactory
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -83,6 +86,7 @@ import ing.plexus.vpn.core.subscription.SubscriptionOperationResult
 import ing.plexus.vpn.diagnostics.DiagnosticLog
 import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
 import ing.plexus.vpn.net.EndpointPingProber
+import ing.plexus.vpn.net.ProviderBaselineController
 import ing.plexus.vpn.net.TunnelSpeedTester
 import ing.plexus.vpn.platform.AndroidCapabilityMatrix
 import ing.plexus.vpn.reliability.VpnReliabilityController
@@ -241,7 +245,8 @@ class MainActivity : ComponentActivity() {
     private val endpointPingProber = EndpointPingProber()
     private var providerBaselineMbps by mutableStateOf<Double?>(null)
     private var providerBaselineNetworkKey: String? = null
-    private var providerBaselineJob: kotlinx.coroutines.Job? = null
+    private var providerBaselineController: ProviderBaselineController? = null
+    private var providerBaselineNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var diagnosticsExportInProgress = false
     private var bearerMigrationInProgress = false
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -320,6 +325,29 @@ class MainActivity : ComponentActivity() {
             nowEpochSeconds = { System.currentTimeMillis() / 1000L },
         )
         networkIdentityProvider = AndroidNetworkIdentityProvider(applicationContext)
+        providerBaselineController = ProviderBaselineController(
+            scope = scope,
+            currentNetworkKey = { networkIdentityProvider.currentNetworkKey() },
+            networkAllowsBaseline = { networkIdentityProvider.currentNetworkAllowsProviderBaseline() },
+            cachedBaselineMbps = { networkKey ->
+                if (!networkIdentityProvider.currentPhysicalNetworkIsNonRoaming()) {
+                    null
+                } else {
+                    settingsStore.providerBaselineMbps(networkKey, System.currentTimeMillis(), ProviderBaselineMaxAgeMs)
+                }
+            },
+            saveBaselineMbps = { networkKey, mbps ->
+                settingsStore.setProviderBaselineMbps(networkKey, mbps, System.currentTimeMillis())
+            },
+            measureMbps = {
+                TunnelSpeedTester.measure(ProviderBaselineBytes, warmupBytes = ProviderBaselineWarmupBytes) { _, _ -> }.mbps
+            },
+            tunnelActive = { snapshot.phase.isTunnelActive() },
+            onBaseline = { networkKey, mbps ->
+                providerBaselineNetworkKey = networkKey
+                providerBaselineMbps = mbps
+            },
+        )
         healthRecords = healthStore.load()
         settingsState = settingsStore.load().copy(
             diagnosticsVerboseEnabled = diagnosticLog.verboseEnabled,
@@ -372,7 +400,11 @@ class MainActivity : ComponentActivity() {
                     // update path starts working, so it is the right moment to retry.
                     checkForAppUpdate()
                 }
-                if (serviceSnapshot.phase.isTunnelActive()) cancelProviderBaselineMeasurement()
+                if (serviceSnapshot.phase.isTunnelActive()) {
+                    cancelProviderBaselineMeasurement()
+                } else if (activityResumed) {
+                    maybeScheduleProviderBaseline()
+                }
                 healthRecords = healthStore.load()
                 val pendingId = pendingSpeedTestEndpointId
                 if (pendingId != null && serviceSnapshot.phase != ConnectionPhase.Connected && serviceSnapshot.phase != ConnectionPhase.Error) {
@@ -1410,6 +1442,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        registerProviderBaselineNetworkCallback()
         startEndpointPingLoop()
         startSubscriptionRefreshLoop()
         resumeAppUpdateObservation()
@@ -1438,6 +1471,7 @@ class MainActivity : ComponentActivity() {
         updateSessionStats()
         syncSessionStatsTicker()
         refreshNetworkCountryIso()
+        maybeScheduleProviderBaseline()
         maybeMaterializeCountryPreset()
         checkForAppUpdate()
         refreshSubscriptionIfDue()
@@ -1452,6 +1486,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        unregisterProviderBaselineNetworkCallback()
         endpointPingJob?.cancel()
         endpointPingJob = null
         subscriptionRefreshLoopJob?.cancel()
@@ -1986,41 +2021,50 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun registerProviderBaselineNetworkCallback() {
+        if (providerBaselineNetworkCallback != null) return
+        val connectivity = getSystemService(ConnectivityManager::class.java) ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                scheduleProviderBaselineNetworkRefresh()
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                scheduleProviderBaselineNetworkRefresh()
+            }
+
+            override fun onLost(network: Network) {
+                scheduleProviderBaselineNetworkRefresh()
+            }
+        }
+        runCatching { connectivity.registerDefaultNetworkCallback(callback) }
+            .onSuccess { providerBaselineNetworkCallback = callback }
+    }
+
+    private fun unregisterProviderBaselineNetworkCallback() {
+        val callback = providerBaselineNetworkCallback ?: return
+        providerBaselineNetworkCallback = null
+        val connectivity = getSystemService(ConnectivityManager::class.java) ?: return
+        runCatching { connectivity.unregisterNetworkCallback(callback) }
+    }
+
+    private fun scheduleProviderBaselineNetworkRefresh() {
+        mainHandler.post {
+            if (providerBaselineNetworkCallback != null) maybeScheduleProviderBaseline()
+        }
+    }
+
     /** Measures a small direct-network baseline only while the tunnel is down.
      *  The probe is rate-limited per physical network, skipped on roaming and
      *  discarded if a VPN appears before it completes. Starting our tunnel or
      *  leaving the foreground cancels it so the measurement tail cannot be
      *  attributed incorrectly or continue as unattended background traffic. */
     private fun maybeScheduleProviderBaseline() {
-        val networkKey = networkIdentityProvider.currentNetworkKey()
-        val now = System.currentTimeMillis()
-        val cached = settingsStore.providerBaselineMbps(networkKey, now, ProviderBaselineMaxAgeMs)
-        providerBaselineNetworkKey = networkKey
-        providerBaselineMbps = cached.takeIf { networkIdentityProvider.currentPhysicalNetworkIsNonRoaming() }
-        if (cached != null || snapshot.phase.isTunnelActive() ||
-            !networkIdentityProvider.currentNetworkAllowsProviderBaseline()
-        ) {
-            return
-        }
-        providerBaselineJob?.cancel()
-        providerBaselineJob = scope.launch {
-            val measurement = withContext(Dispatchers.IO) {
-                runCatching { TunnelSpeedTester.measure(ProviderBaselineBytes, warmupBytes = ProviderBaselineWarmupBytes) { _, _ -> } }
-            }.getOrNull() ?: return@launch
-            if (networkIdentityProvider.currentNetworkKey() == networkKey &&
-                networkIdentityProvider.currentNetworkAllowsProviderBaseline() &&
-                !snapshot.phase.isTunnelActive()
-            ) {
-                settingsStore.setProviderBaselineMbps(networkKey, measurement.mbps, System.currentTimeMillis())
-                providerBaselineNetworkKey = networkKey
-                providerBaselineMbps = measurement.mbps
-            }
-        }
+        providerBaselineController?.refresh()
     }
 
     private fun cancelProviderBaselineMeasurement() {
-        providerBaselineJob?.cancel()
-        providerBaselineJob = null
+        providerBaselineController?.cancel()
     }
 
     private fun selectedEndpoint(): Endpoint? {
