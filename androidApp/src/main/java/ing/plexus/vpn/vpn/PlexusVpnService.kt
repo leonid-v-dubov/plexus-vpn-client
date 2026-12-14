@@ -83,12 +83,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.ConnectException
 import java.net.InetSocketAddress
-import java.net.NetworkInterface
 import java.net.NoRouteToHostException
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
-import java.util.Collections
 import java.util.Locale
 import javax.net.ssl.SSLHandshakeException
 
@@ -1162,27 +1160,13 @@ class PlexusVpnService : VpnService() {
     }
 
     private fun publishSessionStats() {
-        val interfaceName = tunnelInterfaceName()
-        val interfaceStats = interfaceName?.let(TunnelInterfaceTraffic::current)
         TunnelStateBus.publishSessionStatsBaseline(
             TunnelSessionStatsBaseline(
                 startedAtElapsedRealtimeSeconds = SystemClock.elapsedRealtime() / 1000L,
-                interfaceName = interfaceName,
-                downloadBytesAtStart = interfaceStats?.downloadBytes,
-                uploadBytesAtStart = interfaceStats?.uploadBytes,
+                metricsPort = trafficMetricsPort.takeIf { it > 0 },
             ),
         )
     }
-
-    private fun tunnelInterfaceName(): String? = runCatching {
-        val expectedAddress = interfaceAddress ?: TunnelIpv4Address
-        val interfaces = NetworkInterface.getNetworkInterfaces() ?: return@runCatching null
-        Collections.list(interfaces).firstOrNull { candidate ->
-            Collections.list(candidate.inetAddresses).any { address ->
-                address.hostAddress == expectedAddress
-            }
-        }?.name
-    }.getOrNull()
 
     private fun stopVkturnSessionLocked() {
         runCatching { vkturnSession?.stop() }
