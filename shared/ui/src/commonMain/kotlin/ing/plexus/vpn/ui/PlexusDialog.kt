@@ -3,12 +3,15 @@ package ing.plexus.vpn.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -39,7 +42,9 @@ fun PlexusAlertDialog(
     val colors = plexusSemanticColors()
     Dialog(onDismissRequest = onDismissRequest) {
         Surface(
-            modifier = modifier.widthIn(max = 420.dp),
+            modifier = modifier
+                .widthIn(max = 420.dp)
+                .heightIn(max = 560.dp),
             shape = RoundedCornerShape(PlexusRadius.Card),
             color = colors.surface,
             border = BorderStroke(1.dp, colors.borderStrong),
@@ -61,14 +66,20 @@ fun PlexusAlertDialog(
                     }
                 }
                 if (text != null) {
-                    ProvideTextStyle(
-                        TextStyle(
-                            color = colors.textMuted,
-                            fontSize = PlexusTypography.Caption.fontSize,
-                            lineHeight = PlexusTypography.Caption.lineHeight,
-                        ),
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState()),
                     ) {
-                        text()
+                        ProvideTextStyle(
+                            TextStyle(
+                                color = colors.textMuted,
+                                fontSize = PlexusTypography.Caption.fontSize,
+                                lineHeight = PlexusTypography.Caption.lineHeight,
+                            ),
+                        ) {
+                            text()
+                        }
                     }
                 }
                 FlowRow(

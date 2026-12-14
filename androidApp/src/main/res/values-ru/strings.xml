@@ -424,7 +424,7 @@
     <string name="split_tunnel_sync_on">Синхр. вкл</string>
     <string name="split_tunnel_sync_off">Синхр. выкл</string>
     <string name="split_tunnel_apps_contour_title">Правила для приложений</string>
-    <string name="split_tunnel_apps_contour_subtitle">Работает даже при активном Kill Switch</string>
+    <string name="split_tunnel_apps_contour_subtitle">Приложения идут через VPN или мимо него только целиком</string>
     <string name="split_tunnel_domains_contour_title">Правила для доменов</string>
     <string name="split_tunnel_domains_contour_subtitle">Маршрутизация трафика внутри туннеля по доменам</string>
     <string name="split_tunnel_mode_apps_exclude_description">Выбранные идут мимо VPN</string>
@@ -439,8 +439,8 @@
     <string name="split_tunnel_add_domain_button">Добавить</string>
     <string name="split_tunnel_domains_empty">Домены не добавлены</string>
     <string name="split_tunnel_bulk_edit">Вставить списком</string>
-    <string name="split_tunnel_system_rules">Системные правила обхода (LAN, DNS)</string>
-    <string name="split_tunnel_system_rules_body">Трафик локальной сети и системный DNS всегда идут мимо VPN независимо от этих настроек — иначе перестанут работать связность сети и разрешение имён.</string>
+    <string name="split_tunnel_system_rules">Системные правила обхода (LAN, локальный DNS)</string>
+    <string name="split_tunnel_system_rules_body">Трафик локальной сети (LAN), включая DNS-запросы напрямую к роутеру или другому приватному резолверу, всегда идёт мимо VPN. Публичный DNS и интернет-трафик следуют правилам выше.\n\nДоменные правила действуют на все приложения, которые попадают в туннель, а не только на браузер. Если приложение выбрано в «Приложения → Только выбранные», оно использует VPN целиком. Чтобы через VPN шли только некоторые сайты этого приложения, не выбирайте его там — настройте домены здесь.</string>
     <string name="split_tunnel_apply_banner">Настройки изменены. Туннель ненадолго перезапустится.</string>
     <string name="split_tunnel_apply_action">Применить</string>
 </resources>
