@@ -150,6 +150,7 @@ dependencies {
     implementation(project(":platform-drivers"))
     implementation(project(":engines:xray"))
     testImplementation("junit:junit:4.13.2")
+    testImplementation(libs.kotlinx.coroutines.test)
     implementation(files(gocoreAar ?: "../engines/xray/libs/libXray.aar"))
     // Optional private harvester artifact: builds without -Pplexus.vkturnAar
     // physically lack the credential-harvest implementation and degrade the
