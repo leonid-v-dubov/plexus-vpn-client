@@ -477,9 +477,11 @@ do not erode those boundaries inside this repository.
   sheet, or as an explicitly checked attachment to a user-written feedback
   submission — the zero-telemetry invariant means the log must never leave the
   device automatically.
-- Diagnostic entries carry event types, error classes, timings, sizes and
-  versions only. They must never contain subscription URLs, endpoint UUIDs,
-  tokens, account identifiers, SSIDs, network names, user traffic or content.
+- Diagnostic entries carry event types, error classes, timings, sizes,
+  versions and non-credential route taxonomy (route id, route class, protocol)
+  only. They must never contain subscription URLs, endpoint ids or UUIDs,
+  endpoint hosts, tokens, account identifiers, SSIDs, network names, user
+  traffic or content.
   Throwable messages are not logged; use exception classes so unexpected
   credential-bearing messages cannot leak into exports.
 

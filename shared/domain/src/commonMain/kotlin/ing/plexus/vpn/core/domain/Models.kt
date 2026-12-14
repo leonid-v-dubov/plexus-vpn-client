@@ -46,7 +46,7 @@ data class Endpoint(
     val packetEncoding: String? = null,
     val routeClass: EndpointRouteClass = EndpointRouteClass.Unknown,
     /** Server-supplied route identifier (plexus-route). Local ordering metadata
-     * only — never user-facing and never transmitted anywhere. */
+     * plus user-initiated diagnostics only — never automatic telemetry. */
     val routeId: String? = null,
     val routePriority: Int? = null,
     /** Server-published entry country of relay routes (`plexus-geo` marker),
