@@ -416,7 +416,7 @@
     <string name="split_tunnel_sync_on">Sync an</string>
     <string name="split_tunnel_sync_off">Sync aus</string>
     <string name="split_tunnel_apps_contour_title">Regeln für Apps</string>
-    <string name="split_tunnel_apps_contour_subtitle">Funktioniert auch bei aktivem Kill Switch</string>
+    <string name="split_tunnel_apps_contour_subtitle">Apps gehen immer als Ganzes durch oder am VPN vorbei</string>
     <string name="split_tunnel_domains_contour_title">Regeln für Domains</string>
     <string name="split_tunnel_domains_contour_subtitle">Verkehr im Tunnel nach Domains routen</string>
     <string name="split_tunnel_mode_apps_exclude_description">Ausgewählte gehen am VPN vorbei</string>
@@ -431,8 +431,8 @@
     <string name="split_tunnel_add_domain_button">Hinzufügen</string>
     <string name="split_tunnel_domains_empty">Noch keine Domains hinzugefügt</string>
     <string name="split_tunnel_bulk_edit">Als Liste einfügen</string>
-    <string name="split_tunnel_system_rules">System-Umgehungsregeln (LAN, DNS)</string>
-    <string name="split_tunnel_system_rules_body">Verkehr im lokalen Netz und system-DNS gehen unabhängig von diesen Einstellungen immer am VPN vorbei, damit Netzwerk und Namensauflösung funktionieren.</string>
+    <string name="split_tunnel_system_rules">System-Umgehungsregeln (LAN, lokales DNS)</string>
+    <string name="split_tunnel_system_rules_body">Lokaler Netzwerkverkehr (LAN), einschließlich DNS-Anfragen direkt an deinen Router oder einen anderen privaten Resolver, geht immer am VPN vorbei. Öffentliches DNS und Internetverkehr folgen den Regeln oben.\n\nDomain-Regeln gelten für alle Apps, die den Tunnel erreichen, nicht nur für Browser. Wenn eine App unter „Apps → Nur ausgewählte“ ausgewählt ist, nutzt sie das VPN als Ganzes. Damit nur einzelne Websites dieser App durch das VPN gehen, wähle sie dort nicht aus, sondern konfiguriere die Domains hier.</string>
     <string name="split_tunnel_apply_banner">Einstellungen geändert. Der Tunnel startet kurz neu.</string>
     <string name="split_tunnel_apply_action">Anwenden</string>
 </resources>

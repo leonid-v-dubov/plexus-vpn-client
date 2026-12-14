@@ -80,29 +80,33 @@ client rules. The effective order must remain:
 
 1. `INVALID_UID` (`-1`) blackhole;
 2. night-saver blocked application UID blackhole, when active;
-3. `network: tcp,udp` + `port: 53` + private-resolver destination CIDRs ->
-   `direct` (the base-config head rule, compiled ahead of the interception
-   pair);
+3. `network: tcp,udp` + local-network destination CIDRs -> `direct` for all
+   ports (the base-config head rule, compiled ahead of the interception pair);
 4. `inboundTag: dns-vpn -> proxy`;
 5. `network: tcp,udp` + `port: 53 -> dns-filter`;
 6. inclusion-mode proxied application UID rule, when present;
 7. split-tunnel domain/ip rules;
 8. inclusion-mode terminal `tcp,udp -> direct` catch-all, when present.
 
-The private-resolver head rule is a deliberate carve-out: applications that
-bypass the tunnel resolver and address carrier-internal or home private
-resolvers directly (observed blackholed in edge warning logs as
-`udp:10.219.250.x:53` and `udp:192.168.1.254:53`) can only be answered by
-those resolvers — the tunnel blackholes private-IP UDP by design and the
-filter's 1.1.1.1 rewrite cannot resolve carrier-internal names either.
-Sending them direct is privacy-neutral because the application itself chose
-a resolver its own network operator already operates. The rule matches
-explicit CIDRs (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
-`100.64.0.0/10`, link-local, loopback, v6 ULA/link-local) rather than
-`geoip:private` so it does not depend on a bundled geoip database, and it
-is dropped together with every other direct rule in vkturn whitelist
-suppress-bypass mode, where the nothing-goes-direct invariant stays
-absolute.
+The local-network head rule is a deliberate system carve-out: a consumer VPN
+exit is not attached to the user's LAN, so proxying local destinations only
+breaks device discovery, casting, printers, routers and private-resolver DNS
+without a privacy benefit. The rule matches explicit CIDRs (`10.0.0.0/8`,
+`172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, loopback, link-local,
+multicast/limited broadcast, v6 ULA/link-local/multicast) rather than
+`geoip:private` so it does not depend on a bundled geoip database.
+
+This head rule also covers applications that bypass the tunnel resolver and
+address carrier-internal or home private resolvers directly (observed
+blackholed in edge warning logs as `udp:10.219.250.x:53` and
+`udp:192.168.1.254:53`). Those queries can only be answered by the chosen
+resolver — the tunnel blackholes private-IP UDP by design and the filter's
+1.1.1.1 rewrite cannot resolve carrier-internal names either. Sending them
+direct is privacy-neutral because the application itself chose a resolver its
+own network operator already operates. Unlike user-controlled Internet bypass
+rules, the local carve-out is retained in vkturn whitelist suppress-bypass
+mode: suppression exists to stop Internet bypasses that would blackhole, not
+to break local network reachability.
 
 Do not move the DNS interception rule behind the inclusion UID rule, behind
 bypass rules or behind the terminal direct rule: non-blocked DNS still exits

@@ -21,17 +21,20 @@ import kotlinx.serialization.json.putJsonArray
 object XrayConfigCompiler {
     private val json = Json
 
-    /** DNS queries applications deliberately address at private resolvers
-     * (carrier-internal resolvers, home routers, loopback stubs) can only be
-     * answered by those resolvers: the tunnel blackholes private-IP UDP by
-     * design and the dns-filter rewrite to 1.1.1.1 cannot resolve
-     * carrier-internal names either. Sending them direct is privacy-neutral —
-     * the application itself chose a resolver its own network operator already
-     * sees. Explicit CIDRs instead of geoip:private so the rule does not depend
-     * on a bundled geoip database. */
-    private val privateResolverDnsCidrs = listOf(
+    /** Local-network destinations cannot be reached through a consumer VPN
+     * exit: the exit is not on the user's LAN, so proxying them only breaks
+     * local connectivity without a privacy benefit. Send them direct inside
+     * xray before any user split rules. The list covers RFC1918, carrier-grade
+     * NAT, loopback/link-local, multicast and limited broadcast with explicit
+     * CIDRs instead of geoip:private so the rule does not depend on a bundled
+     * geoip database. This also covers DNS queries addressed directly at home
+     * routers, carrier-private resolvers or loopback stubs. Whitelist
+     * suppress-bypass mode keeps this local carve-out: suppression exists for
+     * Internet bypasses that would blackhole, not for local reachability. */
+    private val localNetworkCidrs = listOf(
         "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",
-        "169.254.0.0/16", "127.0.0.0/8", "::1/128", "fc00::/7", "fe80::/10",
+        "169.254.0.0/16", "127.0.0.0/8", "255.255.255.255/32", "224.0.0.0/4",
+        "::1/128", "fc00::/7", "fe80::/10", "ff00::/8",
     )
 
     fun clientConfig(
@@ -62,9 +65,11 @@ object XrayConfigCompiler {
      * is an auth-less socks5 hop to the loopback port of the in-process
      * amneziawg netstack daemon instead of vless. The port only exists once the
      * daemon is up, so this is compiled at connect-attempt time.
-     * [suppressBypass] drops the direct routing rules entirely: whitelist-mode
-     * evidence that nothing RU passes direct anymore means bypass traffic must
-     * ride the tunnel too or it is blackholed. */
+     * [suppressBypass] drops user-controlled Internet direct routing rules:
+     * whitelist-mode evidence that nothing RU passes direct anymore means
+     * Internet bypass traffic must ride the tunnel too or it is blackholed.
+     * The local-network system carve-out remains direct because it is LAN
+     * reachability, not an Internet bypass. */
     fun vkturnClientConfig(
         endpoint: Endpoint,
         socksPort: Int,
@@ -94,7 +99,7 @@ object XrayConfigCompiler {
         } else {
             bypassDomains
         }
-        val rules = routingRules(effectiveAtoms, splitTunnelMode, dnsFilter, directPrivateDns = !suppressDirects)
+        val rules = routingRules(effectiveAtoms, splitTunnelMode, dnsFilter)
         return clientConfigJson(endpoint.title, proxy, rules, dnsFilter)
     }
 
@@ -321,15 +326,14 @@ object XrayConfigCompiler {
      * go proxy and an explicit terminal catch-all sends the rest direct.
      * Android adds per-UID proxy rules for included applications before these
      * rules, so app-only inclusion does not depend on xray's default outbound
-     * direction. The private-resolver DNS rule heads the list so it fires
-     * before the dns-filter interception pair — carrier/home resolvers can
-     * only answer through the physical network — and it is dropped together
-     * with every other direct rule in vkturn whitelist suppress-bypass mode. */
+     * direction. The local-network rule heads the list so it fires before the
+     * dns-filter interception pair and before every user-controlled split rule:
+     * private resolver DNS needs the physical network, and other LAN traffic
+     * is equally unreachable through the VPN exit. */
     private fun routingRules(
         bypassDomains: List<String>,
         mode: SplitTunnelMode,
         dnsFilter: DnsFilterConfig = DnsFilterConfig(),
-        directPrivateDns: Boolean = true,
     ): JsonArray {
         val domains = mutableListOf<String>()
         val ips = mutableListOf<String>()
@@ -342,16 +346,13 @@ object XrayConfigCompiler {
         }
         val listedTarget = if (mode == SplitTunnelMode.Include) "proxy" else "direct"
         val rules = mutableListOf<JsonObject>()
-        if (directPrivateDns) {
-            rules += buildJsonObject {
-                put("type", "field")
-                put("network", "tcp,udp")
-                put("port", "53")
-                putJsonArray("ip") {
-                    privateResolverDnsCidrs.forEach { add(JsonPrimitive(it)) }
-                }
-                put("outboundTag", "direct")
+        rules += buildJsonObject {
+            put("type", "field")
+            put("network", "tcp,udp")
+            putJsonArray("ip") {
+                localNetworkCidrs.forEach { add(JsonPrimitive(it)) }
             }
+            put("outboundTag", "direct")
         }
         if (dnsFilter.enabled) {
             rules += buildJsonObject {

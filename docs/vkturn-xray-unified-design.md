@@ -75,9 +75,11 @@ direct-path evidence:
 - Evidence is scoped per network exactly like existing health state
   (hashed Wi-Fi/operator + country).
 - Three consecutive probe failures -> bypass suppressed: the next config
-  compile (and a live reconnect if the session is active) routes bypass
-  traffic through the tunnel too. Three consecutive successes restore it.
-  Evidence decays after three days like other demotions.
+  compile (and a live reconnect if the session is active) routes Internet
+  bypass traffic through the tunnel too. The local-network system carve-out
+  remains direct because it is LAN reachability, not an Internet bypass.
+  Three consecutive successes restore it. Evidence decays after three days
+  like other demotions.
 - Normal (non-vkturn) modes are unaffected: there bypass stays static —
   in whitelist mode those transports do not connect at all anyway, so no
   wrong-direct traffic exists to fix.

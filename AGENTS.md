@@ -76,6 +76,13 @@ do not erode those boundaries inside this repository.
   If none of the synced packages is installed, no owner rule exists and the
   inclusion setup degrades to direct instead of accidentally becoming a full
   VPN tunnel. Exclusion mode uses `addDisallowedApplication` as before.
+- Local-network destinations are a system carve-out ahead of all user split
+  rules: RFC1918, carrier-grade NAT, loopback/link-local, multicast and limited
+  broadcast route `direct` inside xray for tcp/udp. A consumer VPN exit cannot
+  reach the user's LAN, so proxying those destinations only breaks local
+  connectivity without a privacy benefit. The rule also covers DNS sent
+  directly to private resolvers and survives vkturn whitelist suppress-bypass
+  mode; suppression applies to Internet bypasses, not local reachability.
 - Account synchronization is opt-in and whole-state last-write-wins through
   `GET/PUT /api/vpn/split-tunnel`; there is no line-level merging. Enabling
   sync with divergent local and account copies must ask the user which copy
@@ -112,11 +119,12 @@ do not erode those boundaries inside this repository.
   remain fail-open: a missing or corrupt artifact disables filtering for that
   connect attempt, never VPN connectivity.
 - Routing order is security-sensitive: ownerless and night-saver blackhole UID
-  rules stay first; then `dns-vpn` internal resolver traffic goes to `proxy`,
-  port-53 TUN traffic goes to `dns-filter`, and only then the inclusion-mode
-  proxied-UID rule, domain rules and terminal direct catch-all. The inclusion
-  UID rule must not precede DNS interception because non-blocked DNS still
-  exits through `proxy` while filtered apps would otherwise bypass the feature.
+  rules stay first; then the local-network system carve-out goes `direct`,
+  `dns-vpn` internal resolver traffic goes to `proxy`, port-53 TUN traffic goes
+  to `dns-filter`, and only then the inclusion-mode proxied-UID rule, domain
+  rules and terminal direct catch-all. The inclusion UID rule must not precede
+  DNS interception because non-blocked DNS still exits through `proxy` while
+  filtered apps would otherwise bypass the feature.
 - There are no per-domain logs or blocked-query counters. Any future artifact
   update channel must preserve the zero-telemetry boundary and use signed or
   otherwise strongly authenticated first-party metadata.

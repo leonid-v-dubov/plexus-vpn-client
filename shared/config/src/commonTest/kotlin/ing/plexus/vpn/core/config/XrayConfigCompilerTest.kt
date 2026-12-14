@@ -111,7 +111,7 @@ class XrayConfigCompilerTest {
             XrayConfigCompiler.clientConfig(endpoint, listOf("ru", "userapi.com", "geoip:private")),
         ).jsonObject
         val rules = root.getValue("routing").jsonObject.getValue("rules").jsonArray
-        assertEquals("53", rules[0].jsonObject.getValue("port").jsonPrimitive.content)
+        assertFalse(rules[0].jsonObject.containsKey("port"))
         val domainRule = rules[1].jsonObject
         assertEquals("direct", domainRule.getValue("outboundTag").jsonPrimitive.content)
         assertEquals(
@@ -247,7 +247,7 @@ class XrayConfigCompilerTest {
     }
 
     @Test
-    fun vkturnSuppressBypassDropsDirectRoutingRules() {
+    fun vkturnSuppressBypassDropsOnlyInternetDirectRoutingRules() {
         val endpoint = Endpoint(
             id = "moscow:vkturn",
             title = "Moscow",
@@ -262,7 +262,9 @@ class XrayConfigCompilerTest {
             ),
         ).jsonObject
         val rules = root.getValue("routing").jsonObject.getValue("rules").jsonArray
-        assertEquals(0, rules.size)
+        assertEquals(1, rules.size)
+        assertEquals("direct", rules.single().jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertFalse(rules.single().jsonObject.containsKey("domain"))
         // The freedom outbound itself stays identical to normal mode.
         val outbounds = root.getValue("outbounds").jsonArray
         assertEquals("freedom", outbounds[1].jsonObject.getValue("protocol").jsonPrimitive.content)
@@ -280,9 +282,11 @@ class XrayConfigCompilerTest {
         ).jsonObject
         val androidRules = androidRoot.getValue("routing").jsonObject.getValue("rules").jsonArray
         assertEquals("block", androidRules[0].jsonObject.getValue("outboundTag").jsonPrimitive.content)
-        assertFalse(
-            androidRules.any { it.jsonObject["outboundTag"]?.jsonPrimitive?.content == "direct" },
-        )
+        val androidDirectRules = androidRules.filter {
+            it.jsonObject["outboundTag"]?.jsonPrimitive?.content == "direct"
+        }
+        assertEquals(1, androidDirectRules.size)
+        assertFalse(androidDirectRules.single().jsonObject.containsKey("domain"))
     }
 
     @Test
@@ -371,7 +375,7 @@ class XrayConfigCompilerTest {
 
         val rules = root.getValue("routing").jsonObject.getValue("rules").jsonArray
         assertEquals("direct", rules[0].jsonObject.getValue("outboundTag").jsonPrimitive.content)
-        assertEquals("53", rules[0].jsonObject.getValue("port").jsonPrimitive.content)
+        assertFalse(rules[0].jsonObject.containsKey("port"))
         assertEquals("proxy", rules[1].jsonObject.getValue("outboundTag").jsonPrimitive.content)
         assertEquals("dns-vpn", rules[1].jsonObject.getValue("inboundTag").jsonArray.single().jsonPrimitive.content)
         assertEquals("dns-filter", rules[2].jsonObject.getValue("outboundTag").jsonPrimitive.content)
@@ -380,7 +384,7 @@ class XrayConfigCompilerTest {
     }
 
     @Test
-    fun privateResolverDnsGoesDirectAheadOfTunnelInterception() {
+    fun localNetworkTrafficGoesDirectAheadOfTunnelInterception() {
         val endpoint = Endpoint(
             id = "endpoint", title = "Finland", protocol = TransportProtocol.VlessReality,
             server = "vpn.example", port = 8443,
@@ -391,26 +395,27 @@ class XrayConfigCompilerTest {
             XrayConfigCompiler.clientConfig(endpoint, dnsFilter = DnsFilterConfig(enabled = true)),
         ).jsonObject
         val rules = root.getValue("routing").jsonObject.getValue("rules").jsonArray
-        val privateDnsRule = rules[0].jsonObject
-        assertEquals("direct", privateDnsRule.getValue("outboundTag").jsonPrimitive.content)
-        assertEquals("53", privateDnsRule.getValue("port").jsonPrimitive.content)
-        assertEquals("tcp,udp", privateDnsRule.getValue("network").jsonPrimitive.content)
+        val localRule = rules[0].jsonObject
+        assertEquals("direct", localRule.getValue("outboundTag").jsonPrimitive.content)
+        assertFalse(localRule.containsKey("port"))
+        assertEquals("tcp,udp", localRule.getValue("network").jsonPrimitive.content)
         assertEquals(
             listOf(
                 "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",
-                "169.254.0.0/16", "127.0.0.0/8", "::1/128", "fc00::/7", "fe80::/10",
+                "169.254.0.0/16", "127.0.0.0/8", "255.255.255.255/32", "224.0.0.0/4",
+                "::1/128", "fc00::/7", "fe80::/10", "ff00::/8",
             ),
-            privateDnsRule.getValue("ip").jsonArray.map { it.jsonPrimitive.content },
+            localRule.getValue("ip").jsonArray.map { it.jsonPrimitive.content },
         )
-        // Applications deliberately targeting carrier/home private resolvers can
-        // only be answered by those resolvers; the tunnel blackholes such UDP by
-        // design, so the rule must fire before the dns-filter interception pair.
+        // Local destinations, including carrier/home private resolvers, cannot be
+        // reached through the consumer VPN exit, so the rule must fire before the
+        // dns-filter interception pair and before user split rules.
         assertEquals("proxy", rules[1].jsonObject.getValue("outboundTag").jsonPrimitive.content)
         assertEquals("dns-filter", rules[2].jsonObject.getValue("outboundTag").jsonPrimitive.content)
     }
 
     @Test
-    fun privateResolverDnsGoesDirectWhenFilterDisabled() {
+    fun localNetworkTrafficGoesDirectWhenFilterDisabled() {
         val endpoint = Endpoint(
             id = "endpoint", title = "Finland", protocol = TransportProtocol.VlessReality,
             server = "vpn.example", port = 8443,
@@ -421,11 +426,11 @@ class XrayConfigCompilerTest {
         val rules = root.getValue("routing").jsonObject.getValue("rules").jsonArray
         val first = rules[0].jsonObject
         assertEquals("direct", first.getValue("outboundTag").jsonPrimitive.content)
-        assertEquals("53", first.getValue("port").jsonPrimitive.content)
+        assertFalse(first.containsKey("port"))
     }
 
     @Test
-    fun vkturnNormalModeKeepsPrivateDnsDirectButSuppressBypassDropsIt() {
+    fun vkturnKeepsLocalNetworkDirectEvenWhenBypassIsSuppressed() {
         val endpoint = Endpoint(
             id = "moscow:vkturn",
             title = "Moscow",
@@ -436,12 +441,15 @@ class XrayConfigCompilerTest {
         ).jsonObject
         val first = normal.getValue("routing").jsonObject.getValue("rules").jsonArray[0].jsonObject
         assertEquals("direct", first.getValue("outboundTag").jsonPrimitive.content)
-        assertEquals("53", first.getValue("port").jsonPrimitive.content)
+        assertFalse(first.containsKey("port"))
 
         val suppressed = Json.parseToJsonElement(
             XrayConfigCompiler.vkturnClientConfig(endpoint, socksPort = 47818, suppressBypass = true),
         ).jsonObject
-        assertEquals(0, suppressed.getValue("routing").jsonObject.getValue("rules").jsonArray.size)
+        val suppressedRules = suppressed.getValue("routing").jsonObject.getValue("rules").jsonArray
+        assertEquals(1, suppressedRules.size)
+        assertEquals("direct", suppressedRules.single().jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertFalse(suppressedRules.single().jsonObject.containsKey("port"))
     }
 
     @Test
