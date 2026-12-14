@@ -3,7 +3,8 @@ package ing.plexus.vpn.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -25,6 +26,7 @@ import ing.plexus.design.PlexusTypography
  *  settings and speed-test surfaces use, never the system-looking material
  *  container. Title and body slots inherit Plexus text styling, so callers
  *  can keep plain Text composables. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlexusAlertDialog(
     onDismissRequest: () -> Unit,
@@ -69,10 +71,10 @@ fun PlexusAlertDialog(
                         text()
                     }
                 }
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     dismissButton?.invoke()
                     confirmButton()
