@@ -11,10 +11,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -1076,6 +1074,7 @@ private fun SplitTunnelAccentButton(
     containerColor: androidx.compose.ui.graphics.Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    verticalPadding: androidx.compose.ui.unit.Dp = 9.dp,
 ) {
     val colors = plexusSemanticColors()
     Surface(
@@ -1085,19 +1084,14 @@ private fun SplitTunnelAccentButton(
         onClick = onClick,
         enabled = enabled,
     ) {
-        Box(
-            modifier = Modifier.fillMaxHeight(),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = text,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                color = if (enabled) PlexusBrandColors.Space950 else colors.textMuted,
-                fontSize = PlexusTypography.Button.fontSize,
-                lineHeight = PlexusTypography.Button.lineHeight,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
+        Text(
+            text = text,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = verticalPadding),
+            color = if (enabled) PlexusBrandColors.Space950 else colors.textMuted,
+            fontSize = PlexusTypography.Button.fontSize,
+            lineHeight = PlexusTypography.Button.lineHeight,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }
 
@@ -1306,7 +1300,6 @@ private fun SplitTunnelDomainEditor(
     val colors = plexusSemanticColors()
     var input by remember { mutableStateOf("") }
     Row(
-        modifier = Modifier.height(IntrinsicSize.Min),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -1328,7 +1321,7 @@ private fun SplitTunnelDomainEditor(
             onClick = {
                 if (onDomainAdd(input)) input = ""
             },
-            modifier = Modifier.fillMaxHeight(),
+            verticalPadding = 18.dp,
         )
     }
     if (saveError) {
