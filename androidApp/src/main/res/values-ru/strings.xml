@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Plexus VPN</string>
+    <string name="app_name">Muwaan VPN</string>
     <string name="settings">Настройки</string>
     <string name="close">Закрыть</string>
     <string name="connect">Подключить</string>
@@ -208,7 +208,7 @@
     <string name="kill_switch_description">Если туннель падает после создания интерфейса, Plexus оставляет интерфейс «чёрной дырой» вместо того, чтобы незаметно вернуть трафик в обычную сеть. Это не защищает трафик, если Android завершит процесс приложения.</string>
     <string name="kill_switch_unsupported">Мягкий kill switch недоступен на этой платформе.</string>
     <string name="hard_kill_switch_title">Системная жёсткая блокировка</string>
-    <string name="hard_kill_switch_description">Для защиты от завершения процесса включите «Постоянный VPN» и «Блокировать соединения без VPN» для Plexus VPN в настройках Android.</string>
+    <string name="hard_kill_switch_description">Для защиты от завершения процесса включите «Постоянный VPN» и «Блокировать соединения без VPN» для Muwaan VPN в настройках Android.</string>
     <string name="hard_kill_switch_enabled">Блокировка Android включена</string>
     <string name="hard_kill_switch_disabled">Блокировка Android не включена</string>
     <string name="hard_kill_switch_unknown">Состояние блокировки Android неизвестно, пока VPN не запущен</string>
@@ -252,16 +252,16 @@
     <string name="failure_cancelled">отменено</string>
     <string name="failure_unknown">неизвестная ошибка</string>
     <string name="notification_channel_name">Статус VPN</string>
-    <string name="notification_text">Туннель Plexus VPN активен</string>
+    <string name="notification_text">Туннель Muwaan VPN активен</string>
     <string name="settings_account">Аккаунт</string>
     <string name="delete_account">Удалить аккаунт</string>
     <string name="delete_account_summary">Открывает защищённую страницу удаления Plexus</string>
     <string name="vpn_disclosure_title">Уведомление о VPN-подключении</string>
-    <string name="vpn_disclosure_body">Plexus VPN использует Android VpnService, чтобы создать зашифрованный туннель уровня устройства до выбранной вами точки подключения VPN. Ваш сетевой трафик проходит через управляемые пользователем серверы Plexus и выходит в интернет через эту точку подключения. Приложение не собирает телеметрию, историю просмотров или персональные данные и не передаёт данные трафика третьим лицам. Далее Android запросит разрешение на VPN.</string>
+    <string name="vpn_disclosure_body">Muwaan VPN использует Android VpnService, чтобы создать зашифрованный туннель уровня устройства до выбранной вами точки подключения VPN. Ваш сетевой трафик проходит через управляемые пользователем серверы Plexus и выходит в интернет через эту точку подключения. Приложение не собирает телеметрию, историю просмотров или персональные данные и не передаёт данные трафика третьим лицам. Далее Android запросит разрешение на VPN.</string>
     <string name="vpn_disclosure_continue">Продолжить</string>
     <string name="vpn_disclosure_not_now">Не сейчас</string>
     <string name="privacy_policy">Политика конфиденциальности</string>
-    <string name="sign_in_title">Вход в Plexus VPN</string>
+    <string name="sign_in_title">Вход в Muwaan VPN</string>
     <string name="sign_in_explanation">При первом входе профиль VPN Europe автоматически подготавливается.</string>
     <string name="sign_in_google">Продолжить через Google</string>
     <string name="sign_in_email">Электронная почта</string>
@@ -308,9 +308,9 @@
     <string name="update_check_failed">Не удалось проверить обновления</string>
     <string name="update_available_title">Доступно обновление %1$s</string>
     <string name="update_notification_channel_name">Обновления приложения</string>
-    <string name="update_notification_title">Доступна версия Plexus VPN %1$s</string>
+    <string name="update_notification_title">Доступна версия Muwaan VPN %1$s</string>
     <string name="update_notification_text">Новая версия готова. Нажмите, чтобы открыть приложение и установить.</string>
-    <string name="update_available_body">Готова новая сборка Plexus VPN. APK скачивается с сервера обновлений Plexus и проверяется перед установкой.</string>
+    <string name="update_available_body">Готова новая сборка Muwaan VPN. APK скачивается с сервера обновлений Plexus и проверяется перед установкой.</string>
     <string name="update_download">Скачать</string>
     <string name="update_downloading">Скачиваем обновление…</string>
     <string name="update_downloading_progress">Скачано %1$s из %2$s</string>
@@ -323,7 +323,7 @@
     <string name="update_failed_body">Обновление не удалось скачать или проверить. Никаких изменений не внесено.</string>
     <string name="update_retry">Повторить</string>
     <string name="update_permission_title">Разрешить обновления</string>
-    <string name="update_permission_body">Android требует разрешение на установку обновлений. Разрешите его один раз для Plexus VPN и вернитесь сюда.</string>
+    <string name="update_permission_body">Android требует разрешение на установку обновлений. Разрешите его один раз для Muwaan VPN и вернитесь сюда.</string>
     <string name="update_permission_action">Открыть настройки</string>
     <string name="reserve_transport_active">Активен резервный транспорт</string>
     <string name="vkturn_fallback_active">Активен резервный канал обхода блокировок</string>
@@ -396,12 +396,12 @@
     <string name="reliability_battery_restricted">Ограничена</string>
     <string name="reliability_battery_unknown">Неизвестно</string>
     <string name="battery_optimization_section_title">Оптимизация батареи</string>
-    <string name="battery_optimization_description">Если на Plexus VPN действует оптимизация батареи, Android может заморозить приложение ночью или в глубоком сне — туннель разрывается до следующего открытия приложения. Исключение из оптимизации позволяет VPN работать всю ночь.</string>
+    <string name="battery_optimization_description">Если на Muwaan VPN действует оптимизация батареи, Android может заморозить приложение ночью или в глубоком сне — туннель разрывается до следующего открытия приложения. Исключение из оптимизации позволяет VPN работать всю ночь.</string>
     <string name="battery_optimization_state_exempted">Приложение исключено из оптимизации батареи.</string>
     <string name="battery_optimization_state_restricted">Оптимизация батареи для приложения включена.</string>
     <string name="battery_optimization_action">Разрешить</string>
     <string name="reliability_always_on_title">Постоянный VPN</string>
-    <string name="reliability_always_on_description">Android может автоматически перезапускать туннель, если процесс приложения остановлен. Включите «Постоянный VPN» для Plexus VPN в системных настройках VPN; «Блокировать соединения без VPN» дополнительно защищает от утечек трафика.</string>
+    <string name="reliability_always_on_description">Android может автоматически перезапускать туннель, если процесс приложения остановлен. Включите «Постоянный VPN» для Muwaan VPN в системных настройках VPN; «Блокировать соединения без VPN» дополнительно защищает от утечек трафика.</string>
     <string name="reliability_banner_ok">Фоновая работа разрешена</string>
     <string name="reliability_banner_limited">Фоновая работа ограничена</string>
     <string name="settings_support_diagnostics">Поддержка и диагностика</string>

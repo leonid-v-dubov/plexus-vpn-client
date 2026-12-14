@@ -42,7 +42,7 @@ class DiagnosticLogTest {
         val exported = log.exportBytes()
         assertTrue(exported != null)
         val text = exported!!.decodeToString()
-        assertTrue(text.contains("# Plexus VPN diagnostic log"))
+        assertTrue(text.contains("# Muwaan VPN diagnostic log"))
         assertTrue(text.contains("memory.export"))
     }
 
@@ -60,7 +60,7 @@ class DiagnosticLogTest {
         val export = File(temporaryFolder.newFolder(), "export.txt")
         assertTrue(log.exportTo(export))
         val text = export.readText()
-        assertTrue(text.contains("# Plexus VPN diagnostic log"))
+        assertTrue(text.contains("# Muwaan VPN diagnostic log"))
         assertTrue(text.contains("index=2999"))
         assertFalse(text.contains("index=0 "))
     }

@@ -121,7 +121,7 @@ class DiagnosticLog(context: Context) {
         private const val MaxChunkBytes = 192 * 1024
         private const val MaxFieldChars = 96
         private const val ExportInitialBytes = 384 * 1024
-        private const val ExportHeader = "# Plexus VPN diagnostic log\n# local-only sanitized operational events\n"
+        private const val ExportHeader = "# Muwaan VPN diagnostic log\n# local-only sanitized operational events\n"
         private val WriteLock = Any()
     }
 }
