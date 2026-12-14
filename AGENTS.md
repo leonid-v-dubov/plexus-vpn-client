@@ -149,6 +149,16 @@ do not erode those boundaries inside this repository.
   dead address. Multiple physical exits may share one logical-exit title; each
   edge keeps its own direct slot, and the candidate window widens per additional
   edge so the relay and reserve seats are not squeezed out.
+- `reality-v6` is deliberately NOT one of those same-host decoys: it is the
+  primary REALITY decoy reached through a separate AAAA-only hostname, so it is
+  an independent direct physical path with its own host:port collapse/health
+  key. Android passes the same global-IPv6 capability test used for tun setup
+  into connect planning. On a v4-only network the route is filtered before
+  preflight, so it cannot consume attempts or accumulate noise; on a v6-capable
+  Russian/unknown-country network it leads the direct candidates, while on a
+  known foreign network the healthy v4 primary still leads. User-visible rows
+  remain logical exits, so the extra address family never becomes a separate
+  row or a separate UI ping target.
 - Relay SNI decoy variants collapse the same way by outer relay host:port: they
   are censorship variants of one physical path, not independent failover paths.
   The candidate window reserves seats for up to two physical relay groups before

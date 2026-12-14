@@ -11,6 +11,8 @@ import ing.plexus.vpn.core.domain.TransportProtocol
  * Latency is display/probe evidence only here — transport failover must never
  * turn into latency-based exit picking. */
 object EndpointSelectionPolicy {
+    private const val DIRECT_IPV6_ROUTE_ID = "reality-v6"
+
     data class Config(
         val windowSize: Int = 10,
         val baseCandidates: Int = 3,
@@ -95,6 +97,7 @@ object EndpointSelectionPolicy {
         config: Config = Config(),
         tiebreakSalt: String? = null,
         nowEpochSeconds: Long? = null,
+        ipv6Available: Boolean? = null,
     ): List<ScoredEndpoint> {
         val healthById = records
             .filter { it.networkKey == networkKey }
@@ -131,10 +134,11 @@ object EndpointSelectionPolicy {
         }
         val scored = endpoints
             .filter { it.protocol != TransportProtocol.Unsupported }
+            .filter { ipv6Available != false || it.routeId != DIRECT_IPV6_ROUTE_ID }
             .map { endpoint ->
                 val assessment = assess(healthById[endpoint.id], config)
                 val reasons = mutableListOf<String>()
-                val static = staticPriority(endpoint, networkCountry(networkKey))
+                val static = staticPriority(endpoint, networkCountry(networkKey), ipv6Available)
                 var score = static
                 reasons += "static:$static"
                 val reserveWithPrimary = TransportFailoverPolicy.isReserveTransport(endpoint) && endpoints.any { candidate ->
@@ -371,7 +375,7 @@ object EndpointSelectionPolicy {
         return hash
     }
 
-    private fun staticPriority(endpoint: Endpoint, networkCountry: String?): Int {
+    private fun staticPriority(endpoint: Endpoint, networkCountry: String?, ipv6Available: Boolean?): Int {
         if (TransportFailoverPolicy.isVkturnCandidateId(endpoint.id)) {
             // Both carriers stay below every other transport class, but the
             // direct path is the cheaper connect (no harvest, no relay,
@@ -380,11 +384,15 @@ object EndpointSelectionPolicy {
             // the order to the per-install hash tiebreak.
             return if (TransportFailoverPolicy.vkturnCarrierSuffix(endpoint.id) == "directudp") 51 else 50
         }
-        return staticPriorityByClass(endpoint, networkCountry)
+        return staticPriorityByClass(endpoint, networkCountry, ipv6Available)
     }
 
-    private fun staticPriorityByClass(endpoint: Endpoint, networkCountry: String?): Int = when (endpoint.routeClass) {
-        EndpointRouteClass.Direct -> directPriority(endpoint, networkCountry)
+    private fun staticPriorityByClass(
+        endpoint: Endpoint,
+        networkCountry: String?,
+        ipv6Available: Boolean?,
+    ): Int = when (endpoint.routeClass) {
+        EndpointRouteClass.Direct -> directPriority(endpoint, networkCountry, ipv6Available)
         EndpointRouteClass.MskRelay -> relayPriority(endpoint, networkCountry)
         EndpointRouteClass.XhttpFallback -> 72
         EndpointRouteClass.Unknown -> when (endpoint.protocol) {
@@ -414,17 +422,21 @@ object EndpointSelectionPolicy {
 
     private fun relayPriority(isRussia: Boolean): Int = if (isRussia) 100 else 70
 
-    /** The two direct REALITY variants are the same edge host:port with different
-     * decoy SNIs, so they collapse into one direct slot downstream — these scores
-     * only decide WHICH decoy is tried first. The ru decoy leads for Russian or
-     * unknown-country networks (unknown may well be Russia with hidden country);
-     * the primary decoy leads on networks known to be elsewhere. Both stay above
-     * relay static priority so the direct slot as a whole always comes first. */
-    private fun directPriority(endpoint: Endpoint, networkCountry: String?): Int {
+    /** The direct decoys of one v4 host:port collapse into one direct slot
+     * downstream — their scores only decide WHICH decoy is tried first. The v6
+     * entry is a different outer host and therefore an independent physical
+     * path: on Russian or unknown-country networks with proven global IPv6 it
+     * leads because it bypasses both the v4-only TSPU block and the relay hop;
+     * elsewhere it stays a middle direct candidate behind the healthy primary
+     * v4 path. A v4-only network filters the route before scoring, so it never
+     * pays connect attempts or failure noise for an address family it cannot
+     * dial. */
+    private fun directPriority(endpoint: Endpoint, networkCountry: String?, ipv6Available: Boolean?): Int {
         val ruNetwork = networkCountry == null || networkCountry == "ru"
         return when (endpoint.routeId) {
             "reality-ru" -> if (ruNetwork) 112 else 108
             "reality" -> if (ruNetwork) 108 else 112
+            DIRECT_IPV6_ROUTE_ID -> if (ipv6Available == true && ruNetwork) 116 else 110
             else -> 110
         }
     }

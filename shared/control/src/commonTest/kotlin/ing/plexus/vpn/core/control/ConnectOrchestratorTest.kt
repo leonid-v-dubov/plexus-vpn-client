@@ -6,6 +6,7 @@ import ing.plexus.vpn.core.domain.TransportProtocol
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -113,6 +114,30 @@ class ConnectOrchestratorTest {
         val success = assertIs<ConnectRunResult.Success>(result)
         assertEquals(direct.id, success.endpoint.id)
         assertEquals("preflight:direct", operations.calls.first())
+    }
+
+    @Test
+    fun v4OnlyPlanNeverAttemptsTheV6Entry() = runTest {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland", routeId = "reality")
+        val v6 = endpoint("direct-v6", EndpointRouteClass.Direct, "Finland", server = "v6.example", routeId = "reality-v6")
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, "Finland", server = "relay.example")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        val operations = FakeTunnelOperations()
+
+        val result = ConnectOrchestrator(health).connect(
+            plan = ConnectPlan(
+                endpoints = listOf(v6, direct, relay),
+                preferredEndpointId = null,
+                networkKey = network,
+                ipv6Available = false,
+            ),
+            operations = operations,
+        )
+
+        val success = assertIs<ConnectRunResult.Success>(result)
+        assertEquals(direct.id, success.endpoint.id)
+        assertFalse(operations.calls.any { it.endsWith(":${v6.id}") },
+            "the plan capability must reach candidate ordering, not sit as unused metadata")
     }
 
     @Test

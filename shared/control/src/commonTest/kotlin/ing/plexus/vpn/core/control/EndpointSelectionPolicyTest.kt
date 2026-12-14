@@ -5,6 +5,7 @@ import ing.plexus.vpn.core.domain.EndpointRouteClass
 import ing.plexus.vpn.core.domain.TransportProtocol
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class EndpointSelectionPolicyTest {
@@ -606,6 +607,76 @@ class EndpointSelectionPolicyTest {
 
         assertEquals(3, ranked.size, "the second decoy must not consume a candidate slot")
         assertEquals(listOf(directRu.id, relay.id, reserve.id), ranked.map { it.endpoint.id })
+    }
+
+    @Test
+    fun v6DirectEntryKeepsItsOwnCandidateSlotBecauseTheOuterHostDiffers() {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland", server = "vpn.example", routeId = "reality")
+        val v6 = endpoint("direct-v6", EndpointRouteClass.Direct, title = "Finland", server = "v6.example", routeId = "reality-v6")
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, title = "Finland", server = "relay.example")
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(direct, v6, relay),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "wifi:test;cc=ru",
+        )
+
+        assertTrue(ranked.map { it.endpoint.id }.containsAll(listOf(direct.id, v6.id)),
+            "the address-family entry is an independent physical path and must not collapse into the v4 decoy slot")
+    }
+
+    @Test
+    fun v6DirectEntryIsFilteredOutOnV4OnlyNetworks() {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland", server = "vpn.example", routeId = "reality")
+        val v6 = endpoint("direct-v6", EndpointRouteClass.Direct, title = "Finland", server = "v6.example", routeId = "reality-v6")
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, title = "Finland", server = "relay.example")
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(direct, v6, relay),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "wifi:test;cc=ru",
+            ipv6Available = false,
+        )
+
+        assertFalse(ranked.any { it.endpoint.id == v6.id },
+            "a v4-only network must not pay probe or failover noise for an address family it cannot dial")
+    }
+
+    @Test
+    fun v6DirectEntryLeadsRussianNetworksWhenIpv6IsAvailable() {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland", server = "vpn.example", routeId = "reality")
+        val directRu = endpoint("direct-ru", EndpointRouteClass.Direct, title = "Finland", server = "vpn.example", routeId = "reality-ru")
+        val v6 = endpoint("direct-v6", EndpointRouteClass.Direct, title = "Finland", server = "v6.example", routeId = "reality-v6")
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, title = "Finland", server = "relay.example")
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(direct, directRu, v6, relay),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "cellular:tele2;cc=ru",
+            ipv6Available = true,
+        )
+
+        assertEquals(v6.id, ranked.first().endpoint.id,
+            "on Russian v6-capable networks the direct v6 path bypasses both the blocked v4 entry and the relay")
+    }
+
+    @Test
+    fun v6DirectEntryStaysBehindThePrimaryV4PathOnForeignNetworks() {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland", server = "vpn.example", routeId = "reality")
+        val v6 = endpoint("direct-v6", EndpointRouteClass.Direct, title = "Finland", server = "v6.example", routeId = "reality-v6")
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(v6, direct),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "wifi:test;cc=de",
+            ipv6Available = true,
+        )
+
+        assertEquals(listOf(direct.id, v6.id), ranked.map { it.endpoint.id })
     }
 
     @Test

@@ -119,6 +119,10 @@ class LegacySubscriptionParserTest {
             routeClass(base + "&plexus-route=reality-ru#Plexus%20Finland"),
         )
         assertEquals(
+            EndpointRouteClass.Direct,
+            routeClass(base + "&plexus-route=reality-v6#Plexus%20Finland"),
+        )
+        assertEquals(
             EndpointRouteClass.MskRelay,
             routeClass(base + "&plexus-route=reality-msk2#Plexus%20Finland"),
         )

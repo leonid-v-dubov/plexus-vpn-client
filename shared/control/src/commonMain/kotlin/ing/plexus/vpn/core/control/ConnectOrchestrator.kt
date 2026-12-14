@@ -33,6 +33,11 @@ data class ConnectPlan(
     val preflightTimeoutMs: Long = 2_000,
     val tunnelStartTimeoutMs: Long = 7_000,
     val verificationTimeoutMs: Long = 9_000,
+    /** Whether the underlying network currently owns a global IPv6 address.
+     * Null preserves legacy/subscription-only behavior for platforms that do
+     * not report network-family capability; false removes v6-only routes
+     * before they can consume connect attempts. */
+    val ipv6Available: Boolean? = null,
 ) {
     companion object {
         const val DefaultMaxTotalAttempts = 6
@@ -115,6 +120,7 @@ class ConnectOrchestrator(
             config = selectionConfig,
             tiebreakSalt = plan.selectionTiebreakSalt,
             nowEpochSeconds = health.currentEpochSeconds(),
+            ipv6Available = plan.ipv6Available,
         ).map { it.endpoint }
         val candidates = if (plan.pinnedEndpointId == null) {
             ranked
