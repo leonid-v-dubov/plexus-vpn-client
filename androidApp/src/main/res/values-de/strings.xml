@@ -150,6 +150,7 @@
     <string name="country_preset_apps_box_sub">Banken, Behörden und Nahverkehr</string>
     <string name="country_preset_domains_box_title">Lokale Domains (.%1$s und Dienste)</string>
     <string name="country_preset_domains_box_sub">Automatischer Bypass für die Region</string>
+    <string name="country_preset_box_unsupported_sub">Noch keine Voreinstellung für diese Region</string>
     <string name="country_preset_domains_description">Websites und Dienste Ihres Aufenthaltslandes vom VPN-Verkehr ausschließen</string>
     <string name="country_preset_privacy_note">Ausgenommener Verkehr läuft direkt, am VPN vorbei, und bleibt für Ihren Internetanbieter sichtbar.</string>
     <string name="country_preset_view_rules">Umgehungsregeln</string>

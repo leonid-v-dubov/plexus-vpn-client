@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -1083,14 +1085,19 @@ private fun SplitTunnelAccentButton(
         onClick = onClick,
         enabled = enabled,
     ) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-            color = if (enabled) PlexusBrandColors.Space950 else colors.textMuted,
-            fontSize = PlexusTypography.Button.fontSize,
-            lineHeight = PlexusTypography.Button.lineHeight,
-            fontWeight = FontWeight.SemiBold,
-        )
+        Box(
+            modifier = Modifier.fillMaxHeight(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = text,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                color = if (enabled) PlexusBrandColors.Space950 else colors.textMuted,
+                fontSize = PlexusTypography.Button.fontSize,
+                lineHeight = PlexusTypography.Button.lineHeight,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
     }
 }
 
@@ -1189,13 +1196,18 @@ private fun SplitTunnelAppsContour(
             includeDescription = strings.splitTunnelModeAppsIncludeDescription,
             onModeChange = onModeChange,
         )
-        if (countryPresetAvailable && state.splitTunnelAppsMode == SplitTunnelMode.Exclude) {
+        if (state.splitTunnelAppsMode == SplitTunnelMode.Exclude) {
             CountryPresetRow(
                 flag = countryPresetFlag,
                 title = strings.countryPresetAppsBoxTitle,
-                subtitle = strings.countryPresetAppsBoxSub,
+                subtitle = if (countryPresetAvailable) {
+                    strings.countryPresetAppsBoxSub
+                } else {
+                    strings.countryPresetBoxUnsupportedSub
+                },
                 checked = state.countryPresetEnabled,
                 onCheckedChange = onCountryPresetChange,
+                enabled = countryPresetAvailable,
             )
         }
         val selectedPackages = if (state.splitTunnelAppsMode == SplitTunnelMode.Include) {
@@ -1254,13 +1266,18 @@ private fun SplitTunnelDomainsContour(
             includeDescription = strings.splitTunnelModeDomainsIncludeDescription,
             onModeChange = onModeChange,
         )
-        if (countryPresetAvailable && state.splitTunnelDomainsMode == SplitTunnelMode.Exclude) {
+        if (state.splitTunnelDomainsMode == SplitTunnelMode.Exclude) {
             CountryPresetRow(
                 flag = countryPresetFlag,
                 title = strings.countryPresetDomainsBoxTitle,
-                subtitle = strings.countryPresetDomainsBoxSub,
+                subtitle = if (countryPresetAvailable) {
+                    strings.countryPresetDomainsBoxSub
+                } else {
+                    strings.countryPresetBoxUnsupportedSub
+                },
                 checked = state.domainBypassEnabled,
                 onCheckedChange = onDomainBypassChange,
+                enabled = countryPresetAvailable,
             )
         }
         val atoms = if (state.splitTunnelDomainsMode == SplitTunnelMode.Include) includeAtoms else excludeAtoms
@@ -1289,6 +1306,7 @@ private fun SplitTunnelDomainEditor(
     val colors = plexusSemanticColors()
     var input by remember { mutableStateOf("") }
     Row(
+        modifier = Modifier.height(IntrinsicSize.Min),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -1310,6 +1328,7 @@ private fun SplitTunnelDomainEditor(
             onClick = {
                 if (onDomainAdd(input)) input = ""
             },
+            modifier = Modifier.fillMaxHeight(),
         )
     }
     if (saveError) {
@@ -2292,6 +2311,7 @@ private fun CountryPresetRow(
     subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
 ) {
     val colors = plexusSemanticColors()
     Surface(
@@ -2302,12 +2322,14 @@ private fun CountryPresetRow(
         color = colors.background,
         border = BorderStroke(
             1.dp,
-            if (checked) colors.accentBrand.copy(alpha = 0.6f) else colors.border,
+            if (checked && enabled) colors.accentBrand.copy(alpha = 0.6f) else colors.border,
         ),
-        onClick = { onCheckedChange(!checked) },
+        onClick = { if (enabled) onCheckedChange(!checked) },
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .then(if (enabled) Modifier else Modifier.alpha(0.45f)),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -2333,8 +2355,9 @@ private fun CountryPresetRow(
                 )
             }
             Checkbox(
-                checked = checked,
-                onCheckedChange = onCheckedChange,
+                checked = checked && enabled,
+                onCheckedChange = if (enabled) onCheckedChange else null,
+                enabled = enabled,
                 colors = CheckboxDefaults.colors(checkedColor = colors.accentBrand),
             )
         }

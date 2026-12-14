@@ -76,6 +76,7 @@ data class SettingsScreenStrings(
     val countryPresetAppsBoxSub: String,
     val countryPresetDomainsBoxTitle: String,
     val countryPresetDomainsBoxSub: String,
+    val countryPresetBoxUnsupportedSub: String,
     val countryPresetPrivacyNote: String,
     val countryPresetViewRules: String,
     val countryPresetRulesTitle: String,

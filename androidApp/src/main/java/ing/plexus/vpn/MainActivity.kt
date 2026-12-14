@@ -727,6 +727,7 @@ class MainActivity : ComponentActivity() {
                     detectedNetworkCountry.orEmpty(),
                 ),
                 countryPresetDomainsBoxSub = stringResource(R.string.country_preset_domains_box_sub),
+                countryPresetBoxUnsupportedSub = stringResource(R.string.country_preset_box_unsupported_sub),
                 countryPresetPrivacyNote = stringResource(R.string.country_preset_privacy_note),
                 countryPresetViewRules = stringResource(R.string.country_preset_view_rules),
                 countryPresetRulesTitle = stringResource(R.string.country_preset_rules_title),
@@ -2551,10 +2552,20 @@ class MainActivity : ComponentActivity() {
 
 
 
+    /** Regional preset detection is deliberately multi-source: the network
+     * country is empty on Wi-Fi-only devices, tablets and emulators, and the
+     * preset boxes are part of the contour composition — they must not vanish
+     * just because the first source is missing. The chain falls back to the
+     * SIM's home country and then to the device locale: for the anti-blocking
+     * catalog use-case the locale is a closer approximation of the services
+     * the user actually needs direct than no preset at all. */
     private fun refreshNetworkCountryIso() {
         networkCountryIso = runCatching {
-            getSystemService(TelephonyManager::class.java)?.networkCountryIso
-                ?.trim()?.lowercase()?.takeIf { it.length == 2 }
+            val telephony = getSystemService(TelephonyManager::class.java)
+            fun normalize(raw: String?): String? = raw?.trim()?.lowercase()?.takeIf { it.length == 2 }
+            normalize(telephony?.networkCountryIso)
+                ?: normalize(telephony?.simCountryIso)
+                ?: normalize(java.util.Locale.getDefault().country)
         }.getOrNull()
     }
 

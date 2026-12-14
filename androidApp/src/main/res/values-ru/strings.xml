@@ -154,6 +154,7 @@
     <string name="country_preset_apps_box_sub">Банки, госуслуги и транспорт</string>
     <string name="country_preset_domains_box_title">Локальные домены (.%1$s и сервисы)</string>
     <string name="country_preset_domains_box_sub">Автоматический обход для региона</string>
+    <string name="country_preset_box_unsupported_sub">Пресет для этого региона пока недоступен</string>
     <string name="country_preset_domains_description">Исключить сайты и сервисы страны вашего пребывания из трафика через ВПН</string>
     <string name="country_preset_privacy_note">Исключённый трафик идёт напрямую, мимо ВПН, и остаётся виден вашему провайдеру.</string>
     <string name="country_preset_view_rules">Правила обхода</string>
