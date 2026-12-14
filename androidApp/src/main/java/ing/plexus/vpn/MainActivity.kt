@@ -135,10 +135,10 @@ import ing.plexus.vpn.vpn.NightSaverController
 import ing.plexus.vpn.vpn.PendingTunnelStart
 import ing.plexus.vpn.vpn.PlexusVpnService
 import ing.plexus.vpn.vpn.TunnelErrorCodes
-import ing.plexus.vpn.vpn.TunnelInterfaceTraffic
 import ing.plexus.vpn.vpn.TunnelRuntime
 import ing.plexus.vpn.vpn.TunnelSessionStatsBaseline
 import ing.plexus.vpn.vpn.TunnelStateBus
+import ing.plexus.vpn.vpn.XrayOutboundMetrics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -252,6 +252,9 @@ class MainActivity : ComponentActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var sessionStatsBaseline by mutableStateOf<TunnelSessionStatsBaseline?>(null)
     private var sessionStats by mutableStateOf<SessionStatsUiState?>(null)
+    private var sessionProxyCounters by mutableStateOf<XrayOutboundMetrics.Counters?>(null)
+    private var sessionProxyCountersBaseline: TunnelSessionStatsBaseline? = null
+    private var sessionMetricsPollJob: kotlinx.coroutines.Job? = null
     private var activityResumed = false
     private val sessionStatsTickRunnable = object : Runnable {
         override fun run() {
@@ -1482,6 +1485,8 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         activityResumed = false
         mainHandler.removeCallbacks(sessionStatsTickRunnable)
+        sessionMetricsPollJob?.cancel()
+        sessionMetricsPollJob = null
         super.onPause()
     }
 
@@ -3682,8 +3687,28 @@ class MainActivity : ComponentActivity() {
 
     private fun syncSessionStatsTicker() {
         mainHandler.removeCallbacks(sessionStatsTickRunnable)
-        if (activityResumed && sessionStatsBaseline != null) {
+        sessionMetricsPollJob?.cancel()
+        sessionMetricsPollJob = null
+        val baseline = sessionStatsBaseline
+        if (activityResumed && baseline != null) {
             mainHandler.postDelayed(sessionStatsTickRunnable, SessionStatsTickIntervalMs)
+            val metricsPort = baseline.metricsPort
+            if (metricsPort != null) {
+                sessionMetricsPollJob = scope.launch {
+                    while (isActive) {
+                        val counters = withContext(Dispatchers.IO) {
+                            XrayOutboundMetrics.fetch(metricsPort)
+                        }
+                        if (!isActive || sessionStatsBaseline != baseline) break
+                        if (counters != null) {
+                            sessionProxyCounters = counters
+                            sessionProxyCountersBaseline = baseline
+                            updateSessionStats()
+                        }
+                        delay(SessionStatsTickIntervalMs)
+                    }
+                }
+            }
         }
     }
 
@@ -3693,14 +3718,16 @@ class MainActivity : ComponentActivity() {
             sessionStats = null
             return
         }
-        val interfaceStats = baseline.interfaceName?.let(TunnelInterfaceTraffic::current)
+        val proxyCounters = sessionProxyCounters.takeIf { sessionProxyCountersBaseline == baseline }
         val totals = SessionStatsCalculator.totals(
             startedAtSeconds = baseline.startedAtElapsedRealtimeSeconds,
-            downloadBytesAtStart = baseline.downloadBytesAtStart,
-            uploadBytesAtStart = baseline.uploadBytesAtStart,
+            // The xray outbound counters start at zero with the engine whose
+            // successful connect anchored this session.
+            downloadBytesAtStart = 0L,
+            uploadBytesAtStart = 0L,
             nowSeconds = SystemClock.elapsedRealtime() / 1000L,
-            currentDownloadBytes = interfaceStats?.downloadBytes,
-            currentUploadBytes = interfaceStats?.uploadBytes,
+            currentDownloadBytes = proxyCounters?.proxyDown,
+            currentUploadBytes = proxyCounters?.proxyUp,
         )
         val unavailable = getString(R.string.latency_unknown)
         sessionStats = SessionStatsUiState(

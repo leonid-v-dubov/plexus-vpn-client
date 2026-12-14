@@ -383,12 +383,14 @@ do not erode those boundaries inside this repository.
 
 - Main-screen session uptime and byte totals are local-only, memory-only
   session state. A successful tunnel start anchors a new baseline; automatic
-  reconnects start a new session just like manual connects. Android reads the
-  per-interface `TrafficStats` counters of the tun interface owning the VPN
-  address: on a tun device rx is userspace-written download traffic and tx is
-  app-originated upload traffic. Android versions or devices without
-  per-interface byte counters keep uptime but render the byte totals as
-  unavailable. These values are never persisted, logged or uploaded.
+  reconnects start a new session just like manual connects. Byte totals count
+  only traffic xray sent to the `proxy` outbound — the VPN exit — and are read
+  from the loopback metrics endpoint while the main activity is foreground.
+  Domain bypass traffic that entered the tunnel but exited directly and
+  per-app exclusions that never entered it are deliberately absent from these
+  session counters. The full traffic statistics screen remains the place that
+  shows the VPN/bypass split. These values are never persisted, logged or
+  uploaded.
 
 ## Traffic-consumption accounting
 

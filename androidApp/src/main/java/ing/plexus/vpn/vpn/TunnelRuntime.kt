@@ -26,9 +26,8 @@ data class PendingTunnelStart(
 
 data class TunnelSessionStatsBaseline(
     val startedAtElapsedRealtimeSeconds: Long,
-    val interfaceName: String? = null,
-    val downloadBytesAtStart: Long? = null,
-    val uploadBytesAtStart: Long? = null,
+    val metricsPort: Int? = null,
+    val sessionSequence: Long = 0L,
 )
 
 object TunnelStateBus {
@@ -38,6 +37,7 @@ object TunnelStateBus {
     @Volatile var sessionStatsBaseline: TunnelSessionStatsBaseline? = null
     @Volatile var hardLockdownEnabled: Boolean? = null
     @Volatile var explicitThroughputMeasurementActive: Boolean = false
+    private val sessionStatsSequence = java.util.concurrent.atomic.AtomicLong()
 
     fun publish(snapshot: ConnectionSnapshot) {
         lastSnapshot = snapshot
@@ -45,8 +45,9 @@ object TunnelStateBus {
     }
 
     fun publishSessionStatsBaseline(baseline: TunnelSessionStatsBaseline?) {
-        sessionStatsBaseline = baseline
-        sessionStatsListener?.invoke(baseline)
+        val published = baseline?.copy(sessionSequence = sessionStatsSequence.incrementAndGet())
+        sessionStatsBaseline = published
+        sessionStatsListener?.invoke(published)
     }
 }
 
