@@ -29,6 +29,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -90,6 +91,7 @@ import ing.plexus.vpn.net.ProviderBaselineController
 import ing.plexus.vpn.net.TunnelSpeedTester
 import ing.plexus.vpn.platform.AndroidCapabilityMatrix
 import ing.plexus.vpn.reliability.VpnReliabilityController
+import ing.plexus.vpn.telemetry.AvailabilityPromptPolicy
 import ing.plexus.vpn.telemetry.AvailabilityReporter
 import ing.plexus.vpn.settings.VpnSettingsStore
 import ing.plexus.vpn.storage.EncryptedSubscriptionStore
@@ -225,6 +227,7 @@ class MainActivity : ComponentActivity() {
     private var splitTunnelConflictState by mutableStateOf<VpnAuthClient.SplitTunnelAccountState?>(null)
     private var splitTunnelUploadJob: kotlinx.coroutines.Job? = null
     private var showVpnDisclosure by mutableStateOf(false)
+    private var showAvailabilityPrompt by mutableStateOf(false)
     private var showPauseDialog by mutableStateOf(false)
     private var pausedUntilEpochMs by mutableLongStateOf(0L)
     private var experimentalRevealed by mutableStateOf(false)
@@ -322,6 +325,7 @@ class MainActivity : ComponentActivity() {
             window.isNavigationBarContrastEnforced = false
         }
         settingsStore = VpnSettingsStore(applicationContext)
+        if (savedInstanceState == null) settingsStore.incrementAppLaunchCount()
         nightSaverController = NightSaverController(applicationContext, settingsStore)
         diagnosticLog = DiagnosticLog(applicationContext)
         healthStore = JsonlEndpointHealthStore(applicationContext)
@@ -484,6 +488,9 @@ class MainActivity : ComponentActivity() {
                 if (!settingsVisible || settingsPage != SettingsPage.SplitTunneling) {
                     applySplitTunnelDraft()
                 }
+            }
+            LaunchedEffect(entrySplashVisible) {
+                if (!entrySplashVisible) maybeShowAvailabilityPrompt()
             }
             val connectGlyph = painterResource(R.drawable.ic_connect_tunnel)
             val finland = stringResource(R.string.endpoint_finland)
@@ -1317,6 +1324,32 @@ class MainActivity : ComponentActivity() {
                         dismissButton = {
                             TextButton(onClick = ::onVkturnConsentDeclined) {
                                 Text(stringResource(R.string.cancel))
+                            }
+                        },
+                    )
+                }
+                if (showAvailabilityPrompt) {
+                    PlexusAlertDialog(
+                        onDismissRequest = { showAvailabilityPrompt = false },
+                        title = { Text(stringResource(R.string.availability_prompt_title)) },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(stringResource(R.string.availability_prompt_body))
+                                Text(stringResource(R.string.availability_prompt_body2))
+                                Text(stringResource(R.string.availability_prompt_note))
+                            }
+                        },
+                        confirmButton = {
+                            Button(onClick = {
+                                showAvailabilityPrompt = false
+                                setAvailabilityReportingEnabled(true)
+                            }) {
+                                Text(stringResource(R.string.availability_prompt_enable))
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showAvailabilityPrompt = false }) {
+                                Text(stringResource(R.string.availability_prompt_decline))
                             }
                         },
                     )
@@ -2755,6 +2788,30 @@ class MainActivity : ComponentActivity() {
     private fun setDiagnosticsVerboseEnabled(enabled: Boolean) {
         diagnosticLog.setVerboseEnabled(enabled)
         settingsState = settingsState.copy(diagnosticsVerboseEnabled = diagnosticLog.verboseEnabled)
+    }
+
+    /** The opt-in prompt exists because the settings toggle alone is
+     *  effectively invisible: without an explicit ask almost nobody enables
+     *  reporting and the public availability matrix never gathers evidence.
+     *  Cadence decisions live in [AvailabilityPromptPolicy]; the show is
+     *  recorded at decision time so a process death mid-dialog cannot
+     *  double-count, and any explicit choice (this dialog's enable or the
+     *  settings toggle) suppresses all future asks. */
+    private fun maybeShowAvailabilityPrompt() {
+        if (showAvailabilityPrompt) return
+        val now = System.currentTimeMillis()
+        val shouldShow = AvailabilityPromptPolicy.shouldShow(
+            reportingEnabled = settingsStore.availabilityReportingEnabled(),
+            userInteracted = settingsStore.availabilityReportingInteracted(),
+            launchCount = settingsStore.appLaunchCount(),
+            shownCount = settingsStore.availabilityPromptShownCount(),
+            lastShownAtMs = settingsStore.availabilityPromptLastShownAtMs(),
+            nowMs = now,
+        )
+        if (shouldShow) {
+            settingsStore.recordAvailabilityPromptShown(now)
+            showAvailabilityPrompt = true
+        }
     }
 
     /** Availability reporting is strictly opt-in. Revoking consent also drops

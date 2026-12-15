@@ -549,7 +549,37 @@ class VpnSettingsStore(context: Context) {
         preferences.getBoolean(KeyAvailabilityReportingEnabled, false)
 
     fun setAvailabilityReportingEnabled(enabled: Boolean) {
-        preferences.edit().putBoolean(KeyAvailabilityReportingEnabled, enabled).apply()
+        preferences.edit()
+            .putBoolean(KeyAvailabilityReportingEnabled, enabled)
+            .putBoolean(KeyAvailabilityReportingInteracted, true)
+            .apply()
+    }
+
+    /** Explicit user choice about availability reporting (the settings toggle
+     *  or the prompt's enable action). Once made, the opt-in prompt is never
+     *  needed again — the user demonstrably knows the feature exists. */
+    fun availabilityReportingInteracted(): Boolean =
+        preferences.getBoolean(KeyAvailabilityReportingInteracted, false)
+
+    /** Cold launches of the main activity, used by owner-approved one-time
+     *  prompts that should not fire on the very first run. */
+    fun incrementAppLaunchCount(): Int {
+        val next = preferences.getInt(KeyAppLaunchCount, 0) + 1
+        preferences.edit().putInt(KeyAppLaunchCount, next).apply()
+        return next
+    }
+
+    fun appLaunchCount(): Int = preferences.getInt(KeyAppLaunchCount, 0)
+
+    fun availabilityPromptShownCount(): Int = preferences.getInt(KeyAvailabilityPromptShownCount, 0)
+
+    fun availabilityPromptLastShownAtMs(): Long = preferences.getLong(KeyAvailabilityPromptLastShownAt, 0L)
+
+    fun recordAvailabilityPromptShown(nowMs: Long) {
+        preferences.edit()
+            .putInt(KeyAvailabilityPromptShownCount, availabilityPromptShownCount() + 1)
+            .putLong(KeyAvailabilityPromptLastShownAt, nowMs)
+            .apply()
     }
 
     /** Whether the experimental settings section has been revealed
@@ -596,6 +626,10 @@ class VpnSettingsStore(context: Context) {
         private const val KeyVkturnConsentPendingSince = "vkturn_consent_pending_since"
         private const val KeyExperimentalRevealed = "experimental_revealed"
         private const val KeyAvailabilityReportingEnabled = "availability_reporting_enabled"
+        private const val KeyAvailabilityReportingInteracted = "availability_reporting_interacted"
+        private const val KeyAvailabilityPromptShownCount = "availability_prompt_shown_count"
+        private const val KeyAvailabilityPromptLastShownAt = "availability_prompt_last_shown_at"
+        private const val KeyAppLaunchCount = "app_launch_count"
         private const val KeyNightSaverEnabled = "night_saver_enabled"
         private const val KeyNightSaverStartMinute = "night_saver_start_minute"
         private const val KeyNightSaverEndMinute = "night_saver_end_minute"
