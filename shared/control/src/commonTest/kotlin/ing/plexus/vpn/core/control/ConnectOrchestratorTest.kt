@@ -3,6 +3,7 @@ package ing.plexus.vpn.core.control
 import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.core.domain.EndpointRouteClass
 import ing.plexus.vpn.core.domain.TransportProtocol
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -429,6 +430,67 @@ class ConnectOrchestratorTest {
     }
 
     @Test
+    fun wedgedEngineStartIsBoundedAndFailsOver() = runTest {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland")
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, "Finland", server = "relay.example")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        val operations = FakeTunnelOperations(hangingStart = mutableSetOf(direct.id))
+
+        val result = ConnectOrchestrator(health).connect(
+            plan = ConnectPlan(endpoints = listOf(direct, relay), preferredEndpointId = null, networkKey = network),
+            operations = operations,
+        )
+
+        val success = assertIs<ConnectRunResult.Success>(result)
+        assertEquals(relay.id, success.endpoint.id)
+        assertEquals(
+            ConnectFailureClass.EngineCrash,
+            health.recordFor(direct.id, network)?.lastFailureClass,
+        )
+        assertTrue(operations.calls.count { it == "teardown" } >= 1)
+    }
+
+    @Test
+    fun wedgedPreflightIsBoundedAndClassifiedAsConnectTimeout() = runTest {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland")
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, "Finland", server = "relay.example")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        val operations = FakeTunnelOperations(hangingPreflight = mutableSetOf(direct.id))
+
+        val result = ConnectOrchestrator(health).connect(
+            plan = ConnectPlan(endpoints = listOf(direct, relay), preferredEndpointId = null, networkKey = network),
+            operations = operations,
+        )
+
+        val success = assertIs<ConnectRunResult.Success>(result)
+        assertEquals(relay.id, success.endpoint.id)
+        assertEquals(
+            ConnectFailureClass.ConnectTimeout,
+            health.recordFor(direct.id, network)?.lastFailureClass,
+        )
+    }
+
+    @Test
+    fun wedgedVerificationIsClassifiedAsTunnelVerification() = runTest {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland")
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, "Finland", server = "relay.example")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        val operations = FakeTunnelOperations(hangingVerify = mutableSetOf(direct.id))
+
+        val result = ConnectOrchestrator(health).connect(
+            plan = ConnectPlan(endpoints = listOf(direct, relay), preferredEndpointId = null, networkKey = network),
+            operations = operations,
+        )
+
+        val success = assertIs<ConnectRunResult.Success>(result)
+        assertEquals(relay.id, success.endpoint.id)
+        assertEquals(
+            ConnectFailureClass.TunnelVerification,
+            health.recordFor(direct.id, network)?.lastFailureClass,
+        )
+    }
+
+    @Test
     fun backoffIsExponentialAndCapped() {
         val backoff = BackoffPolicy(initialMs = 450, multiplier = 2.0, maxMs = 4_000)
         assertEquals(0, backoff.delayMs(0))
@@ -470,11 +532,15 @@ class ConnectOrchestratorTest {
 private class FakeTunnelOperations(
     private val preflightFailures: MutableMap<String, MutableList<ConnectFailureClass>> = mutableMapOf(),
     private val verifyFailures: MutableSet<String> = mutableSetOf(),
+    private val hangingPreflight: MutableSet<String> = mutableSetOf(),
+    private val hangingStart: MutableSet<String> = mutableSetOf(),
+    private val hangingVerify: MutableSet<String> = mutableSetOf(),
 ) : TunnelOperations {
     val calls = mutableListOf<String>()
 
     override suspend fun preflightConnect(endpoint: Endpoint, timeoutMs: Long): StageResult {
         calls += "preflight:${endpoint.id}"
+        if (endpoint.id in hangingPreflight) awaitCancellation()
         val failures = preflightFailures[endpoint.id]
         val failure = failures?.removeFirstOrNull()
         return if (failure == null) StageResult(true) else StageResult(false, failure)
@@ -482,11 +548,13 @@ private class FakeTunnelOperations(
 
     override suspend fun startTunnel(endpoint: Endpoint, timeoutMs: Long): StageResult {
         calls += "start:${endpoint.id}"
+        if (endpoint.id in hangingStart) awaitCancellation()
         return StageResult(true)
     }
 
     override suspend fun verifyTunnel(endpoint: Endpoint, timeoutMs: Long): StageResult {
         calls += "verify:${endpoint.id}"
+        if (endpoint.id in hangingVerify) awaitCancellation()
         return if (endpoint.id in verifyFailures) {
             StageResult(false, ConnectFailureClass.TunnelVerification)
         } else {
