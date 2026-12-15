@@ -115,6 +115,7 @@ data class VpnSettingsUiState(
     val nightSaverTrafficLimitEnabled: Boolean = true,
     val nightSaverAllowedApps: Set<String> = emptySet(),
     val diagnosticsVerboseEnabled: Boolean = false,
+    val availabilityReportingEnabled: Boolean = false,
     val batteryOptimizationExempt: Boolean? = null,
     val tunnelActive: Boolean = false,
     val hardLockdownEnabled: Boolean? = null,

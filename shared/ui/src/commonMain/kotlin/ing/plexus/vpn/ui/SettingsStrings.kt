@@ -178,6 +178,8 @@ data class SettingsScreenStrings(
     val diagnosticsLogTitle: String,
     val diagnosticsVerboseTitle: String,
     val diagnosticsVerboseDescription: String,
+    val availabilityReportingTitle: String,
+    val availabilityReportingDescription: String,
     val diagnosticsPrivacyDescription: String,
     val diagnosticsExportTitle: String,
     val diagnosticsExportDescription: String,

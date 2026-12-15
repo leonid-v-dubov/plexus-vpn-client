@@ -339,6 +339,14 @@
     <string name="diagnostics_caption">Nur lokal</string>
     <string name="diagnostics_home_summary">Lokales Diagnoseprotokoll und Export</string>
     <string name="diagnostics_log_title">Diagnoseprotokoll</string>
+        <string name="availability_prompt_title">Helfen Sie, die VPN-Verfügbarkeit einzuschätzen</string>
+    <string name="availability_prompt_body">Die Bedingungen für VPN-Verbindungen ändern sich je nach Anbieter und Netz ständig. Wir verfolgen die Verfügbarkeit von Verbindungen in verschiedenen Ländern und Netzen, werten die Gesamtstatistik aus und veröffentlichen eine zusammengefasste Verfügbarkeitskarte für alle Nutzer.</string>
+    <string name="availability_prompt_body2">Dafür werden nur verallgemeinerte Verbindungsergebnisse genutzt: Netztyp, Land, Anbietergruppe, Routentyp und ob Daten übertragen werden konnten. Keine Daten über Konto, Gerät, Netzwerknamen, Serveradressen oder Ihre Aktivitäten im Internet.</string>
+    <string name="availability_prompt_note">Diese Anfrage kann einmal nach 30 Tagen wiederholt werden — und danach nie wieder. Die Statistik lässt sich jederzeit ein- oder ausschalten: Einstellungen → Diagnose.</string>
+    <string name="availability_prompt_enable">Aktivieren</string>
+    <string name="availability_prompt_decline">Nein, danke</string>
+<string name="availability_reporting_title">Verfügbarkeitsstatistik</string>
+    <string name="availability_reporting_description">Standardmäßig aus. Wenn aktiviert, meldet die App bei aktivem VPN grobe Verbindungsergebnisse: Netztyp (WLAN oder mobil), Land, Anbietergruppe, Routentyp, ob der Tunnel aufgebaut wurde und Daten transportierte, Fehlerklassen und minutengenaue Zeitstempel. Meldungen enthalten weder Konto, Gerät oder Netzwerknamen noch Serveradressen oder irgendetwas aus Ihrem Datenverkehr. Der Versand ist angemeldet, um Missbrauch zu verhindern, aber der Server speichert keinen Kontobezug — nur ein schlüsselgebundenes Pseudonym zum Zählen einzelner Melder — und löscht Messwerte nach 35 Tagen. Ist der Server unerreichbar, warten Meldungen und werden später mit ihrer ursprünglichen Messzeit zugestellt.</string>
     <string name="diagnostics_verbose_title">Ausführliche Protokollierung</string>
     <string name="diagnostics_verbose_description">Ergänzt detaillierte Update-Prüfereignisse. Grundlegende Betriebsereignisse werden immer lokal gespeichert.</string>
     <string name="diagnostics_privacy_description">Das Protokoll enthält Ereignistypen, Zeiten, Größen, Versionen und Fehlerklassen. Es enthält keine Abo-Links, Konto-IDs, Netzwerknamen oder Verkehrsinhalte.</string>

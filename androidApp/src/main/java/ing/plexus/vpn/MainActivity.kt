@@ -29,6 +29,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -90,6 +91,8 @@ import ing.plexus.vpn.net.ProviderBaselineController
 import ing.plexus.vpn.net.TunnelSpeedTester
 import ing.plexus.vpn.platform.AndroidCapabilityMatrix
 import ing.plexus.vpn.reliability.VpnReliabilityController
+import ing.plexus.vpn.telemetry.AvailabilityPromptPolicy
+import ing.plexus.vpn.telemetry.AvailabilityReporter
 import ing.plexus.vpn.settings.VpnSettingsStore
 import ing.plexus.vpn.storage.EncryptedSubscriptionStore
 import ing.plexus.vpn.vkturn.VkturnRuntime
@@ -178,6 +181,7 @@ class MainActivity : ComponentActivity() {
     private var appUpdateJob: kotlinx.coroutines.Job? = null
     private var appUpdatePollJob: kotlinx.coroutines.Job? = null
     private var subscriptionRefreshLoopJob: kotlinx.coroutines.Job? = null
+    private var availabilityFlushJob: kotlinx.coroutines.Job? = null
     private var snapshot by mutableStateOf(ConnectionSnapshot())
     private var subscription by mutableStateOf<SubscriptionSnapshot?>(null)
     private var healthRecords by mutableStateOf<List<EndpointHealthRecord>>(emptyList())
@@ -223,6 +227,7 @@ class MainActivity : ComponentActivity() {
     private var splitTunnelConflictState by mutableStateOf<VpnAuthClient.SplitTunnelAccountState?>(null)
     private var splitTunnelUploadJob: kotlinx.coroutines.Job? = null
     private var showVpnDisclosure by mutableStateOf(false)
+    private var showAvailabilityPrompt by mutableStateOf(false)
     private var showPauseDialog by mutableStateOf(false)
     private var pausedUntilEpochMs by mutableLongStateOf(0L)
     private var experimentalRevealed by mutableStateOf(false)
@@ -320,6 +325,7 @@ class MainActivity : ComponentActivity() {
             window.isNavigationBarContrastEnforced = false
         }
         settingsStore = VpnSettingsStore(applicationContext)
+        if (savedInstanceState == null) settingsStore.incrementAppLaunchCount()
         nightSaverController = NightSaverController(applicationContext, settingsStore)
         diagnosticLog = DiagnosticLog(applicationContext)
         healthStore = JsonlEndpointHealthStore(applicationContext)
@@ -482,6 +488,9 @@ class MainActivity : ComponentActivity() {
                 if (!settingsVisible || settingsPage != SettingsPage.SplitTunneling) {
                     applySplitTunnelDraft()
                 }
+            }
+            LaunchedEffect(entrySplashVisible) {
+                if (!entrySplashVisible) maybeShowAvailabilityPrompt()
             }
             val connectGlyph = painterResource(R.drawable.ic_connect_tunnel)
             val finland = stringResource(R.string.endpoint_finland)
@@ -866,6 +875,8 @@ class MainActivity : ComponentActivity() {
                 diagnosticsLogTitle = stringResource(R.string.diagnostics_log_title),
                 diagnosticsVerboseTitle = stringResource(R.string.diagnostics_verbose_title),
                 diagnosticsVerboseDescription = stringResource(R.string.diagnostics_verbose_description),
+                availabilityReportingTitle = stringResource(R.string.availability_reporting_title),
+                availabilityReportingDescription = stringResource(R.string.availability_reporting_description),
                 diagnosticsPrivacyDescription = stringResource(R.string.diagnostics_privacy_description),
                 diagnosticsExportTitle = stringResource(R.string.diagnostics_export_title),
                 diagnosticsExportDescription = stringResource(R.string.diagnostics_export_description),
@@ -1117,6 +1128,7 @@ class MainActivity : ComponentActivity() {
                         onNightSaverTrafficLimitEnabledChange = ::setNightSaverTrafficLimitEnabled,
                         onNightSaverAppToggle = ::setNightSaverAppAllowed,
                         onDiagnosticsVerboseEnabledChange = ::setDiagnosticsVerboseEnabled,
+                        onAvailabilityReportingEnabledChange = ::setAvailabilityReportingEnabled,
                         onExportDiagnostics = ::exportDiagnosticsLog,
                         onOpenTrafficStats = ::openTrafficStats,
                         feedbackState = feedbackState.copy(authenticated = authSignedIn),
@@ -1316,6 +1328,32 @@ class MainActivity : ComponentActivity() {
                         },
                     )
                 }
+                if (showAvailabilityPrompt) {
+                    PlexusAlertDialog(
+                        onDismissRequest = { showAvailabilityPrompt = false },
+                        title = { Text(stringResource(R.string.availability_prompt_title)) },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(stringResource(R.string.availability_prompt_body))
+                                Text(stringResource(R.string.availability_prompt_body2))
+                                Text(stringResource(R.string.availability_prompt_note))
+                            }
+                        },
+                        confirmButton = {
+                            Button(onClick = {
+                                showAvailabilityPrompt = false
+                                setAvailabilityReportingEnabled(true)
+                            }) {
+                                Text(stringResource(R.string.availability_prompt_enable))
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showAvailabilityPrompt = false }) {
+                                Text(stringResource(R.string.availability_prompt_decline))
+                            }
+                        },
+                    )
+                }
                 if (showPauseDialog) {
                     var pauseFraction by remember { mutableFloatStateOf(PauseSliderScale.minutesToPos(49)) }
                     val pauseMinutes = PauseSliderScale.posToMinutes(pauseFraction)
@@ -1480,6 +1518,20 @@ class MainActivity : ComponentActivity() {
         refreshSubscriptionIfDue()
         ensureAuthBearer()
         refreshBatteryOptimizationState()
+        flushAvailabilityReports()
+    }
+
+    /** App-foreground availability flush: the service carries its own cadence
+     *  while the tunnel runs, but evidence recorded during a total connect
+     *  failure — the VPN never came up, the service loop may not even live —
+     *  still needs a durable upload path. Measurement timestamps make lazy
+     *  delivery lossless, so this is a best-effort trigger, not a schedule. */
+    private fun flushAvailabilityReports() {
+        if (!settingsStore.availabilityReportingEnabled()) return
+        if (availabilityFlushJob?.isActive == true) return
+        availabilityFlushJob = scope.launch {
+            availabilityReporter().flush(BuildConfig.VERSION_NAME)
+        }
     }
 
     override fun onPause() {
@@ -2737,6 +2789,44 @@ class MainActivity : ComponentActivity() {
         diagnosticLog.setVerboseEnabled(enabled)
         settingsState = settingsState.copy(diagnosticsVerboseEnabled = diagnosticLog.verboseEnabled)
     }
+
+    /** The opt-in prompt exists because the settings toggle alone is
+     *  effectively invisible: without an explicit ask almost nobody enables
+     *  reporting and the public availability matrix never gathers evidence.
+     *  Cadence decisions live in [AvailabilityPromptPolicy]; the show is
+     *  recorded at decision time so a process death mid-dialog cannot
+     *  double-count, and any explicit choice (this dialog's enable or the
+     *  settings toggle) suppresses all future asks. */
+    private fun maybeShowAvailabilityPrompt() {
+        if (showAvailabilityPrompt) return
+        val now = System.currentTimeMillis()
+        val shouldShow = AvailabilityPromptPolicy.shouldShow(
+            reportingEnabled = settingsStore.availabilityReportingEnabled(),
+            userInteracted = settingsStore.availabilityReportingInteracted(),
+            launchCount = settingsStore.appLaunchCount(),
+            shownCount = settingsStore.availabilityPromptShownCount(),
+            lastShownAtMs = settingsStore.availabilityPromptLastShownAtMs(),
+            nowMs = now,
+        )
+        if (shouldShow) {
+            settingsStore.recordAvailabilityPromptShown(now)
+            showAvailabilityPrompt = true
+        }
+    }
+
+    /** Availability reporting is strictly opt-in. Revoking consent also drops
+     *  every queued measurement: data the user no longer agrees to share must
+     *  never leave the device later. */
+    private fun setAvailabilityReportingEnabled(enabled: Boolean) {
+        settingsStore.setAvailabilityReportingEnabled(enabled)
+        if (!enabled) {
+            availabilityReporter().clearAll()
+        }
+        settingsState = settingsState.copy(availabilityReportingEnabled = enabled)
+    }
+
+    private fun availabilityReporter(): AvailabilityReporter =
+        AvailabilityReporter(applicationContext, settingsStore, networkIdentityProvider)
 
     private fun setFeedbackText(value: String) {
         feedbackState = feedbackState.copy(

@@ -505,10 +505,37 @@ do not erode those boundaries inside this repository.
   channel rather than sideloads, so a release cut for testability is
   legitimate — but deliberate, never automatic per merge.
 
+
+## Opt-in availability reporting
+
+- `androidApp/telemetry/` is the only first-party data that ever leaves the device
+  automatically, and only when the user explicitly enables "Availability statistics"
+  (default off). `AvailabilityReporter` records coarse cohort outcomes at the
+  connect/passive-verification seams of `PlexusVpnService` - operator PLMN (reduced
+  to a group server-side), country, network type, route class/protocol, outcome and
+  failure class, minute-precision timestamps. Never: account, device, endpoint
+  addresses or ids, route ids, network names, traffic content.
+- `AvailabilityQueue` is the durable honest-delivery store: measurements taken while
+  the API is unreachable upload later with their original measurement minute,
+  `uploadAttempts` counts every try (1 = first-try delivery) and `blockedWhileOnline`
+  stickies the "internet existed but our host did not answer" evidence. The queue is
+  bounded in count (400, FIFO) and age (30 days). Revoking consent wipes it.
+- User-cancelled attempts and local interface noise never record (same
+  `isEndpointHealthRelevant` filter as the health journal); offline devices record
+  nothing; ephemeral measurement tunnels are excluded.
+- Heartbeat evidence merges into wall-clock 15-minute buckets per cohort, so passive
+  verification volume stays small before it ever reaches the server.
+- Any change to what leaves the device here must update the toggle copy, the privacy
+  policy (mind `vpn/legal-privacy-policy.html`), the Play data-safety form and the
+  vault page `vpn-availability-reporting` in the same session.
+
 ## Rules
 
 - English only in code, comments, docs, commits and PR text.
-- No analytics, telemetry, crash-reporting SaaS or advertising SDKs.
+- No analytics, telemetry, crash-reporting SaaS or advertising SDKs. The single
+  deliberate exception is the opt-in first-party availability reporting in
+  `androidApp/telemetry/` (see below) - first-party code over the authenticated
+  API path, never an SDK.
 - Never commit credentials, subscription tokens, peer configs or private keys.
 - `design/` is a copied generated artifact tree from `plexus-design`; never hand-edit it.
 - Feature branches -> PR -> squash merge; never commit directly to `main`.

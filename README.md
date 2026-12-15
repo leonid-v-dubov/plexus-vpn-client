@@ -85,12 +85,20 @@ and SHA-256 before handing the artifact to the system installer.
 
 ## Privacy posture
 
-No analytics, telemetry, crash-reporting SaaS or advertising SDKs — enforced by
+No analytics, crash-reporting SaaS or advertising SDKs — enforced by
 `scripts/check_zero_telemetry.py`. Diagnostics are local-only and must never
 contain credential material, subscription URLs, endpoint secrets or user
 traffic metadata. Session cookies, bearer tokens and subscription snapshots are
 credential material and live exclusively in Android-Keystore-backed encrypted
 stores.
+
+The single deliberate exception is the strictly opt-in (default-off)
+availability statistics toggle: coarse first-party cohort reports — carrier
+group, network type, route class, connect/verify outcome — that power the
+public "which carriers does the VPN work on" matrix. They carry no account,
+device, endpoint or network identifiers; revoking the toggle deletes every
+queued report on the device. Details are disclosed in the toggle copy itself
+and in the service privacy policy.
 
 ## License
 

@@ -62,6 +62,7 @@ import ing.plexus.vpn.net.protectTcpSocketBeforeConnect
 import ing.plexus.vpn.reliability.TunnelStartRestorer
 import ing.plexus.vpn.reliability.VpnReliabilityController
 import ing.plexus.vpn.settings.VpnSettingsStore
+import ing.plexus.vpn.telemetry.AvailabilityReporter
 import ing.plexus.vpn.storage.EncryptedSubscriptionStore
 import ing.plexus.vpn.storage.InstallationIdentityStore
 import ing.plexus.vpn.storage.JsonDirectReachabilityStore
@@ -100,6 +101,9 @@ class PlexusVpnService : VpnService() {
     private lateinit var nightSaverController: NightSaverController
     private lateinit var healthRepository: EndpointHealthRepository
     private lateinit var networkIdentityProvider: AndroidNetworkIdentityProvider
+    private lateinit var availabilityReporter: AvailabilityReporter
+    private var availabilityFlushJob: Job? = null
+    private var lastAvailabilityFlushAtMs = 0L
     private lateinit var installationIdentityStore: InstallationIdentityStore
     private lateinit var directReachabilityRepository: DirectReachabilityRepository
     private val verifier = TunnelTrafficVerifier()
@@ -160,6 +164,7 @@ class PlexusVpnService : VpnService() {
             nowEpochSeconds = { System.currentTimeMillis() / 1000L },
         )
         networkIdentityProvider = AndroidNetworkIdentityProvider(applicationContext)
+        availabilityReporter = AvailabilityReporter(applicationContext, settingsStore, networkIdentityProvider)
         installationIdentityStore = InstallationIdentityStore(applicationContext)
         directReachabilityRepository = DirectReachabilityRepository(
             JsonDirectReachabilityStore(applicationContext),
@@ -371,6 +376,10 @@ class PlexusVpnService : VpnService() {
                 publishState()
             }
             is ConnectProgress.AttemptFailed -> {
+                if (!ephemeralTunnel) {
+                    availabilityReporter.recordConnect(progress.endpoint, false, progress.failureClass, null)
+                    if (progress.nextEndpoint == null) scheduleAvailabilityFlush(PostConnectFlushDelayMs)
+                }
                 val title = localizedEndpointTitle(progress.endpoint)
                 val reason = failureDescription(progress.failureClass)
                 val nextEndpoint = progress.nextEndpoint
@@ -405,11 +414,17 @@ class PlexusVpnService : VpnService() {
                     publishState()
                 }
             }
-            is ConnectProgress.AttemptSucceeded -> ConnectSuccessDiagnostics.write(
-                DiagnosticLog(applicationContext),
-                progress.endpoint,
-                progress.latencyMs,
-            )
+            is ConnectProgress.AttemptSucceeded -> {
+                if (!ephemeralTunnel) {
+                    availabilityReporter.recordConnect(progress.endpoint, true, null, progress.latencyMs)
+                    scheduleAvailabilityFlush(PostConnectFlushDelayMs)
+                }
+                ConnectSuccessDiagnostics.write(
+                    DiagnosticLog(applicationContext),
+                    progress.endpoint,
+                    progress.latencyMs,
+                )
+            }
         }
     }
 
@@ -778,6 +793,16 @@ class PlexusVpnService : VpnService() {
                     }
                 }
             }
+            // Availability upload cadence: measurement timestamps carry the
+            // evidence, so delivery can stay lazy — a few times per hour while
+            // the tunnel is up plus the post-connect trigger and app-foreground
+            // flushes. Timeliness would only cost radio without making the data
+            // any truer.
+            val nowMs = SystemClock.elapsedRealtime()
+            if (nowMs - lastAvailabilityFlushAtMs >= MonitorAvailabilityFlushIntervalMs) {
+                lastAvailabilityFlushAtMs = nowMs
+                scheduleAvailabilityFlush(0L)
+            }
             val endpoint = connectedEndpoint ?: return
             if (TransportFailoverPolicy.isReserveTransport(endpoint)) {
                 if (reserveSinceMs == null) reserveSinceMs = SystemClock.elapsedRealtime()
@@ -893,6 +918,16 @@ class PlexusVpnService : VpnService() {
             }
             if (engineRunning && probe.success) {
                 healthRepository.recordPassiveSuccess(endpoint.id, activeNetworkKey, probe.latencyMs)
+                if (!ephemeralTunnel) {
+                    availabilityReporter.recordPassiveVerification(
+                        endpoint,
+                        if (passiveProven) {
+                            AvailabilityReporter.PassiveOutcome.TrafficProven
+                        } else {
+                            AvailabilityReporter.PassiveOutcome.ProbeSucceeded
+                        },
+                    )
+                }
                 if (consecutiveFailures > 0) {
                     stateMachine.connected(
                         endpoint.id,
@@ -926,6 +961,9 @@ class PlexusVpnService : VpnService() {
                 ConnectFailureClass.EngineCrash
             }
             healthRepository.recordPassiveFailure(endpoint.id, activeNetworkKey, failureClass)
+            if (!ephemeralTunnel) {
+                availabilityReporter.recordPassiveVerification(endpoint, AvailabilityReporter.PassiveOutcome.Failed)
+            }
             consecutiveFailures++
             consecutiveSuccesses = 0
             if (!ReconnectPolicy.shouldReconnect(consecutiveFailures)) {
@@ -973,6 +1011,18 @@ class PlexusVpnService : VpnService() {
         settingsStore.markVkturnConsentPending(now)
         VkturnConsentNotifier(applicationContext).postConsentNeeded()
         DiagnosticLog(applicationContext).basic("vkturn.consent.prompted")
+    }
+
+    /** Debounced availability upload trigger. Concurrent triggers collapse into
+     *  one job; everything else — backoff, batching, failure accounting — is
+     *  the reporter's own state. */
+    private fun scheduleAvailabilityFlush(delayMs: Long) {
+        if (!availabilityReporter.enabled) return
+        if (availabilityFlushJob?.isActive == true) return
+        availabilityFlushJob = serviceScope.launch {
+            if (delayMs > 0) delay(delayMs)
+            availabilityReporter.flush(BuildConfig.VERSION_NAME)
+        }
     }
 
     /** A working tunnel — on any transport — settles the reserve decision:
@@ -1597,6 +1647,8 @@ class PlexusVpnService : VpnService() {
         private const val NotificationChannelId = "vpn-status"
         private const val ProofLogTag = "PlexusVpnProof"
         private const val SplitTunnelRestartDebounceMs = 750L
+        private const val PostConnectFlushDelayMs = 8_000L
+        private const val MonitorAvailabilityFlushIntervalMs = 20 * 60 * 1000L
         private const val MonitorIntervalMs = 15_000L
         private const val MonitorSteadyIntervalMs = 60_000L
         private const val NightMonitorIntervalMs = 120_000L
