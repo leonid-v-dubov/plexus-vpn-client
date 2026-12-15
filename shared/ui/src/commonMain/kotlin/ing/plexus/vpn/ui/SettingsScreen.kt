@@ -114,6 +114,7 @@ fun SettingsScreen(
     onNightSaverTrafficLimitEnabledChange: (Boolean) -> Unit,
     onNightSaverAppToggle: (String, Boolean) -> Unit,
     onDiagnosticsVerboseEnabledChange: (Boolean) -> Unit,
+    onAvailabilityReportingEnabledChange: (Boolean) -> Unit,
     onExportDiagnostics: () -> Unit,
     onOpenTrafficStats: () -> Unit,
     feedbackState: FeedbackUiState,
@@ -248,6 +249,7 @@ fun SettingsScreen(
             state = state,
             onBack = { onPageChange(SettingsPage.Home) },
             onDiagnosticsVerboseEnabledChange = onDiagnosticsVerboseEnabledChange,
+            onAvailabilityReportingEnabledChange = onAvailabilityReportingEnabledChange,
             onExportDiagnostics = onExportDiagnostics,
             modifier = modifier,
         )
@@ -1900,6 +1902,7 @@ private fun DiagnosticsSettingsScreen(
     state: VpnSettingsUiState,
     onBack: () -> Unit,
     onDiagnosticsVerboseEnabledChange: (Boolean) -> Unit,
+    onAvailabilityReportingEnabledChange: (Boolean) -> Unit,
     onExportDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1917,6 +1920,15 @@ private fun DiagnosticsSettingsScreen(
                 onCheckedChange = onDiagnosticsVerboseEnabledChange,
             )
             SettingsCaption(text = strings.diagnosticsVerboseDescription)
+        }
+        SettingsSection(title = null) {
+            FeatureSwitchRow(
+                title = strings.availabilityReportingTitle,
+                checked = state.availabilityReportingEnabled,
+                enabled = true,
+                onCheckedChange = onAvailabilityReportingEnabledChange,
+            )
+            SettingsCaption(text = strings.availabilityReportingDescription)
         }
         SettingsSection(title = strings.diagnosticsExportTitle) {
             SettingsCaption(text = strings.diagnosticsPrivacyDescription)

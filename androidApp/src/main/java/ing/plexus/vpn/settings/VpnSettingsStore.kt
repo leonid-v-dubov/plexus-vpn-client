@@ -43,6 +43,7 @@ class VpnSettingsStore(context: Context) {
         nightSaverEndMinute = preferences.getInt(KeyNightSaverEndMinute, 6 * 60),
         nightSaverTrafficLimitEnabled = preferences.getBoolean(KeyNightSaverTrafficLimitEnabled, true),
         nightSaverAllowedApps = nightSaverAllowedApps(),
+        availabilityReportingEnabled = availabilityReportingEnabled(),
     )
 
     fun setThemeMode(mode: PlexusThemeMode) {
@@ -541,6 +542,16 @@ class VpnSettingsStore(context: Context) {
         preferences.edit().remove(KeyVkturnConsentPendingSince).apply()
     }
 
+    /** Explicit opt-in for coarse availability reporting. Default off: the
+     *  zero-telemetry baseline only changes when the user flips this switch
+     *  after reading what exactly leaves the device. */
+    fun availabilityReportingEnabled(): Boolean =
+        preferences.getBoolean(KeyAvailabilityReportingEnabled, false)
+
+    fun setAvailabilityReportingEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean(KeyAvailabilityReportingEnabled, enabled).apply()
+    }
+
     /** Whether the experimental settings section has been revealed
      *  (long-press on the version row). */
     fun experimentalRevealed(): Boolean = preferences.getBoolean(KeyExperimentalRevealed, false)
@@ -584,6 +595,7 @@ class VpnSettingsStore(context: Context) {
         private const val KeyVkturnConsentDeclinedAt = "vkturn_consent_declined_at"
         private const val KeyVkturnConsentPendingSince = "vkturn_consent_pending_since"
         private const val KeyExperimentalRevealed = "experimental_revealed"
+        private const val KeyAvailabilityReportingEnabled = "availability_reporting_enabled"
         private const val KeyNightSaverEnabled = "night_saver_enabled"
         private const val KeyNightSaverStartMinute = "night_saver_start_minute"
         private const val KeyNightSaverEndMinute = "night_saver_end_minute"

@@ -114,6 +114,21 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
         data object Failed : FeedbackResult
     }
 
+    sealed interface AvailabilityUploadResult {
+        data object Success : AvailabilityUploadResult
+        data object RateLimited : AvailabilityUploadResult
+        data object Unauthorized : AvailabilityUploadResult
+
+        /** No response at all — connect/TLS/timeout failure. This is the only
+         *  outcome that can mean network-level blocking of our host; HTTP
+         *  errors prove the server was reached and must never count as such. */
+        data object Unreachable : AvailabilityUploadResult
+
+        /** The server answered with an error — reached, so not blocking
+         *  evidence, but the batch stays queued for a later retry. */
+        data object Rejected : AvailabilityUploadResult
+    }
+
     private data class HttpResponse(val code: Int, val body: String?)
 
     private val hosts = listOf("https://api.plexus.ing", "https://ru.api.plexus.ing")
@@ -308,6 +323,23 @@ class VpnAuthClient(private val store: EncryptedAuthStore) {
             return FeedbackResult.Unauthorized
         }
         return FeedbackResult.Failed
+    }
+
+    /** Opt-in availability report batch. The payload is pre-built coarse JSON —
+     * this method transports it verbatim and never inspects or logs the content,
+     * exactly like the feedback diagnostics attachment. */
+    fun uploadAvailabilityReports(payload: String): AvailabilityUploadResult {
+        ensureBearer()
+        csrf()
+        val response = requestDetailed("POST", "/vpn/availability-reports", payload, csrf = true)
+            ?: return AvailabilityUploadResult.Unreachable
+        if (response.code in 200..299) return AvailabilityUploadResult.Success
+        if (response.code == 429) return AvailabilityUploadResult.RateLimited
+        if ((response.code == 401 || response.code == 403) && sessionDefinitelyInvalid()) {
+            clear()
+            return AvailabilityUploadResult.Unauthorized
+        }
+        return AvailabilityUploadResult.Rejected
     }
 
     fun altchaChallenge(): String? {

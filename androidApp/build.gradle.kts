@@ -3,6 +3,7 @@ import java.util.Properties
 plugins {
     id("com.android.application")
     kotlin("plugin.compose")
+    alias(libs.plugins.kotlin.plugin.serialization)
 }
 
 val localProperties = Properties()

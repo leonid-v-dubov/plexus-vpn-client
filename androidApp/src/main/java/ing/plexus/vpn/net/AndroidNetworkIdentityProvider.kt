@@ -87,6 +87,55 @@ class AndroidNetworkIdentityProvider(context: Context) {
         return ";cc=$country"
     }
 
+    /** Coarse network cohort for opted-in availability reports. The operator
+     * PLMN is the only non-aggregated value and it is not sensitive — it names
+     * the carrier, never the subscriber; the server reduces it to the carrier
+     * group and discards it. SSIDs never participate: there is no Wi-Fi cohort
+     * finer than "home network" anywhere in the report. */
+    data class NetworkFacts(
+        val type: String,
+        val country: String?,
+        val operatorMccMnc: String?,
+        val roaming: Boolean?,
+        val validated: Boolean,
+    )
+
+    /** Current physical-network facts, readable while our own VPN is the active
+     * network because transport/wifi/cellular capabilities live on the
+     * underlying networks. No dangerous permission is required: the operator
+     * PLMN and network country ride the registered network, not the SIM. */
+    fun currentNetworkFacts(): NetworkFacts {
+        val connectivity = appContext.getSystemService(ConnectivityManager::class.java)
+            ?: return NetworkFacts("unknown", null, null, null, validated = false)
+        val effective = effectivePhysicalCapabilities(connectivity)
+            ?: return NetworkFacts("offline", networkCountry(), null, null, validated = false)
+        val validated = effective.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        return when {
+            effective.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ->
+                NetworkFacts("wifi", networkCountry(), null, roaming = false, validated = validated)
+            effective.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> {
+                val telephony = appContext.getSystemService(TelephonyManager::class.java)
+                val plmn = telephony?.networkOperator?.takeIf { it.length in 5..6 }
+                NetworkFacts(
+                    "cellular",
+                    networkCountry(),
+                    plmn,
+                    roaming = !effective.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING),
+                    validated = validated,
+                )
+            }
+            effective.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ->
+                NetworkFacts("ethernet", networkCountry(), null, roaming = false, validated = validated)
+            else -> NetworkFacts("other", networkCountry(), null, null, validated = validated)
+        }
+    }
+
+    private fun networkCountry(): String? =
+        appContext.getSystemService(TelephonyManager::class.java)
+            ?.networkCountryIso
+            ?.lowercase()
+            ?.takeIf { it.length == 2 }
+
     private fun shortHash(value: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(value.encodeToByteArray())
         return digest.take(6).joinToString("") { "%02x".format(it) }
