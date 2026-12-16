@@ -1,6 +1,7 @@
 package ing.plexus.vpn.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -134,6 +135,7 @@ fun SettingsScreen(
     onSignOut: () -> Unit,
     page: SettingsPage,
     onPageChange: (SettingsPage) -> Unit,
+    homeScrollState: ScrollState,
     versionText: String,
     onVersionClick: () -> Unit,
     vkturnOptInVisible: Boolean,
@@ -168,6 +170,7 @@ fun SettingsScreen(
             vkturnOptInChecked = vkturnOptInChecked,
             onVkturnOptInClick = onVkturnOptInClick,
             onVersionLongClick = onVersionLongClick,
+            homeScrollState = homeScrollState,
             modifier = modifier,
         )
         SettingsPage.SplitTunneling -> SplitTunnelingSettingsScreen(
@@ -294,6 +297,7 @@ private fun SettingsHomeScreen(
     vkturnOptInChecked: Boolean,
     onVkturnOptInClick: () -> Unit,
     onVersionLongClick: () -> Unit,
+    homeScrollState: ScrollState,
     modifier: Modifier = Modifier,
 ) {
     SettingsScaffold(
@@ -301,6 +305,7 @@ private fun SettingsHomeScreen(
         backContentDescription = strings.back,
         onBack = onBack,
         modifier = modifier,
+        scrollState = homeScrollState,
     ) {
         HomeSection(title = strings.subscriptionTitle, caption = strings.subscriptionCaption) {
             SubscriptionCard(
@@ -1951,6 +1956,7 @@ internal fun SettingsScaffold(
     backContentDescription: String,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    scrollState: ScrollState = rememberScrollState(),
     trailing: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
@@ -1966,7 +1972,7 @@ internal fun SettingsScaffold(
                 .safeDrawingPadding()
                 .widthIn(max = 480.dp)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {

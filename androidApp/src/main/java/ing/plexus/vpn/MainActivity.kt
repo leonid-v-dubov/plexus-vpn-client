@@ -27,6 +27,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
@@ -45,6 +46,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
@@ -466,6 +468,9 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             Box(modifier = Modifier.fillMaxSize()) {
+            val settingsHomeScrollState = rememberSaveable(settingsVisible, saver = ScrollState.Saver) {
+                ScrollState(0)
+            }
             BackHandler(enabled = settingsVisible || trafficStatsVisible) {
                 if (trafficStatsVisible) {
                     trafficStatsVisible = false
@@ -1154,6 +1159,7 @@ class MainActivity : ComponentActivity() {
                             settingsPage = page
                             if (page != SettingsPage.Subscription) subscriptionEditorVisible = false
                         },
+                        homeScrollState = settingsHomeScrollState,
                         versionText = "Plexus VPN " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")",
                         onVersionClick = ::checkForAppUpdateManually,
                         vkturnOptInVisible = VkTurnHarvesterProviders.present && experimentalRevealed,
