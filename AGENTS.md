@@ -181,6 +181,16 @@ do not erode those boundaries inside this repository.
   endpoint's later second attempt. This keeps sibling-relay failover operational
   instead of burning the whole failover window on repeated timeouts of one outer
   address.
+- Tunnel stage implementations receive per-stage timeouts and must honor them;
+  the orchestrator additionally backstops every stage one grace interval beyond
+  its own deadline, so a wedged blocking engine call is classified and failed
+  over instead of stalling the connect loop forever. The backstop is the
+  contract enforcement point — implementations still own timely cancellation
+  of their own blocking work.
+- The subscription exchange reads are bounded: the response body is capped
+  (2 MiB, far above real documents) and fails a wall-clock deadline, because
+  per-read socket timeouts alone cannot bound a slow-drip response and an
+  unbounded buffer is heap-exhaustion surface.
 - Subscription links may carry optional `plexus-prio=<int>` ordering metadata.
   Higher values win only after the local health/static score and before the
   per-installation hash tiebreak; absent or malformed values are ignored, so a

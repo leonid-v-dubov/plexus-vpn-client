@@ -151,9 +151,15 @@ object VkturnRuntime {
                     ?: throw VkturnConnectException(ConnectFailureClass.ConfigInvalid)
             }
         }
+        // Store and parser validation already guarantee a non-empty terminator
+        // list; the connect path still degrades to a classified failure instead
+        // of an unchecked NoSuchElementException if a future payload shape ever
+        // violates that contract.
+        val terminator = metadata.terminators.firstOrNull()
+            ?: throw VkturnConnectException(ConnectFailureClass.ConfigInvalid)
         val shimConfig = VkturnShimConfig.buildShimConfigJson(
             metadata = metadata,
-            terminator = metadata.terminators.first(),
+            terminator = terminator,
             target = target,
             debugLog = debugLogging,
             carrier = carrier,

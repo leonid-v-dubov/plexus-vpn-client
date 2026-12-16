@@ -4,6 +4,7 @@ import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.core.domain.EndpointRouteClass
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class StageResult(
     val success: Boolean,
@@ -198,6 +199,10 @@ class ConnectOrchestrator(
     }
 
     private companion object {
+        /** Grace interval beyond a stage's own timeout after which the
+         * orchestrator stops waiting for a wedged implementation. */
+        const val StageBackstopGraceMs = 2_000L
+
         /** Failures where the TCP path clearly came up but the tunnel did not —
          * exactly the signature of a burned decoy rather than a dead host. A
          * connect-level failure instead means the host:port itself is unreachable,
@@ -278,20 +283,26 @@ class ConnectOrchestrator(
         operations: TunnelOperations,
     ): AttemptOutcome {
         try {
-            val preflight = operations.preflightConnect(endpoint, plan.preflightTimeoutMs)
-            if (!preflight.success) {
-                operations.teardownTunnel()
-                return AttemptOutcome(preflight.failureClass ?: ConnectFailureClass.ConnectTimeout)
+            val preflight = withStageBackstop(plan.preflightTimeoutMs) {
+                operations.preflightConnect(endpoint, plan.preflightTimeoutMs)
             }
-            val started = operations.startTunnel(endpoint, plan.tunnelStartTimeoutMs)
-            if (!started.success) {
+            if (preflight == null || !preflight.success) {
                 operations.teardownTunnel()
-                return AttemptOutcome(started.failureClass ?: ConnectFailureClass.EngineCrash)
+                return AttemptOutcome(preflight?.failureClass ?: ConnectFailureClass.ConnectTimeout)
             }
-            val verified = operations.verifyTunnel(endpoint, plan.verificationTimeoutMs)
-            if (!verified.success) {
+            val started = withStageBackstop(plan.tunnelStartTimeoutMs) {
+                operations.startTunnel(endpoint, plan.tunnelStartTimeoutMs)
+            }
+            if (started == null || !started.success) {
                 operations.teardownTunnel()
-                return AttemptOutcome(verified.failureClass ?: ConnectFailureClass.TunnelVerification)
+                return AttemptOutcome(started?.failureClass ?: ConnectFailureClass.EngineCrash)
+            }
+            val verified = withStageBackstop(plan.verificationTimeoutMs) {
+                operations.verifyTunnel(endpoint, plan.verificationTimeoutMs)
+            }
+            if (verified == null || !verified.success) {
+                operations.teardownTunnel()
+                return AttemptOutcome(verified?.failureClass ?: ConnectFailureClass.TunnelVerification)
             }
             health.recordConnectSuccess(endpoint.id, plan.networkKey, verified.latencyMs)
             return AttemptOutcome(null, verified.latencyMs)
@@ -303,6 +314,21 @@ class ConnectOrchestrator(
             return AttemptOutcome(ConnectFailureClass.Unknown)
         }
     }
+
+    /** Backstop around one tunnel-operation stage. Implementations receive the
+     * stage timeout and are expected to honor it themselves, but a wedged
+     * engine call (a blocking native start that never returns) must not stall
+     * the whole connect loop: the backstop fires one grace interval after the
+     * stage's own deadline, so a well-behaved implementation always reports
+     * its own outcome first and only a genuine wedge is classified here.
+     * Null means the stage never answered inside its budget. Cancellation of
+     * the enclosing coroutine still propagates — the backstop never swallows
+     * it — but the wedged blocking thread itself is not interruptible, which
+     * is exactly why the budget exists. */
+    private suspend fun withStageBackstop(
+        timeoutMs: Long,
+        stage: suspend () -> StageResult,
+    ): StageResult? = withTimeoutOrNull(timeoutMs + StageBackstopGraceMs) { stage() }
 }
 
 data class ReconnectConfig(

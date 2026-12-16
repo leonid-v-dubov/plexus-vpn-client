@@ -6,7 +6,9 @@ import ing.plexus.vpn.core.api.SubscriptionTransport
 import ing.plexus.vpn.core.api.SubscriptionTransportFailureKind
 import ing.plexus.vpn.core.api.SubscriptionTransportResult
 import ing.plexus.vpn.core.api.VkturnMintTransport
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.MalformedURLException
 import java.net.URL
@@ -71,7 +73,9 @@ class AndroidSubscriptionTransport(
             if (code !in 200..299) {
                 SubscriptionTransportResult.Failure(SubscriptionTransportFailureKind.Http, code)
             } else {
-                val body = connection.inputStream.use { it.readBytes().decodeToString() }
+                val body = connection.inputStream.use {
+                    readBoundedBody(it, MaxBodyBytes, System.currentTimeMillis() + MaxBodyReadMs).decodeToString()
+                }
                 val headers = connection.headerFields.orEmpty()
                     .mapNotNull { (key, values) ->
                         val value = values.firstOrNull()
@@ -90,4 +94,35 @@ class AndroidSubscriptionTransport(
             connection.disconnect()
         }
     }
+
+    companion object {
+        /** Subscription documents are share-link lists or small JSON config
+         * arrays — tens of kilobytes in practice. The cap exists because the
+         * body is buffered in memory: an unbounded read would let a hostile
+         * or malfunctioning endpoint exhaust the heap, and the overall
+         * deadline bounds a slow-drip response that the per-read socket
+         * timeout alone cannot (one byte per timeout interval keeps a raw
+         * read alive forever). */
+        internal const val MaxBodyBytes = 2 * 1024 * 1024
+        internal const val MaxBodyReadMs = 60_000L
+    }
+}
+
+/** Reads at most [maxBytes] from [input], failing when the document exceeds
+ * the cap or the wall-clock deadline passes. The deadline is evaluated
+ * between reads; a single blocking read can still overshoot it by one socket
+ * read timeout, which the caller bounds separately. */
+internal fun readBoundedBody(input: InputStream, maxBytes: Int, deadlineEpochMs: Long): ByteArray {
+    val output = ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    var total = 0
+    while (true) {
+        if (System.currentTimeMillis() >= deadlineEpochMs) throw IOException("subscription body read deadline")
+        val read = input.read(buffer)
+        if (read < 0) break
+        total += read
+        if (total > maxBytes) throw IOException("subscription body too large")
+        output.write(buffer, 0, read)
+    }
+    return output.toByteArray()
 }
