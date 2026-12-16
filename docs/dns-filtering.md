@@ -151,6 +151,15 @@ inputs and emits a deterministic gzip payload plus hashes and attribution:
 
 - Loyalsoldier `v2ray-rules-dat` `geosite.dat`, extracting
   `CATEGORY-ADS-ALL` into `ADTRACK` (upstream license: GPL-3.0);
+- the AdGuard DNS filter at a resolved `gh-pages` commit, extracting only its
+  wildcard host rules into `ADTRACK` as xray regex entries (upstream
+  license: GPL-3.0). This fills a representation gap in the exact-host
+  geosite input: `Domain` and `Full` cannot express families such as
+  `lt*.tritondigital.com`, so those audio/mobile ad-delivery rules otherwise
+  disappear silently. Exact-host and wildcard exceptions declared by the same
+  filter are honoured conservatively, candidates already covered by a base
+  parent domain are dropped, modifier-scoped block rules are skipped rather
+  than broadened, and malformed host shapes are rejected;
 - ShadowWhisperer BlockLists `Lists/Malware` and `Lists/Scam` at a resolved
   commit, merged into `THREAT` (upstream license: Unlicense).
 
@@ -162,15 +171,18 @@ or unattributed list.
 To update the artifact deliberately, run `python scripts/build_dns_filter.py`
 and review the new manifest/hashes as part of the client change. To reproduce
 the currently bundled inputs, pass the manifest's versions explicitly:
-`--adtrack-release-tag <adTrackSourceVersion>` and
+`--adtrack-release-tag <adTrackSourceVersion>`,
+`--adguard-commit <adGuardSourceVersion>` and
 `--shadowwhisperer-commit <threatSourceVersion>`. Unpinned runs intentionally
 track the current upstream inputs and are therefore update operations, not
 reproducibility checks. `python -m unittest scripts.test_build_dns_filter`
-covers the encoder/parser and normalization contract.
+covers the encoder/parser, normalization and wildcard conversion contract.
 
 Artifact entries preserve the upstream xray semantics: `Domain` entries cover
-their subdomains, while `Full` entries remain exact-host matches. The user
-allowlist always uses parent-domain behavior and is evaluated before block
+their subdomains, `Full` entries remain exact-host matches, and `Regex` entries
+are generated boundary-aware expressions for upstream wildcard host rules
+(including upstream rules that deliberately leave the hostname end open). The
+user allowlist always uses parent-domain behavior and is evaluated before block
 categories.
 
 ## Settings ownership

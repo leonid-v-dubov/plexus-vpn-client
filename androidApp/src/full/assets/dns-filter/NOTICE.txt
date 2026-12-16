@@ -1,20 +1,30 @@
 Plexus VPN DNS filter data
 
-Generated: 2026-12-12T12:29:15Z
+Generated: 2026-12-16T23:21:56Z
 
 ADTRACK is extracted from the CATEGORY-ADS-ALL category of
-Loyalsoldier/v2ray-rules-dat (202612112204), licensed GPL-3.0:
-https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612112204/geosite.dat
-Source SHA-256: 593c8b7bc379ca8eebf068fb5b2abebe18a5e5e5283ab118e1a077e77d05f6b0
+Loyalsoldier/v2ray-rules-dat (202612162203), licensed GPL-3.0:
+https://github.com/Loyalsoldier/v2ray-rules-dat/releases/download/202612162203/geosite.dat
+Source SHA-256: af10196111a0de56d070f39cc5eab6f8ae724f827ef4da226d74d4115cb930cc
 CATEGORY-ADS-ALL itself aggregates advertising/tracking domain intelligence from
 EasyList/EasyListChina, the AdGuard DNS filter, Peter Lowe's adservers list,
 Dan Pollock's hosts file and Loyalsoldier additions/removals. Rights in those
 upstream materials remain with their respective authors.
 
+ADTRACK additionally carries wildcard host rules extracted from the AdGuard DNS
+filter at commit 8e3a67663ca2aed399e1a1b152438779368a20a1 (2026-12-16T22:07:57Z), licensed GPL-3.0:
+https://raw.githubusercontent.com/AdguardTeam/AdguardSDNSFilter/8e3a67663ca2aed399e1a1b152438779368a20a1/Filters/filter.txt
+Source SHA-256: 00284d6c71f497def23e12a459921f0930e479dd17f155d69589343f17cf05b3
+Those rules are converted into xray regex entries because exact-host geosite
+inputs cannot represent wildcards inside hostnames (for example audio
+ad-delivery host families). Exact-host and wildcard exceptions declared by the
+same filter are honoured conservatively, while modifier-scoped block rules are
+skipped rather than broadened.
+
 THREAT combines ShadowWhisperer BlockLists Lists/Malware and Lists/Scam at
-commit 3bfcbd4c573f3f1703b296d1ccb3b321cb23d0bf (2026-12-11T07:57:33Z), licensed under the Unlicense:
+commit 6e569624aa6241a4c6e8b0bdca85ef60b18f3825 (2026-12-16T21:51:47Z), licensed under the Unlicense:
 https://github.com/ShadowWhisperer/BlockLists
-Combined source SHA-256: 1a9c21372b60dd9ff7d8827473cc2a35308d53f2db8987326b0ea768f87fdb01
+Combined source SHA-256: ea2147388ef838f84181ca234bf50e2796edd2ebb61b99fa13fb17d9c617c9ba
 
 The data is distributed as part of the GPL-3.0-only Plexus VPN client. Upstream
 list licenses and upstream attribution are retained here; Plexus does not claim
