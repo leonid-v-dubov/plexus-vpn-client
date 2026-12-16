@@ -82,6 +82,106 @@ bad domain
         )
         self.assertEqual(2, stats["unsupportedKinds"])
 
+    def test_adguard_wildcard_conversion_is_anchored_and_escaped(self):
+        regex = builder.adguard_wildcard_to_regex("LT*.TritonDigital.COM")
+
+        self.assertEqual(r"^(?:[a-z0-9_.-]+\.)?lt.*\.tritondigital\.com$", regex)
+        self.assertRegex("lt42.tritondigital.com", regex)
+        self.assertRegex("lt42.eu.tritondigital.com", regex)
+        self.assertRegex("x.lt42.tritondigital.com", regex)
+        self.assertNotRegex("xlt42.tritondigital.com", regex)
+        self.assertNotRegex("lt42.tritondigital.com.example", regex)
+
+    def test_adguard_wildcard_conversion_preserves_unterminated_rules(self):
+        regex = builder.adguard_wildcard_to_regex("log*-normal-*.tiktokv.com", terminated=False)
+
+        self.assertEqual(r"^(?:[a-z0-9_.-]+\.)?log.*-normal-.*\.tiktokv\.com", regex)
+        self.assertRegex("log1-normal-2.tiktokv.com.suffix", regex)
+
+    def test_adguard_wildcard_conversion_rejects_non_host_shapes(self):
+        for pattern in ("bondzgi*.", "adx-*.dbankcloud.", "bad space*.example", "nodot*"):
+            self.assertIsNone(builder.adguard_wildcard_to_regex(pattern), pattern)
+
+    def test_adguard_wildcard_extraction_honours_exceptions_and_base_coverage(self):
+        entries, stats = builder.extract_adguard_wildcard_entries("""
+! comment
+||lt*.tritondigital.com^
+||pixel*.adswizz.com^
+||bondzgi*.^
+@@||lt-good.tritondigital.com^
+""", covered_domains={"adswizz.com"})
+
+        self.assertEqual(set(), entries)
+        self.assertEqual(3, stats["candidateRules"])
+        self.assertEqual(1, stats["coveredByBase"])
+        self.assertEqual(1, stats["exceptionSkips"])
+        self.assertEqual(1, stats["invalidRules"])
+
+    def test_adguard_host_pattern_parser_handles_end_markers_and_modifiers(self):
+        self.assertEqual(
+            ("cdn.us*.exponea.com", True),
+            builder.parse_adguard_host_pattern("cdn.us*.exponea.com^|", allow_modifiers=True),
+        )
+        self.assertEqual(
+            ("pixel*.adswizz.com", False),
+            builder.parse_adguard_host_pattern("pixel*.adswizz.com", allow_modifiers=False),
+        )
+        self.assertIsNone(builder.parse_adguard_host_pattern("ads*.example.com^$dnstype=A", allow_modifiers=False))
+        self.assertEqual(
+            ("ads*.example.com", True),
+            builder.parse_adguard_host_pattern("ads*.example.com^$dnstype=A", allow_modifiers=True),
+        )
+
+    def test_glob_intersection_checks_wildcard_exception_overlap(self):
+        self.assertTrue(builder.glob_patterns_intersect("cdn*.example.com", "cdn.us*.example.com"))
+        self.assertTrue(builder.glob_patterns_intersect("*abc*", "xx*yy"))
+        self.assertFalse(builder.glob_patterns_intersect("a*b", "b*a"))
+        self.assertFalse(builder.glob_patterns_intersect("lt*.tritondigital.com", "mc*.exacttarget.com"))
+        self.assertTrue(builder.adguard_rule_patterns_intersect(("cdn*.example.com", True), ("cdn.us*.example.com", True)))
+        self.assertFalse(builder.adguard_rule_patterns_intersect(("lt*.tritondigital.com", True), ("mc*.exacttarget.com", True)))
+
+    def test_adguard_wildcard_extraction_honours_wildcard_exceptions(self):
+        entries, stats = builder.extract_adguard_wildcard_entries("""
+||cdn*.example.com^
+||lt*.tritondigital.com^
+@@||cdn.us*.example.com^
+""")
+
+        self.assertEqual(
+            {builder.DomainEntry(builder.DOMAIN_REGEX, r"^(?:[a-z0-9_.-]+\.)?lt.*\.tritondigital\.com$")},
+            entries,
+        )
+        self.assertEqual(1, stats["exceptionSkips"])
+        self.assertEqual(1, stats["wildcardExceptionRules"])
+
+    def test_unterminated_wildcard_is_not_redundant_with_base_parent_coverage(self):
+        entries, stats = builder.extract_adguard_wildcard_entries("""
+||pixel*.adswizz.com
+""", covered_domains={"adswizz.com"})
+
+        self.assertEqual(1, len(entries))
+        self.assertEqual(0, stats["coveredByBase"])
+
+    def test_unterminated_wildcard_honours_exact_exception_prefixes(self):
+        entries, stats = builder.extract_adguard_wildcard_entries("""
+||pixel*.adswizz.com
+@@||pixel1.adswizz.com.evil^
+""")
+
+        self.assertEqual(set(), entries)
+        self.assertEqual(1, stats["exceptionSkips"])
+
+    def test_adguard_wildcard_extraction_keeps_regex_entries(self):
+        entries, stats = builder.extract_adguard_wildcard_entries("""
+||adapi*.boomplaymusic.com^
+""")
+
+        self.assertEqual(
+            {builder.DomainEntry(builder.DOMAIN_REGEX, r"^(?:[a-z0-9_.-]+\.)?adapi.*\.boomplaymusic\.com$")},
+            entries,
+        )
+        self.assertEqual(1, stats["keptEntries"])
+
 
 if __name__ == "__main__":
     unittest.main()

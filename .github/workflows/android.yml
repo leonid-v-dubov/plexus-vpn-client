@@ -36,8 +36,10 @@ jobs:
         run: python3 scripts/check_design_drift.py
       - name: Verify module boundaries
         run: python3 scripts/check_module_boundaries.py
+      - name: Test DNS filter artifact builder
+        run: python3 -m unittest scripts.test_build_dns_filter
       - name: Build Android debug APK and run JVM tests
-        run: ./gradlew :androidApp:assembleDebug :shared:config:jvmTest :shared:control:jvmTest :shared:subscription:jvmTest --console=plain
+        run: ./gradlew :androidApp:assembleDebug :androidApp:testFullDebugUnitTest :shared:config:jvmTest :shared:control:jvmTest :shared:subscription:jvmTest --console=plain
       - name: Scan runtime dependencies for telemetry SDKs
         run: |
           mkdir -p build/verification
