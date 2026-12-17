@@ -40,6 +40,7 @@ import ing.plexus.vpn.core.control.DirectReachabilityRepository
 import ing.plexus.vpn.core.control.ConnectionStateMachine
 import ing.plexus.vpn.core.control.EndpointHealthRepository
 import ing.plexus.vpn.core.control.EngineStartRequest
+import ing.plexus.vpn.core.control.PassiveLivenessPolicy
 import ing.plexus.vpn.core.control.PassiveThroughputWindowCounter
 import ing.plexus.vpn.core.control.ReconnectPolicy
 import ing.plexus.vpn.core.control.RelayRebalancePolicy
@@ -143,7 +144,7 @@ class PlexusVpnService : VpnService() {
     private var activeRequest: PendingTunnelStart? = null
     private var ephemeralTunnel = false
     private var activeNetworkKey = "unknown"
-    private var lastMonitorTrafficBytes = -1L
+    private var lastMonitorProxyDownlinkBytes: Long? = null
     private var connectedEndpoint: Endpoint? = null
     private val trafficStatsStore by lazy { ing.plexus.vpn.storage.TrafficStatsStore.getInstance(applicationContext) }
     @Volatile private var trafficMetricsPort = 0
@@ -860,8 +861,15 @@ class PlexusVpnService : VpnService() {
             // Passive liveness: user traffic already crossing the tunnel proves
             // it better than any synthetic probe — and the probe itself rides
             // the tunnel, so skipping it is exactly the radio/quota saving this
-            // loop exists for. The threshold filters the previous iteration's
-            // own probe bytes and xray's idle chatter out of the evidence.
+            // loop exists for. The proof input is the proxy outbound's downlink
+            // counter — bytes the exit genuinely sent back. Any broader counter
+            // (uid-level or interface-level) also grows in a fully blackholed
+            // tunnel, because the core keeps answering the apps' TCP state
+            // machine locally, the kernel keeps retransmitting undeliverable
+            // bytes and every retry writes into the void — which used to
+            // suppress the probe forever exactly when it was needed most.
+            // The threshold filters the previous iteration's own probe bytes
+            // and xray's idle chatter out of the evidence.
             val trafficNow = trafficBytes()
             val throughputKey = endpoint.id + "|" + activeNetworkKey
             if (throughputAttributionKey != throughputKey) {
@@ -906,9 +914,20 @@ class PlexusVpnService : VpnService() {
                     )
                 }
             }
-            val passiveProven = trafficNow >= 0 && lastMonitorTrafficBytes >= 0 &&
-                trafficNow - lastMonitorTrafficBytes > PassiveTrafficThresholdBytes
-            lastMonitorTrafficBytes = trafficNow
+            val proxyDownlinkNow = withContext(Dispatchers.IO) {
+                val metricsPortNow = trafficMetricsPort
+                if (engineRunning && metricsPortNow > 0) {
+                    runCatching { XrayOutboundMetrics.fetch(metricsPortNow)?.proxyDown }.getOrNull()
+                } else {
+                    null
+                }
+            }
+            val passiveProven = PassiveLivenessPolicy.deliveryProven(
+                previousDownlinkBytes = lastMonitorProxyDownlinkBytes,
+                currentDownlinkBytes = proxyDownlinkNow,
+                thresholdBytes = PassiveTrafficThresholdBytes,
+            )
+            if (proxyDownlinkNow != null) lastMonitorProxyDownlinkBytes = proxyDownlinkNow
             val probe = if (!engineRunning) {
                 TunnelTrafficVerifier.Result(false)
             } else if (passiveProven) {
