@@ -6,6 +6,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileNotFoundException
 import java.security.MessageDigest
+import java.util.regex.Pattern
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 import org.junit.Assert.assertEquals
@@ -214,7 +215,12 @@ class DnsFilterArtifactStoreTest {
         val result = DnsFilterArtifactValidator.validate(artifact)
         assertTrue(result.error.orEmpty(), result.valid)
         assertEquals(manifest["adTrackEntries"]?.toInt(), result.categoryCounts["ADTRACK"])
+        assertEquals(manifest["adWildcardEntries"]?.toInt(), result.categoryCounts["ADWILD"])
+        assertEquals(manifest["adExceptionEntries"]?.toInt(), result.categoryCounts["ADEX"])
         assertEquals(manifest["threatEntries"]?.toInt(), result.categoryCounts["THREAT"])
+        val regexEntries = regexEntries(artifact)
+        assertTrue("expected wildcard/exception regex entries", regexEntries.isNotEmpty())
+        regexEntries.forEach(Pattern::compile)
     }
 
     private fun manifest(compressed: ByteArray, artifact: ByteArray): ByteArray = (
@@ -238,6 +244,75 @@ class DnsFilterArtifactStoreTest {
             (byte.toInt() and 0xff).toString(16).padStart(2, '0')
         }
 
+    private class ProtoField(
+        val number: Int,
+        val wireType: Int,
+        val varintValue: Long,
+        val bytesValue: ByteArray,
+    )
+
+    private fun protoFields(bytes: ByteArray): List<ProtoField> {
+        var offset = 0
+        fun readVarint(): Long {
+            var result = 0L
+            var shift = 0
+            while (true) {
+                check(offset < bytes.size) { "truncated protobuf varint" }
+                val byte = bytes[offset++].toInt() and 0xff
+                result = result or ((byte and 0x7f).toLong() shl shift)
+                if (byte and 0x80 == 0) return result
+                shift += 7
+                check(shift < 64) { "overflowing protobuf varint" }
+            }
+        }
+
+        val fields = mutableListOf<ProtoField>()
+        while (offset < bytes.size) {
+            val key = readVarint()
+            val number = (key ushr 3).toInt()
+            when (val wireType = (key and 7).toInt()) {
+                0 -> fields += ProtoField(number, wireType, readVarint(), ByteArray(0))
+                1 -> {
+                    check(bytes.size - offset >= 8) { "truncated protobuf fixed64" }
+                    fields += ProtoField(number, wireType, 0, ByteArray(0))
+                    offset += 8
+                }
+                5 -> {
+                    check(bytes.size - offset >= 4) { "truncated protobuf fixed32" }
+                    fields += ProtoField(number, wireType, 0, ByteArray(0))
+                    offset += 4
+                }
+                2 -> {
+                    val length = readVarint()
+                    check(length <= bytes.size.toLong() - offset) { "truncated protobuf bytes" }
+                    val end = offset + length.toInt()
+                    fields += ProtoField(number, wireType, 0, bytes.copyOfRange(offset, end))
+                    offset = end
+                }
+                else -> error("unsupported protobuf wire type $wireType")
+            }
+        }
+        return fields
+    }
+
+    private fun regexEntries(artifact: ByteArray): List<String> {
+        val result = mutableListOf<String>()
+        protoFields(artifact)
+            .filter { it.number == 1 && it.wireType == 2 }
+            .forEach { geosite ->
+                protoFields(geosite.bytesValue)
+                    .filter { it.number == 2 && it.wireType == 2 }
+                    .forEach { domain ->
+                        val fields = protoFields(domain.bytesValue)
+                        val kind = fields.firstOrNull { it.number == 1 && it.wireType == 0 }?.varintValue
+                        val value = fields.firstOrNull { it.number == 2 && it.wireType == 2 }
+                            ?.bytesValue?.decodeToString()
+                        if (kind == 1L && value != null) result += value
+                    }
+            }
+        return result
+    }
+
     private fun validArtifact(): ByteArray {
         fun varint(value: Int): ByteArray {
             var remaining = value
@@ -254,6 +329,9 @@ class DnsFilterArtifactStoreTest {
             byteArrayOf(0x08, 0x02) + lengthField(2, value.encodeToByteArray())
         fun entry(code: String, value: String): ByteArray =
             lengthField(1, lengthField(1, code.encodeToByteArray()) + lengthField(2, domain(value)))
-        return entry("ADTRACK", "ads.example") + entry("THREAT", "bad.example")
+        return entry("ADTRACK", "ads.example") +
+            entry("ADWILD", "wild.example") +
+            entry("ADEX", "good.example") +
+            entry("THREAT", "bad.example")
     }
 }

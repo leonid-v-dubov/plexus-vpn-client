@@ -9,7 +9,7 @@ package ing.plexus.vpn.core.config
 object DnsFilterArtifactValidator {
     const val MaxArtifactBytes = 32 * 1024 * 1024
 
-    val requiredCodes: Set<String> = setOf("ADTRACK", "THREAT")
+    val requiredCodes: Set<String> = setOf("ADTRACK", "ADWILD", "ADEX", "THREAT")
 
     data class Result(
         val valid: Boolean,

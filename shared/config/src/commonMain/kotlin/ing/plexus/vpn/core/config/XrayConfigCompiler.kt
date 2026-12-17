@@ -271,6 +271,10 @@ object XrayConfigCompiler {
         if (dnsFilter.blockThreats) {
             rules += dnsFilterBlockRule("ext:plexus-filter.dat:THREAT")
         }
+        if (dnsFilter.blockAdsTrackers) {
+            rules += dnsFilterDirectRule("ext:plexus-filter.dat:ADEX")
+            rules += dnsFilterBlockRule("ext:plexus-filter.dat:ADWILD")
+        }
         rules += buildJsonObject {
             put("action", "hijack")
             put("qType", "1,28")
@@ -300,6 +304,11 @@ object XrayConfigCompiler {
     private fun dnsFilterBlockRule(domain: String): JsonObject = buildJsonObject {
         put("action", "return")
         put("rCode", 3)
+        put("domain", JsonArray(listOf(JsonPrimitive(domain))))
+    }
+
+    private fun dnsFilterDirectRule(domain: String): JsonObject = buildJsonObject {
+        put("action", "direct")
         put("domain", JsonArray(listOf(JsonPrimitive(domain))))
     }
 

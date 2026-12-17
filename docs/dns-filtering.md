@@ -53,17 +53,21 @@ no separate DNS daemon are required.
    deliberately separate from the internal-resolver rule.
 5. `dns-filter` evaluates its rules in order:
    1. user allowlist domains: `direct`;
-   2. `ext:plexus-filter.dat:ADTRACK`, when the category is enabled:
+   2. `ext:plexus-filter.dat:ADTRACK`, when the ads/trackers category is
+      enabled: `return` with RCODE 3 (NXDOMAIN);
+   3. `ext:plexus-filter.dat:THREAT`, when the security category is enabled:
       `return` with RCODE 3 (NXDOMAIN);
-   3. `ext:plexus-filter.dat:THREAT`, when the category is enabled:
-      `return` with RCODE 3 (NXDOMAIN);
-   4. A/AAAA (`qType` 1 and 28): `hijack` into the xray internal DNS client;
-   5. every other query: `direct`.
+   4. `ext:plexus-filter.dat:ADEX`, when the ads/trackers category is enabled:
+      `direct`;
+   5. `ext:plexus-filter.dat:ADWILD`, when the ads/trackers category is
+      enabled: `return` with RCODE 3 (NXDOMAIN);
+   6. A/AAAA (`qType` 1 and 28): `hijack` into the xray internal DNS client;
+   7. every other query: `direct`.
 6. `direct` in the DNS outbound rewrites the upstream destination to
    `1.1.1.1:53` and has `streamSettings.sockopt.dialerProxy: proxy`. This is a
-   leak invariant, not an optimization: forwarded non-A/AAAA and allowlisted
-   queries must be chained through the already selected proxy handler rather
-   than dialed on the physical network.
+   leak invariant, not an optimization: forwarded non-A/AAAA, allowlisted and
+   wildcard-exception queries must be chained through the already selected
+   proxy handler rather than dialed on the physical network.
 7. `hijack` resolves through the internal client. Because that client's
    queries are tagged `dns-vpn` and routed to `proxy`, resolution remains in
    the tunnel for both vless transports and the vkturn loopback-socks path.
@@ -119,11 +123,21 @@ queries themselves target port 53.
 
 ## Filter artifact
 
-`plexus-filter.dat` is a standard xray geosite protobuf file with exactly two
+`plexus-filter.dat` is a standard xray geosite protobuf file with four
 Plexus-owned category codes:
 
-- `ADTRACK` — advertising, tracking and telemetry domains;
+- `ADTRACK` — exact-host advertising, tracking and telemetry domains;
+- `ADWILD` — wildcard host families extracted from the AdGuard DNS filter;
+- `ADEX` — exact-host and wildcard exceptions declared by the same AdGuard
+  filter;
 - `THREAT` — malware, phishing, scam and unwanted-software domains.
+
+`ADEX` is deliberately scoped by rule order: it is evaluated after `ADTRACK`
+and `THREAT`, so it cannot cancel independent exact-host or security blocklist
+coverage, but before `ADWILD`, so it prevents the added wildcard families from
+overblocking hosts that upstream explicitly exempts. This ordering expresses
+exceptions without relying on negative regex constructs that xray/RE2 does not
+support.
 
 The APK carries `plexus-filter.datgz` plus a small line-oriented manifest in
 `androidApp/src/full/assets/dns-filter/`. The suffix is deliberately not `.gz`:
@@ -151,15 +165,16 @@ inputs and emits a deterministic gzip payload plus hashes and attribution:
 
 - Loyalsoldier `v2ray-rules-dat` `geosite.dat`, extracting
   `CATEGORY-ADS-ALL` into `ADTRACK` (upstream license: GPL-3.0);
-- the AdGuard DNS filter at a resolved `gh-pages` commit, extracting only its
-  wildcard host rules into `ADTRACK` as xray regex entries (upstream
-  license: GPL-3.0). This fills a representation gap in the exact-host
-  geosite input: `Domain` and `Full` cannot express families such as
-  `lt*.tritondigital.com`, so those audio/mobile ad-delivery rules otherwise
-  disappear silently. Exact-host and wildcard exceptions declared by the same
-  filter are honoured conservatively, candidates already covered by a base
-  parent domain are dropped, modifier-scoped block rules are skipped rather
-  than broadened, and malformed host shapes are rejected;
+- the AdGuard DNS filter at a resolved `gh-pages` commit, extracting wildcard
+  host rules into `ADWILD` as xray regex entries and host-level exceptions
+  into `ADEX` (upstream license: GPL-3.0). This fills a representation gap in
+  the exact-host geosite input: `Domain` and `Full` cannot express families
+  such as `lt*.tritondigital.com`, so those audio/mobile ad-delivery rules
+  otherwise disappear silently. Candidates already covered by a base parent
+  domain are dropped as redundant coverage, modifier-scoped rules are skipped
+  rather than broadened, malformed host shapes are rejected, and wildcard
+  shapes without a minimum fixed host-family anchor are rejected as an
+  upstream-mistake blast-radius guard;
 - ShadowWhisperer BlockLists `Lists/Malware` and `Lists/Scam` at a resolved
   commit, merged into `THREAT` (upstream license: Unlicense).
 
@@ -176,14 +191,16 @@ the currently bundled inputs, pass the manifest's versions explicitly:
 `--shadowwhisperer-commit <threatSourceVersion>`. Unpinned runs intentionally
 track the current upstream inputs and are therefore update operations, not
 reproducibility checks. `python -m unittest scripts.test_build_dns_filter`
-covers the encoder/parser, normalization and wildcard conversion contract.
+covers the encoder/parser, normalization, wildcard conversion, exception
+extraction and broad-shape guard contract.
 
 Artifact entries preserve the upstream xray semantics: `Domain` entries cover
 their subdomains, `Full` entries remain exact-host matches, and `Regex` entries
-are generated boundary-aware expressions for upstream wildcard host rules
-(including upstream rules that deliberately leave the hostname end open). The
-user allowlist always uses parent-domain behavior and is evaluated before block
-categories.
+are generated boundary-aware expressions for upstream wildcard or deliberately
+unterminated host rules. Exact terminated exceptions are stored as `Domain`
+entries because upstream `@@||host^` also exempts subdomains. The user
+allowlist always uses parent-domain behavior and is evaluated before all
+filter categories.
 
 ## Settings ownership
 

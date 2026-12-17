@@ -249,8 +249,8 @@ def valid_adguard_host_pattern(pattern: str) -> bool:
     )
 
 
-def adguard_wildcard_to_regex(pattern: str, terminated: bool = True) -> str | None:
-    """Convert one AdGuard host wildcard into a boundary-aware Go-safe regex.
+def adguard_host_pattern_to_regex(pattern: str, terminated: bool = True) -> str | None:
+    """Convert one AdGuard host pattern into a boundary-aware Go-safe regex.
 
     AdGuard `*` is a zero-or-more-chars wildcard, and `||` additionally means
     the pattern may start at any subdomain boundary. The input charset is host
@@ -259,11 +259,65 @@ def adguard_wildcard_to_regex(pattern: str, terminated: bool = True) -> str | No
     shape replaces every wildcard by one ASCII character: it is only a host
     shape validation proxy, not a matched hostname.
     """
-    if "*" not in pattern or not valid_adguard_host_pattern(pattern):
+    if not valid_adguard_host_pattern(pattern):
         return None
     parts = pattern.lower().split("*")
     body = ".*".join(part.replace(".", r"\.") for part in parts)
     return r"^(?:[a-z0-9_.-]+\.)?" + body + ("$" if terminated else "")
+
+
+def adguard_wildcard_to_regex(pattern: str, terminated: bool = True) -> str | None:
+    if "*" not in pattern:
+        return None
+    return adguard_host_pattern_to_regex(pattern, terminated=terminated)
+
+
+_ADGUARD_MIN_FIXED_LABEL_CHARS = 5
+_ADGUARD_MIN_FIXED_PREFIX_CHARS = 4
+_ADGUARD_PUBLIC_SECOND_LEVEL_LABELS = {"ac", "co", "com", "edu", "gov", "net", "ne", "or", "org"}
+
+
+def adguard_exception_domain_is_narrow(domain: str) -> bool:
+    labels = domain.split(".")
+    if len(labels) < 2:
+        return False
+    return not (len(labels) == 2 and labels[0] in _ADGUARD_PUBLIC_SECOND_LEVEL_LABELS)
+
+
+def adguard_pattern_has_fixed_anchor(pattern: str) -> bool:
+    """Bound the blast radius of upstream wildcard mistakes.
+
+    A narrow rule either starts with a meaningful whole label (needed when
+    only a public suffix is fixed), ends inside a fixed private domain
+    boundary, or carries enough fixed text inside a non-public-suffix label.
+    This is deliberately a shape heuristic, not a public suffix database: it
+    rejects TLD-scale shapes such as `*.technology` and `abc*.com` without
+    rejecting upstream families like `rehs.*.hu` or `lt*.tritondigital.com`.
+    """
+    lowered = pattern.lower()
+    parts = lowered.split("*")
+    fixed_prefix = parts[0]
+    if fixed_prefix.endswith(".") and sum(
+        character.isalnum() for character in fixed_prefix[:-1]
+    ) >= _ADGUARD_MIN_FIXED_PREFIX_CHARS:
+        return True
+
+    if not lowered.endswith("*"):
+        fixed_suffix = parts[-1]
+        if "." in fixed_suffix:
+            suffix_domain = fixed_suffix[1:] if fixed_suffix.startswith(".") else fixed_suffix.split(".", 1)[1]
+            labels = suffix_domain.split(".")
+            if len(labels) >= 2 and not (len(labels) == 2 and labels[0] in _ADGUARD_PUBLIC_SECOND_LEVEL_LABELS):
+                return True
+
+    chunks = lowered.split(".")
+    for index, chunk in enumerate(chunks):
+        terminal_public_suffix = index == len(chunks) - 1 and "*" not in chunk and len(chunks) > 1
+        if terminal_public_suffix:
+            continue
+        if sum(character.isalnum() for character in chunk.replace("*", "")) >= _ADGUARD_MIN_FIXED_LABEL_CHARS:
+            return True
+    return False
 
 
 def parse_adguard_host_pattern(rule_body: str, allow_modifiers: bool) -> tuple[str, bool] | None:
@@ -292,168 +346,85 @@ def _domain_or_parent_present(domain: str, domains: set[str]) -> bool:
     return any(".".join(labels[index:]) in domains for index in range(len(labels)))
 
 
-_GLOB_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789.-_"
-_GLOB_INTERSECTION_STATE_LIMIT = 20000
-
-
-def _glob_tokens(pattern: str) -> tuple[str, ...]:
-    tokens: list[str] = []
-    for character in pattern:
-        if character != "*":
-            tokens.append(character)
-        elif not tokens or tokens[-1] != "*":
-            tokens.append("*")
-    return tuple(tokens)
-
-
-def _glob_epsilon_closure(tokens: tuple[str, ...], states: set[int]) -> frozenset[int]:
-    result = set(states)
-    pending = list(states)
-    while pending:
-        state = pending.pop()
-        follower = state + 1
-        if state < len(tokens) and tokens[state] == "*" and follower not in result:
-            result.add(follower)
-            pending.append(follower)
-    return frozenset(result)
-
-
-def _glob_advance(tokens: tuple[str, ...], states: frozenset[int], character: str) -> frozenset[int]:
-    advanced: set[int] = set()
-    for state in states:
-        if state >= len(tokens):
-            continue
-        token = tokens[state]
-        if token == "*":
-            advanced.add(state)
-        elif token == character:
-            advanced.add(state + 1)
-    return _glob_epsilon_closure(tokens, advanced)
-
-
-def glob_patterns_intersect(first: str, second: str) -> bool:
-    """Return whether two `*` host globs can match one common hostname.
-
-    The matcher is a product NFA over the constrained hostname alphabet. If
-    the state budget is exhausted it reports overlap conservatively: callers
-    use this only to drop block rules that cannot honor an exception exactly.
-    """
-    first_prefix = first.split("*", 1)[0]
-    second_prefix = second.split("*", 1)[0]
-    if (
-        first_prefix
-        and second_prefix
-        and not first_prefix.startswith(second_prefix)
-        and not second_prefix.startswith(first_prefix)
-    ):
-        return False
-    first_suffix = first.rsplit("*", 1)[-1]
-    second_suffix = second.rsplit("*", 1)[-1]
-    if (
-        first_suffix
-        and second_suffix
-        and not first_suffix.endswith(second_suffix)
-        and not second_suffix.endswith(first_suffix)
-    ):
-        return False
-
-    first_tokens = _glob_tokens(first)
-    second_tokens = _glob_tokens(second)
-    start = (
-        _glob_epsilon_closure(first_tokens, {0}),
-        _glob_epsilon_closure(second_tokens, {0}),
-    )
-
-    def accepts(pair: tuple[frozenset[int], frozenset[int]]) -> bool:
-        return len(first_tokens) in pair[0] and len(second_tokens) in pair[1]
-
-    if accepts(start):
-        return True
-    visited = {start}
-    pending = [start]
-    while pending:
-        if len(visited) > _GLOB_INTERSECTION_STATE_LIMIT:
-            return True
-        pair = pending.pop()
-        for character in _GLOB_ALPHABET:
-            follower = (
-                _glob_advance(first_tokens, pair[0], character),
-                _glob_advance(second_tokens, pair[1], character),
-            )
-            if not follower[0] or not follower[1]:
-                continue
-            if accepts(follower):
-                return True
-            if follower not in visited:
-                visited.add(follower)
-                pending.append(follower)
-    return False
-
-
-def _adguard_semantic_globs(pattern: str, terminated: bool) -> tuple[str, str]:
-    base = pattern if terminated else pattern + "*"
-    return base, "*." + base
-
-
-def adguard_rule_patterns_intersect(
-    first: tuple[str, bool],
-    second: tuple[str, bool],
-) -> bool:
-    return any(
-        glob_patterns_intersect(first_glob, second_glob)
-        for first_glob in _adguard_semantic_globs(*first)
-        for second_glob in _adguard_semantic_globs(*second)
-    )
-
-
-def extract_adguard_wildcard_entries(
+def extract_adguard_entries(
     text: str,
     covered_domains: set[str] | None = None,
-) -> tuple[set[DomainEntry], dict[str, int]]:
-    """Extract wildcard host rules that the compiled geosite inputs cannot carry.
+) -> tuple[set[DomainEntry], set[DomainEntry], dict[str, int]]:
+    """Extract AdGuard wildcard blockers and their scoped exceptions.
 
     Loyalsoldier's CATEGORY-ADS-ALL is already a merged exact-host dataset, so
     AdGuard rules such as `lt*.tritondigital.com` disappear from it entirely:
     neither Domain nor Full can represent a wildcard inside a hostname label.
-    The AdGuard DNS filter is GPL-licensed and DNS-oriented, so those wildcard
-    host rules are converted directly into xray regex entries here. Exact-host
-    and wildcard exception rules are honoured conservatively: a wildcard
-    candidate that could match one is dropped rather than inverted into an
-    unsupported negative regex construct.
+    Block wildcards are emitted separately from host-level exceptions here;
+    the runtime orders the exception category before the wildcard block
+    category, which expresses upstream exceptions without negative regex
+    constructs or dropping broad-but-valuable block rules.
     """
     candidates: set[tuple[str, bool]] = set()
-    exceptions: set[str] = set()
-    wildcard_exceptions: set[tuple[str, bool]] = set()
+    exact_exceptions: set[str] = set()
+    pattern_exceptions: set[tuple[str, bool]] = set()
+    exception_rules = 0
+    invalid_exception_rules = 0
+    modifier_exception_rules = 0
+    broad_exception_rules = 0
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if line.startswith("@@||"):
-            parsed = parse_adguard_host_pattern(line[4:], allow_modifiers=True)
-            if parsed is None:
+            if "$" in line:
+                modifier_exception_rules += 1
                 continue
+            parsed = parse_adguard_host_pattern(line[4:], allow_modifiers=False)
+            if parsed is None:
+                invalid_exception_rules += 1
+                continue
+            exception_rules += 1
             body, terminated = parsed
             if "*" in body or not terminated:
-                wildcard_exceptions.add(parsed)
+                pattern_exceptions.add(parsed)
             else:
                 normalized = normalize_domain(body)
-                if normalized is not None:
-                    exceptions.add(normalized)
+                if normalized is None:
+                    invalid_exception_rules += 1
+                elif not adguard_exception_domain_is_narrow(normalized):
+                    broad_exception_rules += 1
+                else:
+                    exact_exceptions.add(normalized)
         elif line.startswith("||"):
             parsed = parse_adguard_host_pattern(line[2:], allow_modifiers=False)
             if parsed is not None and "*" in parsed[0]:
                 candidates.add(parsed)
 
-    valid_wildcard_exceptions = {
-        parsed for parsed in wildcard_exceptions
-        if valid_adguard_host_pattern(parsed[0])
+    exception_entries: set[DomainEntry] = {
+        DomainEntry(DOMAIN_DOMAIN, value) for value in exact_exceptions
     }
+    for pattern, terminated in sorted(pattern_exceptions):
+        regex = adguard_host_pattern_to_regex(pattern, terminated=terminated)
+        if regex is None:
+            invalid_exception_rules += 1
+            continue
+        if not adguard_pattern_has_fixed_anchor(pattern):
+            broad_exception_rules += 1
+            continue
+        try:
+            re.compile(regex)
+        except re.error:
+            invalid_exception_rules += 1
+            continue
+        exception_entries.add(DomainEntry(DOMAIN_REGEX, regex))
 
     result: set[DomainEntry] = set()
     stats = {
         "candidateRules": len(candidates),
         "invalidRules": 0,
+        "broadRules": 0,
         "coveredByBase": 0,
-        "exceptionSkips": 0,
-        "wildcardExceptionRules": len(wildcard_exceptions),
+        "keptEntries": 0,
+        "exceptionRules": exception_rules,
+        "invalidExceptionRules": invalid_exception_rules,
+        "modifierExceptionRules": modifier_exception_rules,
+        "broadExceptionRules": broad_exception_rules,
+        "regexExceptionRules": len(pattern_exceptions),
+        "keptExceptionEntries": 0,
     }
     covered_domains = covered_domains or set()
     for pattern, terminated in sorted(candidates):
@@ -467,23 +438,18 @@ def extract_adguard_wildcard_entries(
         if regex is None:
             stats["invalidRules"] += 1
             continue
+        if not adguard_pattern_has_fixed_anchor(pattern):
+            stats["broadRules"] += 1
+            continue
         try:
-            compiled = re.compile(regex)
+            re.compile(regex)
         except re.error:
             stats["invalidRules"] += 1
             continue
-        if any(compiled.match(exception) for exception in exceptions):
-            stats["exceptionSkips"] += 1
-            continue
-        if any(
-            adguard_rule_patterns_intersect((pattern, terminated), exception)
-            for exception in valid_wildcard_exceptions
-        ):
-            stats["exceptionSkips"] += 1
-            continue
         result.add(DomainEntry(DOMAIN_REGEX, regex))
     stats["keptEntries"] = len(result)
-    return result, stats
+    stats["keptExceptionEntries"] = len(exception_entries)
+    return result, exception_entries, stats
 
 
 def parse_plain_domain_list(text: str) -> tuple[set[DomainEntry], int]:
@@ -604,11 +570,10 @@ def build(args: argparse.Namespace) -> int:
 
     adguard_payload, adguard_source, adguard_date = download_adguard(work_dir, args.adguard_commit)
     base_domains = {entry.value for entry in adtrack_entries if entry.kind == DOMAIN_DOMAIN}
-    adguard_entries, adguard_stats = extract_adguard_wildcard_entries(
+    adguard_block_entries, adguard_exception_entries, adguard_stats = extract_adguard_entries(
         adguard_payload.decode("utf-8", "replace"),
         covered_domains=base_domains,
     )
-    adtrack_entries.update(adguard_entries)
 
     shadow_payloads, shadow_commit, shadow_date = download_shadowwhisperer(work_dir, args.shadowwhisperer_commit)
     threat_entries: set[DomainEntry] = set()
@@ -621,19 +586,28 @@ def build(args: argparse.Namespace) -> int:
         threat_parts.append(f"{list_name}={len(entries)}")
 
     adtrack_sorted = sorted(adtrack_entries, key=lambda item: (item.kind, item.value))
+    adwild_sorted = sorted(adguard_block_entries, key=lambda item: (item.kind, item.value))
+    adex_sorted = sorted(adguard_exception_entries, key=lambda item: (item.kind, item.value))
     threat_sorted = sorted(threat_entries, key=lambda item: (item.kind, item.value))
     artifact = encode_geosite_list([
         ("ADTRACK", adtrack_sorted),
+        ("ADWILD", adwild_sorted),
+        ("ADEX", adex_sorted),
         ("THREAT", threat_sorted),
     ])
     if len(artifact) > MAX_ARTIFACT_BYTES:
         raise RuntimeError(f"artifact exceeds {MAX_ARTIFACT_BYTES} bytes")
 
     parsed = parse_geosite_list(artifact)
-    if len(parsed.get("ADTRACK", [])) != len(adtrack_sorted):
-        raise RuntimeError("ADTRACK protobuf round-trip count mismatch")
-    if len(parsed.get("THREAT", [])) != len(threat_sorted):
-        raise RuntimeError("THREAT protobuf round-trip count mismatch")
+    expected_counts = {
+        "ADTRACK": len(adtrack_sorted),
+        "ADWILD": len(adwild_sorted),
+        "ADEX": len(adex_sorted),
+        "THREAT": len(threat_sorted),
+    }
+    for code, expected_count in expected_counts.items():
+        if len(parsed.get(code, [])) != expected_count:
+            raise RuntimeError(f"{code} protobuf round-trip count mismatch")
 
     compressed = gzip.compress(artifact, compresslevel=9, mtime=0)
     compressed_sha256 = sha256_hex(compressed)
@@ -658,10 +632,11 @@ def build(args: argparse.Namespace) -> int:
         f"compressedSha256={compressed_sha256}",
         f"uncompressedSha256={uncompressed_sha256}",
         f"adTrackEntries={len(adtrack_sorted)}",
+        f"adWildcardEntries={len(adwild_sorted)}",
+        f"adExceptionEntries={len(adex_sorted)}",
         f"threatEntries={len(threat_sorted)}",
         f"adTrackSourceVersion={adtrack_source.version}",
         f"adTrackSourceSha256={adtrack_source.sha256}",
-        f"adGuardEntries={len(adguard_entries)}",
         f"adGuardSourceVersion={adguard_source.version}",
         f"adGuardSourceDate={adguard_date}",
         f"adGuardSourceSha256={adguard_source.sha256}",
@@ -684,15 +659,17 @@ EasyList/EasyListChina, the AdGuard DNS filter, Peter Lowe's adservers list,
 Dan Pollock's hosts file and Loyalsoldier additions/removals. Rights in those
 upstream materials remain with their respective authors.
 
-ADTRACK additionally carries wildcard host rules extracted from the AdGuard DNS
-filter at commit {adguard_source.version} ({adguard_date}), licensed GPL-3.0:
+ADWILD carries wildcard host rules extracted from the AdGuard DNS filter at
+commit {adguard_source.version} ({adguard_date}), licensed GPL-3.0:
 {adguard_source.url}
 Source SHA-256: {adguard_source.sha256}
 Those rules are converted into xray regex entries because exact-host geosite
 inputs cannot represent wildcards inside hostnames (for example audio
-ad-delivery host families). Exact-host and wildcard exceptions declared by the
-same filter are honoured conservatively, while modifier-scoped block rules are
-skipped rather than broadened.
+ad-delivery host families). ADEX carries exact-host and wildcard exceptions
+declared by the same filter; the client evaluates ADEX after the independent
+exact-host/security categories but before ADWILD, so exceptions scope the added
+wildcard coverage without weakening the base blocklists. Modifier-scoped rules
+are skipped rather than broadened.
 
 THREAT combines ShadowWhisperer BlockLists Lists/Malware and Lists/Scam at
 commit {shadow_commit} ({shadow_date}), licensed under the Unlicense:
@@ -708,12 +685,15 @@ authorship of the underlying domain intelligence.
     notice_path.write_bytes(notice.encode("utf-8"))
 
     print(f"ADTRACK entries: {len(adtrack_sorted)} "
-          f"(source {adtrack_stats['sourceEntries']} + {len(adguard_entries)} wildcard regex, "
-          f"unsupported {adtrack_stats['unsupportedKinds']}, invalid {adtrack_stats['invalidDomains']}, "
-          f"wildcard candidates {adguard_stats['candidateRules']}, covered {adguard_stats['coveredByBase']}, "
-          f"exception-skipped {adguard_stats['exceptionSkips']} "
-          f"(wildcard exceptions {adguard_stats['wildcardExceptionRules']}), "
-          f"invalid-wildcards {adguard_stats['invalidRules']})")
+          f"(source {adtrack_stats['sourceEntries']}, unsupported {adtrack_stats['unsupportedKinds']}, "
+          f"invalid {adtrack_stats['invalidDomains']})")
+    print(f"ADWILD entries: {len(adwild_sorted)} "
+          f"(wildcard candidates {adguard_stats['candidateRules']}, covered {adguard_stats['coveredByBase']}, "
+          f"broad {adguard_stats['broadRules']}, invalid-wildcards {adguard_stats['invalidRules']})")
+    print(f"ADEX entries: {len(adex_sorted)} "
+          f"(exceptions {adguard_stats['exceptionRules']}, regex-needed {adguard_stats['regexExceptionRules']}, "
+          f"invalid {adguard_stats['invalidExceptionRules']}, modifier-skipped {adguard_stats['modifierExceptionRules']}, "
+          f"broad {adguard_stats['broadExceptionRules']})")
     print(f"THREAT entries: {len(threat_sorted)} ({', '.join(threat_parts)}, invalid {threat_invalid})")
     print(f"artifact bytes: {len(artifact)}; gzip bytes: {len(compressed)}")
     print(f"gzip sha256: {compressed_sha256}")
