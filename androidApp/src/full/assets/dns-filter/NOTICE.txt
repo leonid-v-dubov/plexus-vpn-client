@@ -1,6 +1,6 @@
 Plexus VPN DNS filter data
 
-Generated: 2026-12-16T23:21:56Z
+Generated: 2026-12-17T19:36:46Z
 
 ADTRACK is extracted from the CATEGORY-ADS-ALL category of
 Loyalsoldier/v2ray-rules-dat (202612162203), licensed GPL-3.0:
@@ -11,15 +11,17 @@ EasyList/EasyListChina, the AdGuard DNS filter, Peter Lowe's adservers list,
 Dan Pollock's hosts file and Loyalsoldier additions/removals. Rights in those
 upstream materials remain with their respective authors.
 
-ADTRACK additionally carries wildcard host rules extracted from the AdGuard DNS
-filter at commit 8e3a67663ca2aed399e1a1b152438779368a20a1 (2026-12-16T22:07:57Z), licensed GPL-3.0:
+ADWILD carries wildcard host rules extracted from the AdGuard DNS filter at
+commit 8e3a67663ca2aed399e1a1b152438779368a20a1 (2026-12-16T22:07:57Z), licensed GPL-3.0:
 https://raw.githubusercontent.com/AdguardTeam/AdguardSDNSFilter/8e3a67663ca2aed399e1a1b152438779368a20a1/Filters/filter.txt
 Source SHA-256: 00284d6c71f497def23e12a459921f0930e479dd17f155d69589343f17cf05b3
 Those rules are converted into xray regex entries because exact-host geosite
 inputs cannot represent wildcards inside hostnames (for example audio
-ad-delivery host families). Exact-host and wildcard exceptions declared by the
-same filter are honoured conservatively, while modifier-scoped block rules are
-skipped rather than broadened.
+ad-delivery host families). ADEX carries exact-host and wildcard exceptions
+declared by the same filter; the client evaluates ADEX after the independent
+exact-host/security categories but before ADWILD, so exceptions scope the added
+wildcard coverage without weakening the base blocklists. Modifier-scoped rules
+are skipped rather than broadened.
 
 THREAT combines ShadowWhisperer BlockLists Lists/Malware and Lists/Scam at
 commit 6e569624aa6241a4c6e8b0bdca85ef60b18f3825 (2026-12-16T21:51:47Z), licensed under the Unlicense:

@@ -17,6 +17,8 @@ class DnsFilterArtifactValidatorTest {
 
         assertTrue(result.valid, result.error)
         assertEquals(1, result.categoryCounts["ADTRACK"])
+        assertEquals(1, result.categoryCounts["ADWILD"])
+        assertEquals(1, result.categoryCounts["ADEX"])
         assertEquals(2, result.categoryCounts["THREAT"])
     }
 
@@ -32,7 +34,7 @@ class DnsFilterArtifactValidatorTest {
 
     @Test
     fun rejectsMissingRequiredCategory() {
-        val artifact = artifact("ADTRACK" to listOf(domain("ads.example")))
+        val artifact = rawArtifact("ADTRACK" to listOf(domain("ads.example")))
 
         val result = DnsFilterArtifactValidator.validate(artifact)
 
@@ -102,7 +104,18 @@ class DnsFilterArtifactValidatorTest {
         assertFalse(DnsFilterArtifactValidator.validate(artifact).valid)
     }
 
-    private fun artifact(vararg entries: Pair<String, List<ByteArray>>): ByteArray =
+    private fun artifact(vararg entries: Pair<String, List<ByteArray>>): ByteArray {
+        val presentCodes = entries.map { it.first }.toSet()
+        val defaults = listOf(
+            "ADTRACK" to listOf(domain("ads.example")),
+            "ADWILD" to listOf(domain("wild.example")),
+            "ADEX" to listOf(domain("good.example")),
+            "THREAT" to listOf(domain("bad.example")),
+        ).filterNot { it.first in presentCodes }
+        return rawArtifact(*(entries.toList() + defaults).toTypedArray())
+    }
+
+    private fun rawArtifact(vararg entries: Pair<String, List<ByteArray>>): ByteArray =
         entries.fold(ByteArray(0)) { acc, (code, domains) ->
             acc + lengthField(1, geoSite(code, domains))
         }

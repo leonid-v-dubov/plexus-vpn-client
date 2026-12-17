@@ -13,13 +13,17 @@ class BuildDnsFilterTest(unittest.TestCase):
     def test_protobuf_round_trip_preserves_categories(self):
         artifact = builder.encode_geosite_list([
             ("ADTRACK", [builder.DomainEntry(builder.DOMAIN_DOMAIN, "ads.example")]),
+            ("ADWILD", [builder.DomainEntry(builder.DOMAIN_REGEX, r"^ad.*\.example$")]),
+            ("ADEX", [builder.DomainEntry(builder.DOMAIN_DOMAIN, "good.example")]),
             ("THREAT", [builder.DomainEntry(builder.DOMAIN_FULL, "bad.example")]),
         ])
 
         parsed = builder.parse_geosite_list(artifact)
 
-        self.assertEqual(["ADTRACK", "THREAT"], sorted(parsed))
+        self.assertEqual(["ADEX", "ADTRACK", "ADWILD", "THREAT"], sorted(parsed))
         self.assertEqual([builder.DomainEntry(builder.DOMAIN_DOMAIN, "ads.example")], parsed["ADTRACK"])
+        self.assertEqual([builder.DomainEntry(builder.DOMAIN_REGEX, r"^ad.*\.example$")], parsed["ADWILD"])
+        self.assertEqual([builder.DomainEntry(builder.DOMAIN_DOMAIN, "good.example")], parsed["ADEX"])
         self.assertEqual([builder.DomainEntry(builder.DOMAIN_FULL, "bad.example")], parsed["THREAT"])
 
     def test_write_lines_atomic_uses_lf_bytes(self):
@@ -92,6 +96,12 @@ bad domain
         self.assertNotRegex("xlt42.tritondigital.com", regex)
         self.assertNotRegex("lt42.tritondigital.com.example", regex)
 
+    def test_adguard_host_conversion_supports_exact_unterminated_exceptions(self):
+        regex = builder.adguard_host_pattern_to_regex("Analytics.Example.COM", terminated=False)
+
+        self.assertEqual(r"^(?:[a-z0-9_.-]+\.)?analytics\.example\.com", regex)
+        self.assertRegex("x.analytics.example.com.suffix", regex)
+
     def test_adguard_wildcard_conversion_preserves_unterminated_rules(self):
         regex = builder.adguard_wildcard_to_regex("log*-normal-*.tiktokv.com", terminated=False)
 
@@ -101,21 +111,6 @@ bad domain
     def test_adguard_wildcard_conversion_rejects_non_host_shapes(self):
         for pattern in ("bondzgi*.", "adx-*.dbankcloud.", "bad space*.example", "nodot*"):
             self.assertIsNone(builder.adguard_wildcard_to_regex(pattern), pattern)
-
-    def test_adguard_wildcard_extraction_honours_exceptions_and_base_coverage(self):
-        entries, stats = builder.extract_adguard_wildcard_entries("""
-! comment
-||lt*.tritondigital.com^
-||pixel*.adswizz.com^
-||bondzgi*.^
-@@||lt-good.tritondigital.com^
-""", covered_domains={"adswizz.com"})
-
-        self.assertEqual(set(), entries)
-        self.assertEqual(3, stats["candidateRules"])
-        self.assertEqual(1, stats["coveredByBase"])
-        self.assertEqual(1, stats["exceptionSkips"])
-        self.assertEqual(1, stats["invalidRules"])
 
     def test_adguard_host_pattern_parser_handles_end_markers_and_modifiers(self):
         self.assertEqual(
@@ -132,55 +127,119 @@ bad domain
             builder.parse_adguard_host_pattern("ads*.example.com^$dnstype=A", allow_modifiers=True),
         )
 
-    def test_glob_intersection_checks_wildcard_exception_overlap(self):
-        self.assertTrue(builder.glob_patterns_intersect("cdn*.example.com", "cdn.us*.example.com"))
-        self.assertTrue(builder.glob_patterns_intersect("*abc*", "xx*yy"))
-        self.assertFalse(builder.glob_patterns_intersect("a*b", "b*a"))
-        self.assertFalse(builder.glob_patterns_intersect("lt*.tritondigital.com", "mc*.exacttarget.com"))
-        self.assertTrue(builder.adguard_rule_patterns_intersect(("cdn*.example.com", True), ("cdn.us*.example.com", True)))
-        self.assertFalse(builder.adguard_rule_patterns_intersect(("lt*.tritondigital.com", True), ("mc*.exacttarget.com", True)))
-
-    def test_adguard_wildcard_extraction_honours_wildcard_exceptions(self):
-        entries, stats = builder.extract_adguard_wildcard_entries("""
-||cdn*.example.com^
+    def test_adguard_extraction_emits_blockers_and_scoped_exceptions(self):
+        blocks, exceptions, stats = builder.extract_adguard_entries("""
+! comment
 ||lt*.tritondigital.com^
+||pixel*.adswizz.com^
+||bondzgi*.^
+@@||lt-good.tritondigital.com^
+@@||cdn.us*.exponea.com^|
+""", covered_domains={"adswizz.com"})
+
+        self.assertEqual(
+            {builder.DomainEntry(builder.DOMAIN_REGEX, r"^(?:[a-z0-9_.-]+\.)?lt.*\.tritondigital\.com$")},
+            blocks,
+        )
+        self.assertEqual(
+            {
+                builder.DomainEntry(builder.DOMAIN_DOMAIN, "lt-good.tritondigital.com"),
+                builder.DomainEntry(builder.DOMAIN_REGEX, r"^(?:[a-z0-9_.-]+\.)?cdn\.us.*\.exponea\.com$"),
+            },
+            exceptions,
+        )
+        self.assertEqual(3, stats["candidateRules"])
+        self.assertEqual(1, stats["coveredByBase"])
+        self.assertEqual(1, stats["invalidRules"])
+        self.assertEqual(2, stats["exceptionRules"])
+        self.assertEqual(1, stats["regexExceptionRules"])
+        self.assertEqual(2, stats["keptExceptionEntries"])
+
+    def test_adguard_extraction_keeps_blockers_that_overlap_exceptions(self):
+        blocks, exceptions, stats = builder.extract_adguard_entries("""
+||cdn*.example.com^
 @@||cdn.us*.example.com^
 """)
 
         self.assertEqual(
-            {builder.DomainEntry(builder.DOMAIN_REGEX, r"^(?:[a-z0-9_.-]+\.)?lt.*\.tritondigital\.com$")},
-            entries,
+            {builder.DomainEntry(builder.DOMAIN_REGEX, r"^(?:[a-z0-9_.-]+\.)?cdn.*\.example\.com$")},
+            blocks,
         )
-        self.assertEqual(1, stats["exceptionSkips"])
-        self.assertEqual(1, stats["wildcardExceptionRules"])
+        self.assertEqual(
+            {builder.DomainEntry(builder.DOMAIN_REGEX, r"^(?:[a-z0-9_.-]+\.)?cdn\.us.*\.example\.com$")},
+            exceptions,
+        )
+        self.assertEqual(1, stats["keptEntries"])
+        self.assertEqual(1, stats["keptExceptionEntries"])
 
     def test_unterminated_wildcard_is_not_redundant_with_base_parent_coverage(self):
-        entries, stats = builder.extract_adguard_wildcard_entries("""
+        blocks, _, stats = builder.extract_adguard_entries("""
 ||pixel*.adswizz.com
 """, covered_domains={"adswizz.com"})
 
-        self.assertEqual(1, len(entries))
+        self.assertEqual(1, len(blocks))
         self.assertEqual(0, stats["coveredByBase"])
 
-    def test_unterminated_wildcard_honours_exact_exception_prefixes(self):
-        entries, stats = builder.extract_adguard_wildcard_entries("""
+    def test_unterminated_wildcard_and_exact_exception_are_both_emitted(self):
+        blocks, exceptions, stats = builder.extract_adguard_entries("""
 ||pixel*.adswizz.com
 @@||pixel1.adswizz.com.evil^
 """)
 
-        self.assertEqual(set(), entries)
-        self.assertEqual(1, stats["exceptionSkips"])
+        self.assertEqual(1, len(blocks))
+        self.assertEqual({builder.DomainEntry(builder.DOMAIN_DOMAIN, "pixel1.adswizz.com.evil")}, exceptions)
+        self.assertEqual(1, stats["keptEntries"])
+        self.assertEqual(1, stats["keptExceptionEntries"])
 
     def test_adguard_wildcard_extraction_keeps_regex_entries(self):
-        entries, stats = builder.extract_adguard_wildcard_entries("""
+        blocks, _, stats = builder.extract_adguard_entries("""
 ||adapi*.boomplaymusic.com^
 """)
 
         self.assertEqual(
             {builder.DomainEntry(builder.DOMAIN_REGEX, r"^(?:[a-z0-9_.-]+\.)?adapi.*\.boomplaymusic\.com$")},
-            entries,
+            blocks,
         )
         self.assertEqual(1, stats["keptEntries"])
+
+    def test_fixed_anchor_guard_distinguishes_tld_scale_from_host_families(self):
+        for pattern in (
+            "lt*.tritondigital.com",
+            "rehs.*.hu",
+            "putrr*.com",
+            "real*traf.ru",
+            "*two-gun-volley.pages.dev",
+            "q*-publick.club",
+        ):
+            self.assertTrue(builder.adguard_pattern_has_fixed_anchor(pattern), pattern)
+        for pattern in ("*.com", "*.technology", "a*.com", "abc*.com", "abcd*.com", "*.co.uk"):
+            self.assertFalse(builder.adguard_pattern_has_fixed_anchor(pattern), pattern)
+
+    def test_broad_wildcards_are_rejected_without_dropping_host_families(self):
+        blocks, _, stats = builder.extract_adguard_entries("""
+||*.com^
+||a*.com^
+||abc*.com^
+||putrr*.com^
+""")
+
+        self.assertEqual(
+            {builder.DomainEntry(builder.DOMAIN_REGEX, r"^(?:[a-z0-9_.-]+\.)?putrr.*\.com$")},
+            blocks,
+        )
+        self.assertEqual(3, stats["broadRules"])
+        self.assertEqual(1, stats["keptEntries"])
+
+    def test_broad_and_modifier_scoped_exceptions_are_not_broadened(self):
+        _, exceptions, stats = builder.extract_adguard_entries("""
+@@||*.com^
+@@||com^
+@@||ads.example.com^$dnstype=A
+""")
+
+        self.assertEqual(set(), exceptions)
+        self.assertEqual(2, stats["broadExceptionRules"])
+        self.assertEqual(1, stats["modifierExceptionRules"])
 
 
 if __name__ == "__main__":

@@ -369,9 +369,13 @@ class XrayConfigCompilerTest {
         assertEquals("3", filterRules[1].jsonObject.getValue("rCode").jsonPrimitive.content)
         assertEquals("ext:plexus-filter.dat:ADTRACK", filterRules[1].jsonObject.getValue("domain").jsonArray.single().jsonPrimitive.content)
         assertEquals("ext:plexus-filter.dat:THREAT", filterRules[2].jsonObject.getValue("domain").jsonArray.single().jsonPrimitive.content)
-        assertEquals("hijack", filterRules[3].jsonObject.getValue("action").jsonPrimitive.content)
-        assertEquals("1,28", filterRules[3].jsonObject.getValue("qType").jsonPrimitive.content)
-        assertEquals("direct", filterRules[4].jsonObject.getValue("action").jsonPrimitive.content)
+        assertEquals("direct", filterRules[3].jsonObject.getValue("action").jsonPrimitive.content)
+        assertEquals("ext:plexus-filter.dat:ADEX", filterRules[3].jsonObject.getValue("domain").jsonArray.single().jsonPrimitive.content)
+        assertEquals("return", filterRules[4].jsonObject.getValue("action").jsonPrimitive.content)
+        assertEquals("ext:plexus-filter.dat:ADWILD", filterRules[4].jsonObject.getValue("domain").jsonArray.single().jsonPrimitive.content)
+        assertEquals("hijack", filterRules[5].jsonObject.getValue("action").jsonPrimitive.content)
+        assertEquals("1,28", filterRules[5].jsonObject.getValue("qType").jsonPrimitive.content)
+        assertEquals("direct", filterRules[6].jsonObject.getValue("action").jsonPrimitive.content)
 
         val rules = root.getValue("routing").jsonObject.getValue("rules").jsonArray
         assertEquals("direct", rules[0].jsonObject.getValue("outboundTag").jsonPrimitive.content)
@@ -508,6 +512,33 @@ class XrayConfigCompilerTest {
         assertEquals("ext:plexus-filter.dat:THREAT", filterRules[0].jsonObject.getValue("domain").jsonArray.single().jsonPrimitive.content)
         assertEquals("hijack", filterRules[1].jsonObject.getValue("action").jsonPrimitive.content)
         assertEquals("direct", filterRules[2].jsonObject.getValue("action").jsonPrimitive.content)
+    }
+
+    @Test
+    fun dnsFilterAdRulesKeepScopedExceptionOrderWhenThreatsAreDisabled() {
+        val endpoint = Endpoint(
+            id = "endpoint", title = "Finland", protocol = TransportProtocol.VlessReality,
+            server = "vpn.example", port = 8443,
+            uuid = "11111111-2222-3333-4444-555555555555", security = "reality", transport = "tcp",
+            sni = "mirror.example", flow = "xtls-rprx-vision", publicKey = "public-key", shortId = "short-id",
+        )
+        val root = Json.parseToJsonElement(
+            XrayConfigCompiler.clientConfig(
+                endpoint,
+                dnsFilter = DnsFilterConfig(enabled = true, blockAdsTrackers = true, blockThreats = false),
+            ),
+        ).jsonObject
+        val filterRules = root.getValue("outbounds").jsonArray[1].jsonObject
+            .getValue("settings").jsonObject.getValue("rules").jsonArray
+
+        assertEquals(5, filterRules.size)
+        assertEquals("ext:plexus-filter.dat:ADTRACK", filterRules[0].jsonObject.getValue("domain").jsonArray.single().jsonPrimitive.content)
+        assertEquals("direct", filterRules[1].jsonObject.getValue("action").jsonPrimitive.content)
+        assertEquals("ext:plexus-filter.dat:ADEX", filterRules[1].jsonObject.getValue("domain").jsonArray.single().jsonPrimitive.content)
+        assertEquals("return", filterRules[2].jsonObject.getValue("action").jsonPrimitive.content)
+        assertEquals("ext:plexus-filter.dat:ADWILD", filterRules[2].jsonObject.getValue("domain").jsonArray.single().jsonPrimitive.content)
+        assertEquals("hijack", filterRules[3].jsonObject.getValue("action").jsonPrimitive.content)
+        assertEquals("direct", filterRules[4].jsonObject.getValue("action").jsonPrimitive.content)
     }
 
     @Test
