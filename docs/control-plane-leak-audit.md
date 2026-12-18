@@ -93,17 +93,24 @@ Positive evidence:
 
 Residual gaps:
 
-- **Network-transition-triggered address-family repair is incomplete.** The
-  interface shape is now part of reuse validation, but there is still no
-  service-owned network callback that forces re-evaluation when cellular-v6
-  becomes wifi-v4 or vice versa. Because IPv4 tunnel verification can remain
-  healthy, the stale-shape blackhole class can persist until unrelated
-  reconnect pressure occurs. Issue #181 is the structural fix.
-- **Forced interface rebuilds are still fail-open windows.** Split-tunnel or
-  night-capture rebuilds explicitly close the old interface before building
-  the replacement, and the retry after an engine-start failure on a reused
-  blackhole does the same. Making this atomic or fail-closed is part of the
-  issue #181 design rather than a safe local tweak.
+- **Network-transition repair is proactive but heuristic.** A service-owned
+  connectivity callback re-evaluates the interface shape after a debounce
+  window and restarts the tunnel when the address-family mirror no longer
+  matches the physical network (fixed in the #181 work). The residual risk is
+  selection accuracy: Android does not expose its network ranking, so the
+  shape mirrors the validated-first, ethernet > wifi > cellular heuristic —
+  a network setup where the system genuinely routes differently can still
+  produce a wrong-shape interface until the next transition. Removing that
+  class entirely would take an active probe of the protected path.
+- **Interface replacement is fail-closed with one fallback exception.** The
+  replacement interface is established before the superseded descriptor
+  closes, so split-tunnel/night-capture/network-transition rebuilds no longer
+  open a direct physical-routing window. The exception is platforms that
+  refuse `establish()` over a live interface: one close-and-retry fallback
+  keeps the rebuild possible there at the cost of the window, and any genuine
+  establish failure of the new shape remains fail-open at the system layer —
+  Android gives the application no way to filter traffic without an
+  interface.
 - **Soft kill switch is not hard lockdown.** If the user revokes VPN consent,
   or if no interface was ever established, Android gives the application no
   way to keep filtering traffic. The UI must keep steering users who need that
@@ -111,8 +118,6 @@ Residual gaps:
 
 ## Follow-up tickets
 
-- #181 — rebuild tun on network IPv6 capability transitions, including
-  fail-closed/atomic rebuild design.
 - #182 — make first-party control-plane routing explicit in inclusion
   contours, including the separate DownloadManager artifact path.
 - #183 — reduce bootstrap DNS visibility without losing censorship resistance.

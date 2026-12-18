@@ -11,7 +11,9 @@ import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.Handler
@@ -57,6 +59,7 @@ import ing.plexus.vpn.core.domain.EndpointRouteClass
 import ing.plexus.vpn.core.domain.SplitTunnelMode
 import ing.plexus.vpn.core.domain.TransportProtocol
 import ing.plexus.vpn.engine.xray.AndroidXrayTransportEngine
+import ing.plexus.vpn.net.UnderlyingNetworkSelection
 import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
 import ing.plexus.vpn.net.BootstrapDnsResolverSelector
 import ing.plexus.vpn.net.DirectRuReachabilityProber
@@ -131,16 +134,17 @@ class PlexusVpnService : VpnService() {
         }
     }
     private val splitTunnelRestartRunnable = Runnable {
-        if (tunnel != null) {
-            forceInterfaceRebuild = true
-            startTunnel()
-        }
+        // No forced close-first rebuild: establishInterface now compares the
+        // full interface shape — including the split-tunnel fingerprint and
+        // the IPv6 mirror — and replaces the interface fail-closed when the
+        // shape drifted, so the restart only pays the rebuild when one is
+        // actually needed.
+        if (tunnel != null) startTunnel()
     }
     private val tunnelLock = Any()
     private var tunnel: ParcelFileDescriptor? = null
     private var vkturnSession: VkturnSession? = null
-    private var interfaceMtu = 0
-    private var interfaceAddress: String? = null
+    private var interfaceShapeKey: String? = null
     private var interfaceIpv6Enabled = false
     private var endpointId: String? = null
     @Volatile private var generation = 0
@@ -152,7 +156,18 @@ class PlexusVpnService : VpnService() {
     private val trafficStatsStore by lazy { ing.plexus.vpn.storage.TrafficStatsStore.getInstance(applicationContext) }
     @Volatile private var trafficMetricsPort = 0
     @Volatile private var trafficSampler: TrafficSampler? = null
-    private var forceInterfaceRebuild = false
+    private val networkShapeEvaluationRunnable = Runnable { evaluateNetworkShapeTransition() }
+    private val networkTransitionCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = scheduleNetworkShapeEvaluation()
+
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) =
+            scheduleNetworkShapeEvaluation()
+
+        override fun onLinkPropertiesChanged(network: Network, linkProperties: android.net.LinkProperties) =
+            scheduleNetworkShapeEvaluation()
+
+        override fun onLost(network: Network) = scheduleNetworkShapeEvaluation()
+    }
     private val debugLogging: Boolean by lazy {
         (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
     }
@@ -177,6 +192,14 @@ class PlexusVpnService : VpnService() {
         splitTunnelSettingsListener = settingsStore.registerSplitTunnelChangeListener(::scheduleSplitTunnelRestart)
         nightSaverSettingsListener = settingsStore.registerNightSaverChangeListener(::scheduleNightSaverSettingsRestart)
         dnsFilterSettingsListener = settingsStore.registerDnsFilterChangeListener(::scheduleSplitTunnelRestart)
+        runCatching {
+            getSystemService(ConnectivityManager::class.java)?.registerNetworkCallback(
+                NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build(),
+                networkTransitionCallback,
+            )
+        }
         ContextCompat.registerReceiver(
             this,
             nightSaverEnvironmentReceiver,
@@ -229,6 +252,8 @@ class PlexusVpnService : VpnService() {
         nightSaverSettingsListener?.let(settingsStore::unregisterPreferenceChangeListener)
         dnsFilterSettingsListener?.let(settingsStore::unregisterPreferenceChangeListener)
         runCatching { unregisterReceiver(nightSaverEnvironmentReceiver) }
+        mainHandler.removeCallbacks(networkShapeEvaluationRunnable)
+        runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(networkTransitionCallback) }
         generation++
         connectJob?.cancel()
         serviceScope.cancel()
@@ -268,10 +293,6 @@ class PlexusVpnService : VpnService() {
             "exempt" to batteryOptimizationExempt(),
         )
         startForeground(NotificationId, notification())
-        if (forceInterfaceRebuild) {
-            forceInterfaceRebuild = false
-            closeTunnel()
-        }
         connectJob?.cancel()
         generation++
         val startGeneration = generation
@@ -1257,6 +1278,29 @@ class PlexusVpnService : VpnService() {
         }.getOrDefault(emptySet())
     }
 
+    /** Physical-network transitions can invalidate the interface shape while
+     *  IPv4 tunnel evidence keeps passing — the 2026-12-17 blackout class.
+     *  Connectivity callbacks are debounced because a cellular<->wifi handover
+     *  flaps several events within seconds, and the evaluation re-samples the
+     *  capability live rather than trusting whichever event arrived last. */
+    private fun scheduleNetworkShapeEvaluation() {
+        if (tunnel == null) return
+        mainHandler.removeCallbacks(networkShapeEvaluationRunnable)
+        mainHandler.postDelayed(networkShapeEvaluationRunnable, NetworkShapeEvaluationDebounceMs)
+    }
+
+    private fun evaluateNetworkShapeTransition() {
+        if (tunnel == null || connectedEndpoint == null) return
+        val candidates = underlyingNetworkCandidates()
+        if (!UnderlyingNetworkSelection.shapeMismatchRebuildRequired(interfaceIpv6Enabled, candidates)) return
+        DiagnosticLog(applicationContext).basic(
+            "network.shape.mismatch",
+            "interfaceIpv6" to interfaceIpv6Enabled,
+            "networkIpv6" to UnderlyingNetworkSelection.ipv6AvailableOnProtectedPath(candidates),
+        )
+        scheduleSplitTunnelRestart()
+    }
+
     private fun scheduleNightSaverSettingsRestart() {
         cachedNightBlockedProcessUids = null
         if (tunnel == null) return
@@ -1357,8 +1401,7 @@ class PlexusVpnService : VpnService() {
     private fun closeInterfaceLocked() {
         runCatching { tunnel?.close() }
         tunnel = null
-        interfaceMtu = 0
-        interfaceAddress = null
+        interfaceShapeKey = null
         interfaceIpv6Enabled = false
     }
 
@@ -1584,16 +1627,16 @@ class PlexusVpnService : VpnService() {
             prefixLength: Int = 32,
         ): ParcelFileDescriptor = synchronized(tunnelLock) {
             // Kill-switch blackhole reuse requires the live descriptor and the
-            // same interface shape. The address-family mirror is part of that
-            // shape: after a cellular-v6 -> wifi-v4 transition a reused ::/0
-            // interface keeps dual-stack applications blackholed even if the
-            // v4 tunnel itself still verifies.
+            // same interface shape. The shape covers everything Builder-established
+            // state depends on: mtu/address, the address-family mirror (a reused
+            // ::/0 interface keeps dual-stack applications blackholed after a
+            // cellular-v6 -> wifi-v4 transition even if the v4 tunnel itself
+            // still verifies) and the split-tunnel/night-capture fingerprint,
+            // because allowed-application filters live on the interface itself.
             val ipv6Available = underlyingHasGlobalIpv6()
-            val reusable = tunnel != null &&
-                interfaceMtu == mtu && interfaceAddress == address &&
-                interfaceIpv6Enabled == ipv6Available
+            val shapeKey = interfaceShapeKey(mtu, address, prefixLength, ipv6Available)
+            val reusable = tunnel != null && interfaceShapeKey == shapeKey
             if (settingsStore.killSwitchEnabled() && reusable) return@synchronized tunnel!!
-            closeInterfaceLocked()
             val builder = Builder()
                 .setSession(text(R.string.app_name))
                 .setMtu(mtu)
@@ -1605,11 +1648,28 @@ class PlexusVpnService : VpnService() {
                 builder.addRoute("::", 0)
             }
             applySplitTunneling(builder)
-            val established = builder.establish() ?: throw IllegalStateException("vpn interface unavailable")
+            // Replacement is fail-closed: the new interface is established
+            // before the superseded descriptor closes, because the system
+            // deactivates the replaced interface as part of establish() itself.
+            // Closing first would turn every forced rebuild — split-tunnel
+            // changes, night capture, network-transition repair — into a direct
+            // physical-routing window for application traffic. If the platform
+            // refuses to establish over a live interface, one close-and-retry
+            // fallback keeps the rebuild possible at the cost of the window.
+            var established = builder.establish()
+            if (established == null && tunnel != null) {
+                DiagnosticLog(applicationContext).basic("tunnel.replace.closefirst")
+                closeInterfaceLocked()
+                established = builder.establish()
+            }
+            if (established == null) throw IllegalStateException("vpn interface unavailable")
+            val superseded = tunnel
             tunnel = established
-            interfaceMtu = mtu
-            interfaceAddress = address
+            interfaceShapeKey = shapeKey
             interfaceIpv6Enabled = ipv6Available
+            if (superseded != null && superseded != established) {
+                runCatching { superseded.close() }
+            }
             val lockdownEnabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 isLockdownEnabled
             } else {
@@ -1619,43 +1679,80 @@ class PlexusVpnService : VpnService() {
             lockdownEnabled?.let(settingsStore::setLastKnownHardLockdown)
             established
         }
+
+        /** Everything the established interface depends on, in one exact
+         *  comparison key — a hash collision here would silently skip a needed
+         *  rebuild. The key is process-local bookkeeping only: package names
+         *  must never reach diagnostics through it. */
+        private fun interfaceShapeKey(
+            mtu: Int,
+            address: String,
+            prefixLength: Int,
+            ipv6Available: Boolean,
+        ): String {
+            val split = when {
+                !settingsStore.splitTunnelAppsEnabled() -> "off"
+                nightSaverController.activeNow() && settingsStore.nightSaverTrafficLimitEnabled() -> "night-capture"
+                settingsStore.splitTunnelAppsMode() == SplitTunnelMode.Exclude ->
+                    "ex:" + settingsStore.splitTunnelExclusions().sorted().joinToString(",")
+                else ->
+                    "in:" + settingsStore.splitTunnelInclusions().sorted().joinToString(",")
+            }
+            return "$mtu|$address/$prefixLength|v6=$ipv6Available|$split"
+        }
     }
 
-    /** True when the underlying physical network that will carry this tunnel's
-     *  protected sockets actually routes global IPv6. The tunnel must mirror
-     *  that capability exactly: advertising fd00::2 plus a ::/0 route on an
+    /** True when the physical network that will carry this tunnel's protected
+     *  sockets actually routes global IPv6. The tunnel must mirror that
+     *  capability exactly: advertising fd00::2 plus a ::/0 route on an
      *  IPv4-only network makes browsers prefer AAAA answers and blackhole
      *  every dual-stack bypassed destination inside xray's freedom dial,
      *  because Chromium treats the VPN interface itself as IPv6-capable and
-     *  never falls back to IPv4 in time. Wi-Fi is preferred over cellular to
-     *  match Android's default-network ordering. */
+     *  never falls back to IPv4 in time. Network selection mimics the system's
+     *  default-route ordering — validated networks first, then ethernet >
+     *  wifi > cellular — see [UnderlyingNetworkSelection]. */
     /** Best-effort battery-exemption probe for diagnostics. A null answer means
      *  the platform would not say, which is itself worth recording. */
     private fun batteryOptimizationExempt(): Boolean? = runCatching {
         getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName)
     }.getOrNull()
 
-    private fun underlyingHasGlobalIpv6(): Boolean {
-        val manager = getSystemService(ConnectivityManager::class.java) ?: return false
-        val candidates = manager.allNetworks.mapNotNull { network ->
+    private fun underlyingHasGlobalIpv6(): Boolean =
+        UnderlyingNetworkSelection.ipv6AvailableOnProtectedPath(underlyingNetworkCandidates())
+
+    /** Physical internet-capable networks as selection candidates. Validated
+     *  state feeds the ordering because the system strongly prefers validated
+     *  networks for its default route — a captive or internet-less Wi-Fi must
+     *  not decide the tunnel shape while cellular actually carries the
+     *  protected sockets. */
+    private fun underlyingNetworkCandidates(): List<UnderlyingNetworkSelection.Candidate> {
+        val manager = getSystemService(ConnectivityManager::class.java) ?: return emptyList()
+        return manager.allNetworks.mapNotNull { network ->
             val capabilities = manager.getNetworkCapabilities(network) ?: return@mapNotNull null
             if (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return@mapNotNull null
             if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return@mapNotNull null
-            val preference = when {
-                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 0
-                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> 1
-                else -> 2
+            val transport = when {
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ->
+                    UnderlyingNetworkSelection.Transport.Ethernet
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ->
+                    UnderlyingNetworkSelection.Transport.Wifi
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ->
+                    UnderlyingNetworkSelection.Transport.Cellular
+                else -> UnderlyingNetworkSelection.Transport.Other
             }
-            preference to manager.getLinkProperties(network)
-        }
-        val best = candidates.minByOrNull { it.first }?.second ?: return false
-        return best.linkAddresses.any { linkAddress ->
-            val address = linkAddress.address
-            address is java.net.Inet6Address &&
-                !address.isLinkLocalAddress &&
-                !address.isLoopbackAddress &&
-                !address.isMulticastAddress &&
-                (address.address[0].toInt() and 0xE0) == 0x20
+            val hasGlobalIpv6 = manager.getLinkProperties(network)?.linkAddresses?.any { linkAddress ->
+                val address = linkAddress.address
+                address is java.net.Inet6Address &&
+                    !address.isLinkLocalAddress &&
+                    !address.isLoopbackAddress &&
+                    !address.isMulticastAddress &&
+                    (address.address[0].toInt() and 0xE0) == 0x20
+            } == true
+            UnderlyingNetworkSelection.Candidate(
+                validated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                transport = transport,
+                hasGlobalIpv6 = hasGlobalIpv6,
+            )
         }
     }
 
@@ -1762,6 +1859,7 @@ class PlexusVpnService : VpnService() {
         private const val PostConnectFlushDelayMs = 8_000L
         private const val MonitorAvailabilityFlushIntervalMs = 20 * 60 * 1000L
         private const val MonitorIntervalMs = 15_000L
+        private const val NetworkShapeEvaluationDebounceMs = 3_000L
         private const val MonitorSteadyIntervalMs = 60_000L
         private const val NightMonitorIntervalMs = 120_000L
         private const val NightMonitorSteadyIntervalMs = 300_000L

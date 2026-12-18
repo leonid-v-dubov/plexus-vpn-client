@@ -150,11 +150,22 @@ do not erode those boundaries inside this repository.
   closing it would turn a reconnect/failure window into direct application
   traffic. Fail-open behavior without the setting is unchanged, and explicit
   user stop/revoke still closes the interface because that is user intent.
-- Blackhole reuse requires the same interface shape, including the IPv6 mirror
-  bit. Never reuse a stale `::/0` interface after the underlying network lost
-  global IPv6 merely because mtu/address match. Proactive network-transition
-  repair and atomic/fail-closed forced rebuilds remain structural follow-up
-  issue #181.
+- Interface reuse requires the full shape key: mtu/address, the IPv6 mirror
+  bit and the split-tunnel/night-capture fingerprint. Never reuse a stale
+  `::/0` interface after the underlying network lost global IPv6 merely
+  because mtu/address match, and never close the old interface before its
+  replacement is established - `establish()` over a live interface
+  deactivates the superseded one atomically, so close-first ordering only
+  opens a direct-routing window (one close-and-retry fallback exists for
+  platforms that refuse the atomic replace).
+- A service-owned debounced connectivity callback repairs address-family
+  shape drift proactively: when the mirrored network's IPv6 capability stops
+  matching the live interface, the tunnel restarts through the normal
+  debounced restart machinery (`network.shape.mismatch` in diagnostics).
+  Network selection is the validated-first ethernet > wifi > cellular
+  heuristic in `net/UnderlyingNetworkSelection.kt` - if a dogfood ever shows
+  the system routing differently than the heuristic assumes, that file is
+  the place to fix it.
 
 ## Transport failover
 
