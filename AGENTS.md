@@ -540,12 +540,27 @@ do not erode those boundaries inside this repository.
 
 - Only the `full` flavor may self-update. It polls `/downloads/latest.json` on
   the DNS-only machine hosts (`api.plexus.ing`, then `ru.api.plexus.ing`),
-  validates the strict manifest schema, downloads the exact ABI artifact with
-  Android `DownloadManager`, verifies byte size plus SHA-256 and only then
-  opens the system installer through the full-only `FileProvider`. A running
-  download with no byte progress for two minutes (five minutes while queued or
-  paused) is cancelled, its partial artifact discarded and the user returned to
-  the retryable failure state instead of an indefinite progress spinner.
+  validates the strict manifest schema and downloads the exact ABI artifact in
+  the full-only foreground update-download service. Artifact transport is
+  bounded parallel HTTP/1.1 byte ranges (four chunks for normal APK sizes):
+  HTTP/1.1 is deliberate so parallel requests cannot collapse onto one
+  HTTP/2 TCP congestion window. The user-initiated transfer holds a bounded
+  partial wake lock while active: a foreground service protects process lifetime
+  but does not by itself keep the CPU running with the screen off. Chunks are
+  resumable, are assembled atomically, and the installed candidate is accepted
+  only after exact byte size plus SHA-256 verification and staging into
+  app-private storage. While the tunnel
+  is verified `Connected`/`Degraded`, artifact download prefers the direct edge
+  host `api.plexus.ing` even when the manifest winner was `ru.api.plexus.ing`;
+  the other first-party mirror remains the retry fallback. Outside a verified
+  tunnel the manifest winner is tried first. A running download with no byte
+  progress for two minutes (five minutes before the transfer has started) is
+  cancelled, its partial artifact discarded and the user returned to the
+  retryable failure state instead of an indefinite progress spinner.
+  Pre-parallel-update platform `DownloadManager` rows are migration input only:
+  a completed legacy artifact may still be verified, while unrecoverable rows
+  are cancelled/discarded; new artifact downloads must not be delegated to that
+  separate system process.
 - The `play` flavor must never gain the update check, `REQUEST_INSTALL_PACKAGES`
   or the update provider; store distribution owns updates there.
 - Update discoveries are shared state, not tied to the path that fetched the

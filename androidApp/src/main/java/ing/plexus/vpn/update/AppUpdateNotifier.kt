@@ -20,6 +20,22 @@ enum class UpdateNotifyOutcome(val wireValue: String) {
     Timeout("timeout"),
 }
 
+internal const val AppUpdateNotificationChannelId = "app-updates"
+
+internal fun ensureAppUpdateNotificationChannel(context: Context): NotificationManager? {
+    val manager = context.getSystemService(NotificationManager::class.java) ?: return null
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        manager.createNotificationChannel(
+            NotificationChannel(
+                AppUpdateNotificationChannelId,
+                context.getString(R.string.update_notification_channel_name),
+                NotificationManager.IMPORTANCE_LOW,
+            ),
+        )
+    }
+    return manager
+}
+
 /** The in-app update card only reaches users who actually open the app. Any
  * discovered update is therefore persisted by the controller, and the service
  * loop posts exactly one system notification per version without needing a
@@ -188,19 +204,10 @@ class AppUpdateNotifier(private val context: Context) {
     }
 
     private fun postNotification(version: String): NotificationPostResult {
-        val manager = context.getSystemService(NotificationManager::class.java)
+        val manager = ensureAppUpdateNotificationChannel(context)
             ?: return NotificationPostResult(posted = false, notificationsEnabled = false)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            manager.createNotificationChannel(
-                NotificationChannel(
-                    ChannelId,
-                    context.getString(R.string.update_notification_channel_name),
-                    NotificationManager.IMPORTANCE_LOW,
-                ),
-            )
-        }
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(context, ChannelId)
+            Notification.Builder(context, AppUpdateNotificationChannelId)
         } else {
             Notification.Builder(context)
         }
@@ -228,7 +235,6 @@ class AppUpdateNotifier(private val context: Context) {
         private const val PreferencesName = "app_update"
         private const val KeyNotifiedVersionCode = "notified_version_code"
         private const val NotificationId = 43
-        private const val ChannelId = "app-updates"
         private const val UpdateCheckOverallTimeoutMs = 40_000L
         private val NotificationLock = Any()
         private val VersionPattern = Regex("[0-9A-Za-z.+-]{1,40}")

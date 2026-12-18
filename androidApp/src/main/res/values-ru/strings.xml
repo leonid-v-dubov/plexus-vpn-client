@@ -310,6 +310,9 @@
     <string name="update_notification_channel_name">Обновления приложения</string>
     <string name="update_notification_title">Доступна версия Plexus VPN %1$s</string>
     <string name="update_notification_text">Новая версия готова. Нажмите, чтобы открыть приложение и установить.</string>
+    <string name="update_download_notification_title">Скачиваем Plexus VPN %1$s</string>
+    <string name="update_download_notification_title_generic">Скачиваем Plexus VPN</string>
+    <string name="update_download_notification_text">Обновление продолжает скачиваться в фоне.</string>
     <string name="update_available_body">Готова новая сборка Plexus VPN. APK скачивается с сервера обновлений Plexus и проверяется перед установкой.</string>
     <string name="update_download">Скачать</string>
     <string name="update_downloading">Скачиваем обновление…</string>

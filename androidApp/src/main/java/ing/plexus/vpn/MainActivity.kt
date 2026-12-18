@@ -100,6 +100,7 @@ import ing.plexus.vpn.storage.EncryptedSubscriptionStore
 import ing.plexus.vpn.vkturn.VkturnRuntime
 import ing.plexus.vpn.storage.JsonlEndpointHealthStore
 import ing.plexus.vpn.update.AppUpdateController
+import ing.plexus.vpn.update.AppUpdateDownloadServiceLauncher
 import ing.plexus.vpn.update.UpdateCheckSource
 import ing.plexus.vpn.ui.AppUpdateStage
 import ing.plexus.vpn.ui.AppUpdateStrings
@@ -3067,13 +3068,11 @@ class MainActivity : ComponentActivity() {
             val stored = withContext(Dispatchers.IO) { updateController.storedDownload() }
             if (stored != null && stored.versionCode > BuildConfig.VERSION_CODE) {
                 currentAppUpdate = updateFromStored(stored)
+                ensureUpdateDownloadService(stored)
                 observeStoredUpdate(stored)
             } else {
                 if (stored != null) {
-                    withContext(Dispatchers.IO) {
-                        updateController.cancelDownload(stored.downloadId)
-                        updateController.clearStoredDownload()
-                    }
+                    withContext(Dispatchers.IO) { updateController.clearStoredDownload() }
                 }
                 checkForAppUpdate()
             }
@@ -3182,8 +3181,19 @@ class MainActivity : ComponentActivity() {
             val stored = withContext(Dispatchers.IO) { updateController.storedDownload() }
             if (stored != null && stored.versionCode > BuildConfig.VERSION_CODE) {
                 if (currentAppUpdate == null) currentAppUpdate = updateFromStored(stored)
+                ensureUpdateDownloadService(stored)
                 observeStoredUpdate(stored)
             }
+        }
+    }
+
+    private fun ensureUpdateDownloadService(stored: AppUpdateController.StoredDownload) {
+        when (stored.state) {
+            AppUpdateController.DownloadStatus.Pending,
+            AppUpdateController.DownloadStatus.Running,
+            AppUpdateController.DownloadStatus.Paused,
+            -> AppUpdateDownloadServiceLauncher.start(applicationContext, stored.downloadToken)
+            else -> Unit
         }
     }
 
@@ -3192,7 +3202,7 @@ class MainActivity : ComponentActivity() {
         appUpdatePollJob = scope.launch {
             val stallDetector = ProgressStallDetector()
             while (isActive) {
-                val download = withContext(Dispatchers.IO) { updateController.queryDownload(stored.downloadId) }
+                val download = withContext(Dispatchers.IO) { updateController.queryDownload(stored) }
                 when (download.status) {
                     AppUpdateController.DownloadStatus.Pending,
                     AppUpdateController.DownloadStatus.Running,
@@ -3232,12 +3242,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private suspend fun failStalledUpdateDownload(stored: AppUpdateController.StoredDownload) {
-        withContext(Dispatchers.IO) {
-            updateController.cancelDownload(stored.downloadId)
-            updateController.targetFile(stored.fileName)?.delete()
-            updateController.clearStoredDownload()
+    private suspend fun cancelAndClearUpdateDownload() {
+        val downloadToken = withContext(Dispatchers.IO) { updateController.storedDownload()?.downloadToken }
+        val cancelDelivered = AppUpdateDownloadServiceLauncher.cancel(applicationContext, downloadToken)
+        if (!cancelDelivered) {
+            withContext(Dispatchers.IO) { updateController.clearStoredDownload() }
+            return
         }
+        repeat(UpdateDownloadCancelWaitRounds) {
+            val cleared = withContext(Dispatchers.IO) { updateController.storedDownload() == null }
+            if (cleared) return
+            delay(UpdateDownloadCancelPollMs)
+        }
+        withContext(Dispatchers.IO) { updateController.clearStoredDownload() }
+    }
+
+    private suspend fun failStalledUpdateDownload(stored: AppUpdateController.StoredDownload) {
+        cancelAndClearUpdateDownload()
         showUpdateFailure(stored)
     }
 
@@ -3261,7 +3282,7 @@ class MainActivity : ComponentActivity() {
             )
         } else {
             withContext(Dispatchers.IO) {
-                updateController.targetFile(stored.fileName)?.delete()
+                updateController.deleteDownloadFiles(stored)
             }
             showUpdateFailure(stored)
         }
@@ -3295,16 +3316,25 @@ class MainActivity : ComponentActivity() {
             totalBytes = update.artifact.sizeBytes,
             progressText = updateProgressText(0, update.artifact.sizeBytes),
         )
+        val artifactTunnelPhase = TunnelStateBus.lastSnapshot?.phase ?: snapshot.phase
+        val preferTunnelLocalArtifactHost = artifactTunnelPhase == ConnectionPhase.Connected ||
+            artifactTunnelPhase == ConnectionPhase.Degraded
         scope.launch {
             val stored = runCatching {
                 withContext(Dispatchers.IO) {
-                    updateController.storedDownload()?.let { updateController.cancelDownload(it.downloadId) }
-                    updateController.clearStoredDownload()
-                    updateController.startDownload(update)
-                    updateController.storedDownload()
+                    updateController.prepareDownload(
+                        update = update,
+                        preferTunnelLocalArtifactHost = preferTunnelLocalArtifactHost,
+                        diagnosticLog = diagnosticLog,
+                    )
                 }
             }.getOrNull()
-            if (stored == null) {
+            val serviceStarted = stored != null &&
+                AppUpdateDownloadServiceLauncher.start(applicationContext, stored.downloadToken)
+            if (stored == null || !serviceStarted) {
+                if (stored != null) {
+                    withContext(Dispatchers.IO) { updateController.clearStoredDownload() }
+                }
                 appUpdateState = AppUpdateUiState(
                     version = update.version,
                     stage = AppUpdateStage.Failed,
@@ -3320,13 +3350,14 @@ class MainActivity : ComponentActivity() {
         val state = appUpdateState ?: return
         if (state.stage != AppUpdateStage.Downloading) return
         appUpdatePollJob?.cancel()
-        updateController.storedDownload()?.let { updateController.cancelDownload(it.downloadId) }
-        updateController.clearStoredDownload()
-        appUpdateState = state.copy(
-            stage = AppUpdateStage.Available,
-            downloadedBytes = 0,
-            progressText = null,
-        )
+        scope.launch {
+            cancelAndClearUpdateDownload()
+            appUpdateState = state.copy(
+                stage = AppUpdateStage.Available,
+                downloadedBytes = 0,
+                progressText = null,
+            )
+        }
     }
 
     private fun installAppUpdate() {
@@ -3958,6 +3989,8 @@ class MainActivity : ComponentActivity() {
         private const val ProviderBaselineMaxAgeMs = 3L * 60 * 60 * 1000
         private const val RunningUpdateStallThresholdMs = 2L * 60 * 1000
         private const val QueuedUpdateStallThresholdMs = 5L * 60 * 1000
+        private const val UpdateDownloadCancelWaitRounds = 60
+        private const val UpdateDownloadCancelPollMs = 100L
         private const val FeedbackMaxUserChars = 3500
         private const val FeedbackMaxScreenshots = 5
         private const val FeedbackMaxScreenshotBytes = 8L * 1024 * 1024
