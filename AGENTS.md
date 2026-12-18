@@ -609,7 +609,11 @@ do not erode those boundaries inside this repository.
 - Direct Internet baseline probes run only to classify failures, use credential-free
   HTTPS outside the tunnel against compile-time mass-market references, and are
   asynchronous so they can never delay failover. Only their coarse outcome leaves
-  the device; target hostnames do not.
+  the device; target hostnames do not. A connect failure enters the queue as
+  `unknown` until classification completes; uploads wait briefly for in-flight
+  classifications and keep still-pending rows queued, because legacy null would
+  otherwise count as positive VPN evidence and a dead upstream could be misreported
+  as a VPN failure.
 - Any change to what leaves the device here must update the toggle copy, the privacy
   policy (mind `vpn/legal-privacy-policy.html`), the Play data-safety form and the
   vault page `vpn-availability-reporting` in the same session.

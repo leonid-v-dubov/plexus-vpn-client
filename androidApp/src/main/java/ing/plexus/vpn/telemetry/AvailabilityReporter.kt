@@ -12,13 +12,16 @@ import ing.plexus.vpn.net.InternetBaselineState
 import ing.plexus.vpn.settings.VpnSettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Opt-in availability reporting brain. Recording is a no-op unless the user
@@ -35,8 +38,8 @@ class AvailabilityReporter(
     private val settingsStore: VpnSettingsStore,
     private val networkIdentityProvider: AndroidNetworkIdentityProvider,
     /** Blocking direct-baseline probe, always invoked on Dispatchers.IO by the
-     *  reporter. Null merely leaves baseline fields absent for non-service
-     *  owners such as settings screens. */
+     *  reporter. Flush-only owners such as settings screens may pass null;
+     *  service-owned failure measurements then remain conservatively unknown. */
     private val baselineProbe: (() -> InternetBaselineState)? = null,
     private val classificationScope: CoroutineScope? = null,
     private val nowMs: () -> Long = System::currentTimeMillis,
@@ -59,6 +62,7 @@ class AvailabilityReporter(
     }
     private val flushMutex = Mutex()
     private val baselineMutex = Mutex()
+    private val pendingConnectBaselines = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var baselineCache: BaselineCache? = null
     @Volatile private var lastFailureAtMs = 0L
 
@@ -105,28 +109,39 @@ class AvailabilityReporter(
         }
         val wireNetwork = facts.toWire()
         val route = endpoint.availabilityRoute()
+        val baseline = cachedBaselineState()
         if (success) {
             usageTracker.connectSucceeded(route, wireNetwork)
-        } else {
+        } else if (!baselineBlocksVpnEvidence(baseline)) {
             usageTracker.connectFailed(continuesConnecting, route, wireNetwork)
         }
-        val baseline = cachedBaselineState()
         val eventId = UUID.randomUUID().toString()
-        queue.append(
-            AvailabilityEvent(
-                id = eventId,
-                kind = AvailabilityEvent.KindConnect,
-                measuredAt = measurementMinute(),
-                network = wireNetwork,
-                route = route,
-                connect = AvailabilityConnect(
-                    success = success,
-                    failureClass = if (success) null else failureClass?.name,
-                    latencyMs = latencyMs?.coerceIn(0, 120_000),
-                    internetState = if (success) null else baseline?.wireValue(),
+        val trackBaseline = !success && classificationScope != null && baselineProbe != null
+        if (trackBaseline) pendingConnectBaselines.add(eventId)
+        try {
+            queue.append(
+                AvailabilityEvent(
+                    id = eventId,
+                    kind = AvailabilityEvent.KindConnect,
+                    measuredAt = measurementMinute(),
+                    network = wireNetwork,
+                    route = route,
+                    connect = AvailabilityConnect(
+                        success = success,
+                        failureClass = if (success) null else failureClass?.name,
+                        latencyMs = latencyMs?.coerceIn(0, 120_000),
+                        // Unknown is the safe initial state, not a missing value:
+                        // legacy null means positive VPN evidence for v1
+                        // compatibility, while a v2 failure whose baseline probe
+                        // has not finished must not accuse the VPN yet.
+                        internetState = if (success) null else (baseline ?: InternetBaselineState.Unknown).wireValue(),
+                    ),
                 ),
-            ),
-        )
+            )
+        } catch (error: Throwable) {
+            if (trackBaseline) pendingConnectBaselines.remove(eventId)
+            throw error
+        }
         if (!success) scheduleConnectBaseline(eventId)
     }
 
@@ -177,11 +192,16 @@ class AvailabilityReporter(
     private fun scheduleConnectBaseline(eventId: String) {
         val scope = classificationScope ?: return
         if (baselineProbe == null) return
-        scope.launch {
-            val state = baselineState()
-            queue.updateConnectInternetState(eventId, state.wireValue())
-            applyBaselineToUsageClock(state)
+        val job = scope.launch {
+            try {
+                val state = baselineState()
+                queue.updateConnectInternetState(eventId, state.wireValue())
+                applyBaselineToUsageClock(state)
+            } finally {
+                pendingConnectBaselines.remove(eventId)
+            }
         }
+        if (!job.isActive) pendingConnectBaselines.remove(eventId)
     }
 
     private fun schedulePassiveBaseline(template: AvailabilityEvent) {
@@ -220,9 +240,11 @@ class AvailabilityReporter(
         cachedBaseline(networkKey, now)?.let { return it }
         return baselineMutex.withLock {
             cachedBaseline(networkKey, nowMs())?.let { return@withLock it }
-            val state = withContext(Dispatchers.IO) {
-                runCatching { probe() }.getOrDefault(InternetBaselineState.Unknown)
-            }
+            val state = withTimeoutOrNull(BaselineProbeHardTimeoutMs) {
+                withContext(Dispatchers.IO) {
+                    runCatching { probe() }.getOrDefault(InternetBaselineState.Unknown)
+                }
+            } ?: InternetBaselineState.Unknown
             baselineCache = BaselineCache(networkKey, state, nowMs())
             state
         }
@@ -269,7 +291,8 @@ class AvailabilityReporter(
         try {
             val now = System.currentTimeMillis()
             if (now - lastFailureAtMs < FailureBackoffMs) return@withContext false
-            val pending = queue.pending()
+            awaitConnectBaselineClassifications()
+            val pending = queue.pending().filterNot { pendingConnectBaselines.contains(it.id) }
             if (pending.isEmpty()) return@withContext false
             val authClient = VpnAuthClient(EncryptedAuthStore(appContext))
             if (!authClient.signedIn) return@withContext false
@@ -315,6 +338,18 @@ class AvailabilityReporter(
         }
     }
 
+    /** Connect failures are the one place where late classification cannot be
+     *  represented as a later additive row: the immutable event id is the only
+     *  carrier of its baseline state. Give the asynchronous probe a bounded
+     *  grace period and keep still-pending rows queued rather than publishing
+     *  a conservative unknown prematurely. */
+    private suspend fun awaitConnectBaselineClassifications() {
+        val deadline = System.currentTimeMillis() + BaselinePublishGraceMs
+        while (pendingConnectBaselines.isNotEmpty() && System.currentTimeMillis() < deadline) {
+            delay(200)
+        }
+    }
+
     private fun AndroidNetworkIdentityProvider.NetworkFacts.toWire(): AvailabilityNetwork =
         AvailabilityNetwork(type = type, country = country, operatorMccMnc = operatorMccMnc, roaming = roaming)
 
@@ -336,5 +371,7 @@ class AvailabilityReporter(
         private const val FailureBackoffMs = 90_000L
         private const val UnauthorizedExtraBackoffMs = 30 * 60 * 1000L
         private const val BaselineCacheMs = 2 * 60 * 1000L
+        private const val BaselineProbeHardTimeoutMs = 15_000L
+        private const val BaselinePublishGraceMs = 16_000L
     }
 }
