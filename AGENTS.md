@@ -544,9 +544,12 @@ do not erode those boundaries inside this repository.
   the full-only foreground update-download service. Artifact transport is
   bounded parallel HTTP/1.1 byte ranges (four chunks for normal APK sizes):
   HTTP/1.1 is deliberate so parallel requests cannot collapse onto one
-  HTTP/2 TCP congestion window. Chunks are resumable, are assembled atomically,
-  and the installed candidate is accepted only after exact byte size plus
-  SHA-256 verification and staging into app-private storage. While the tunnel
+  HTTP/2 TCP congestion window. The user-initiated transfer holds a bounded
+  partial wake lock while active: a foreground service protects process lifetime
+  but does not by itself keep the CPU running with the screen off. Chunks are
+  resumable, are assembled atomically, and the installed candidate is accepted
+  only after exact byte size plus SHA-256 verification and staging into
+  app-private storage. While the tunnel
   is verified `Connected`/`Degraded`, artifact download prefers the direct edge
   host `api.plexus.ing` even when the manifest winner was `ru.api.plexus.ing`;
   the other first-party mirror remains the retry fallback. Outside a verified

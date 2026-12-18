@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import ing.plexus.vpn.R
 import ing.plexus.vpn.diagnostics.DiagnosticLog
@@ -24,8 +25,10 @@ import kotlinx.coroutines.withContext
 
 /** Foreground transport for user-initiated APK downloads. Keeping the transfer
  * inside the app process preserves bounded parallel ranges and lets cancellation
- * clean up partial chunks deterministically; the foreground notification keeps
- * large universal downloads alive after the user leaves the activity. */
+ * clean up partial chunks deterministically. The foreground notification keeps
+ * the process alive after the user leaves the activity, while the bounded
+ * partial wake lock keeps the CPU running for this user-initiated transfer
+ * after the screen turns off. */
 class AppUpdateDownloadService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var controller: AppUpdateController
@@ -34,6 +37,7 @@ class AppUpdateDownloadService : Service() {
     private var notificationJob: Job? = null
     private var activeDownloadToken: String? = null
     private var pendingRestartToken: String? = null
+    private var downloadWakeLock: PowerManager.WakeLock? = null
     private var cancelRequested = false
 
     override fun onCreate() {
@@ -60,6 +64,7 @@ class AppUpdateDownloadService : Service() {
     override fun onDestroy() {
         notificationJob?.cancel()
         if (!cancelRequested) downloadJob?.cancel()
+        releaseDownloadWakeLock()
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -90,13 +95,16 @@ class AppUpdateDownloadService : Service() {
         }
         startForegroundWithType(buildProgressNotification(stored, 0L))
         controller.noteDownloadStarted(stored.downloadToken)
+        acquireDownloadWakeLock()
         val startedAtElapsedMs = SystemClock.elapsedRealtime()
+        val resumedBytes = controller.queryDownload(stored).downloadedBytes
         diagnosticLog.basic(
             "update.download.start",
             "version" to stored.version,
             "artifactHost" to artifactHostLabel(stored.downloadBaseUrl),
             "sizeBytes" to stored.sizeBytes,
             "chunks" to UpdateDownloadChunks.ranges(stored.sizeBytes).size,
+            "resumeBytes" to resumedBytes,
         )
         notificationJob = serviceScope.launch {
             while (isActive) {
@@ -119,14 +127,18 @@ class AppUpdateDownloadService : Service() {
                     ?: throw IOException("update artifact assembly failed")
                 controller.noteDownloadSucceeded(stored.downloadToken)
                 val durationMs = (SystemClock.elapsedRealtime() - startedAtElapsedMs).coerceAtLeast(1L)
-                diagnosticLog.basic(
-                    "update.download.finish",
+                val transferredBytes = (artifact.length() - resumedBytes).coerceAtLeast(0L)
+                val finishFields = mutableListOf<Pair<String, Any?>>(
                     "outcome" to "success",
                     "artifactHost" to artifactHostLabel(stored.downloadBaseUrl),
                     "sizeBytes" to artifact.length(),
+                    "transferredBytes" to transferredBytes,
                     "durationMs" to durationMs,
-                    "averageKbps" to (artifact.length() * 8L / durationMs),
                 )
+                if (transferredBytes > 0L) {
+                    finishFields += "averageKbps" to (transferredBytes * 8L / durationMs)
+                }
+                diagnosticLog.basic("update.download.finish", *finishFields.toTypedArray())
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -149,6 +161,7 @@ class AppUpdateDownloadService : Service() {
                 cancelRequested = false
                 activeDownloadToken = null
                 downloadJob = null
+                releaseDownloadWakeLock()
                 val restartToken = pendingRestartToken
                 pendingRestartToken = null
                 if (restartToken != null && restartToken != finishedToken) {
@@ -228,6 +241,27 @@ class AppUpdateDownloadService : Service() {
             .build()
     }
 
+    private fun acquireDownloadWakeLock() {
+        if (downloadWakeLock?.isHeld == true) return
+        val powerManager = getSystemService(PowerManager::class.java) ?: return
+        downloadWakeLock = runCatching {
+            powerManager.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                WakeLockTag,
+            ).apply {
+                setReferenceCounted(false)
+                acquire(WakeLockTimeoutMs)
+            }
+        }.getOrNull()
+    }
+
+    private fun releaseDownloadWakeLock() {
+        runCatching {
+            downloadWakeLock?.takeIf { it.isHeld }?.release()
+        }
+        downloadWakeLock = null
+    }
+
     private fun startForegroundWithType(notification: Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
@@ -253,6 +287,8 @@ class AppUpdateDownloadService : Service() {
         private const val DownloadNotificationId = 44
         private const val ProgressNotificationIntervalMs = 1_000L
         private const val ProgressUnits = 1_000
+        private const val WakeLockTimeoutMs = 30L * 60 * 1000
+        private const val WakeLockTag = "plexus:update-download"
         private val TerminalStates = setOf(
             AppUpdateController.DownloadStatus.Successful,
             AppUpdateController.DownloadStatus.Failed,

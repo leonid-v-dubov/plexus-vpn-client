@@ -98,8 +98,10 @@ update-download service so large artifacts can continue after the activity is
 closed. The service fetches disjoint HTTP byte ranges in parallel (normally
 four chunks), using HTTP/1.1 deliberately so the streams cannot be multiplexed
 back onto one TCP congestion window, writes resumable chunk files under the
-app-specific external download directory and assembles them atomically. While
-a verified tunnel is connected or degraded it prefers the direct `api` edge
+app-specific external download directory and assembles them atomically. The
+user-initiated transfer also holds a bounded partial wake lock because a
+foreground service alone does not keep the CPU running with the screen off.
+While a verified tunnel is connected or degraded it prefers the direct `api` edge
 host for artifact bytes even if the mirror won the manifest hedge; outside a
 verified tunnel the manifest winner is tried first, with the other first-party
 host as the retry fallback. After assembly the client checks exact byte size
