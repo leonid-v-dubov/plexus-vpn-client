@@ -167,6 +167,30 @@ class TransportFailoverPolicyTest {
     }
 
     @Test
+    fun xhttpRealityIsAPrimaryTransportRatherThanTheCloudflareReserve() {
+        val xhttpReality = endpoint(
+            "direct-xhttp",
+            "Finland",
+            TransportProtocol.VlessXhttp,
+            EndpointRouteClass.Direct,
+            security = "reality",
+            transport = "xhttp",
+        )
+        val cloudflare = endpoint(
+            "reserve",
+            "Finland",
+            TransportProtocol.VlessXhttp,
+            EndpointRouteClass.XhttpFallback,
+            security = "tls",
+            transport = "xhttp",
+        )
+
+        assertFalse(TransportFailoverPolicy.isReserveTransport(xhttpReality))
+        assertTrue(TransportFailoverPolicy.isPrimaryTransport(xhttpReality))
+        assertTrue(TransportFailoverPolicy.isReserveTransport(cloudflare))
+    }
+
+    @Test
     fun automaticEuropeanExitUsesTheFastestMeasuredNonRussianRow() {
         val finland = endpoint("finland", "Finland", TransportProtocol.VlessReality)
         val sweden = endpoint("sweden", "Sweden", TransportProtocol.VlessReality)
@@ -200,6 +224,8 @@ class TransportFailoverPolicyTest {
         title: String,
         protocol: TransportProtocol,
         routeClass: EndpointRouteClass = EndpointRouteClass.Unknown,
+        security: String = "",
+        transport: String = "",
     ) = Endpoint(
         id = id,
         title = title,
@@ -207,6 +233,8 @@ class TransportFailoverPolicyTest {
         server = "vpn.example",
         port = 443,
         uuid = "11111111-2222-3333-4444-555555555555",
+        security = security,
+        transport = transport,
         routeClass = routeClass,
     )
 }

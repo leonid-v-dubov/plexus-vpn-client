@@ -99,6 +99,85 @@ class XrayConfigCompilerTest {
         assertEquals("/secret/", xhttp.getValue("path").jsonPrimitive.content)
         assertEquals("cdn.example", xhttp.getValue("host").jsonPrimitive.content)
     }
+
+    @Test
+    fun compilesXhttpRealityEndpointWithRealitySettings() {
+        val endpoint = Endpoint(
+            id = "endpoint",
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+            server = "edge.example",
+            port = 443,
+            uuid = "11111111-2222-3333-4444-555555555555",
+            security = "reality",
+            transport = "xhttp",
+            sni = "cover.example",
+            publicKey = "public-key",
+            shortId = "short-id",
+            spiderX = "/assets/spider",
+            fingerprint = "firefox",
+            path = "/assets/api/v2/",
+        )
+
+        val root = Json.parseToJsonElement(XrayConfigCompiler.clientConfig(endpoint)).jsonObject
+        val proxy = root.getValue("outbounds").jsonArray.first().jsonObject
+        val user = proxy.getValue("settings").jsonObject
+            .getValue("vnext").jsonArray.first().jsonObject
+            .getValue("users").jsonArray.first().jsonObject
+        assertFalse(user.containsKey("flow"), "xtls-rprx-vision does not apply to xhttp")
+        assertFalse(proxy.containsKey("mux"), "xhttp must not enable mux.cool")
+        val stream = proxy.getValue("streamSettings").jsonObject
+        assertEquals("xhttp", stream.getValue("network").jsonPrimitive.content)
+        assertEquals("reality", stream.getValue("security").jsonPrimitive.content)
+        assertFalse(stream.containsKey("tlsSettings"))
+        val reality = stream.getValue("realitySettings").jsonObject
+        assertEquals("cover.example", reality.getValue("serverName").jsonPrimitive.content)
+        assertEquals("firefox", reality.getValue("fingerprint").jsonPrimitive.content)
+        assertEquals("public-key", reality.getValue("publicKey").jsonPrimitive.content)
+        assertEquals("short-id", reality.getValue("shortId").jsonPrimitive.content)
+        assertEquals("/assets/spider", reality.getValue("spiderX").jsonPrimitive.content)
+        val xhttp = stream.getValue("xhttpSettings").jsonObject
+        assertEquals("/assets/api/v2/", xhttp.getValue("path").jsonPrimitive.content)
+        assertFalse(xhttp.containsKey("host"), "direct xhttp-reality should rely on serverName fallback")
+    }
+
+    @Test
+    fun fingerprintFromEndpointReachesEveryTransportSecurityBranch() {
+        fun endpoint(protocol: TransportProtocol, security: String, transport: String) = Endpoint(
+            id = "endpoint-$transport-$security",
+            title = "Finland",
+            protocol = protocol,
+            server = "edge.example",
+            port = 443,
+            uuid = "11111111-2222-3333-4444-555555555555",
+            security = security,
+            transport = transport,
+            sni = "cover.example",
+            publicKey = "public-key",
+            shortId = "short-id",
+            fingerprint = "firefox",
+            path = if (transport == "xhttp") "/assets/api/v2/" else null,
+        )
+
+        val endpoints = listOf(
+            endpoint(TransportProtocol.VlessReality, "reality", "tcp"),
+            endpoint(TransportProtocol.VlessTls, "tls", "tcp"),
+            endpoint(TransportProtocol.VlessXhttp, "tls", "xhttp"),
+            endpoint(TransportProtocol.VlessXhttp, "reality", "xhttp"),
+        )
+        for (item in endpoints) {
+            val proxy = Json.parseToJsonElement(XrayConfigCompiler.clientConfig(item))
+                .jsonObject.getValue("outbounds").jsonArray.first().jsonObject
+            val stream = proxy.getValue("streamSettings").jsonObject
+            val settingsKey = if (item.security == "reality") "realitySettings" else "tlsSettings"
+            assertEquals(
+                "firefox",
+                stream.getValue(settingsKey).jsonObject.getValue("fingerprint").jsonPrimitive.content,
+                "${item.transport}/${item.security} must honor the link fingerprint",
+            )
+        }
+    }
+
     @Test
     fun compilesBypassDomainsIntoDirectRules() {
         val endpoint = Endpoint(

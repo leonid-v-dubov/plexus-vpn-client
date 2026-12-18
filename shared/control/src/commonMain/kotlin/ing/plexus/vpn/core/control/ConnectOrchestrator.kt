@@ -247,11 +247,11 @@ class ConnectOrchestrator(
         return projectedAttempt <= maxTotalAttempts
     }
 
-    /** The other REALITY decoy of the same physical path: same outer
-     * server:port, different endpoint identity, never tried in this run. The
-     * selection policy drops such siblings from the ranked window so they
-     * cannot starve independent physical paths; this is the single controlled
-     * re-entry point for them. */
+    /** Another camouflage or transport variant of the same physical path:
+     * same outer server:port, different endpoint identity, never tried in this
+     * run. The selection policy drops such siblings from the ranked window so
+     * they cannot starve independent physical paths; this is the single
+     * controlled re-entry point for them. */
     private fun alternateDecoy(
         endpoint: Endpoint,
         allEndpoints: List<Endpoint>,
@@ -262,7 +262,7 @@ class ConnectOrchestrator(
         if (endpoint.routeClass != EndpointRouteClass.Direct && endpoint.routeClass != EndpointRouteClass.MskRelay) {
             return null
         }
-        return allEndpoints.firstOrNull { candidate ->
+        val alternates = allEndpoints.filter { candidate ->
             candidate.id != endpoint.id &&
                 candidate.routeClass == endpoint.routeClass &&
                 candidate.server.equals(endpoint.server, ignoreCase = true) &&
@@ -270,6 +270,14 @@ class ConnectOrchestrator(
                 candidate.id !in attemptedEndpointIds &&
                 (candidateIndex + 1 until queue.size).none { queue[it].id == candidate.id }
         }
+        // Same-transport decoys answer the classic burned-SNI case first. Once
+        // they are exhausted, a different transport on the same outer endpoint —
+        // especially xhttp-reality behind one reality listener — is the useful
+        // transport-shape alternative rather than a duplicate connect probe.
+        return alternates.firstOrNull { candidate ->
+            candidate.transport.equals(endpoint.transport, ignoreCase = true) &&
+                candidate.security.equals(endpoint.security, ignoreCase = true)
+        } ?: alternates.firstOrNull()
     }
 
     private data class AttemptOutcome(
