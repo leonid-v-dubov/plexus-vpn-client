@@ -95,6 +95,205 @@ class EndpointSelectionPolicyTest {
     }
 
     @Test
+    fun connectivityFirstIsByteIdenticalWhenPassedExplicitly() {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland", routeId = "reality")
+        val relay = endpoint("relay", EndpointRouteClass.MskRelay, title = "Finland", server = "relay.example")
+        val reserve = endpoint(
+            "reserve",
+            EndpointRouteClass.XhttpFallback,
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+        )
+        val endpoints = listOf(direct, relay, reserve)
+
+        val implicit = EndpointSelectionPolicy.rank(
+            endpoints = endpoints,
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "wifi:test;cc=ru",
+        )
+        val explicit = EndpointSelectionPolicy.rank(
+            endpoints = endpoints,
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "wifi:test;cc=ru",
+            costProfile = TrafficCostProfile.ConnectivityFirst,
+        )
+
+        assertEquals(implicit, explicit)
+    }
+
+    @Test
+    fun foreignTrafficSavingFiltersForeignEntriesWhileARuRelayIsUsable() {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland", routeId = "reality")
+        val relay = endpoint("relay", EndpointRouteClass.MskRelay, title = "Finland", server = "relay.example")
+        val reserve = endpoint(
+            "reserve",
+            EndpointRouteClass.XhttpFallback,
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+        )
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(direct, relay, reserve),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "cellular:test;cc=ru",
+            costProfile = TrafficCostProfile.ForeignTrafficSaving,
+        )
+
+        assertEquals(listOf(relay.id), ranked.map { it.endpoint.id })
+        assertEquals(null, ranked.single().costWarning)
+    }
+
+    @Test
+    fun foreignTrafficSavingPrefersRuEntryRelaysEvenOnAForeignNetwork() {
+        val ruRelay = endpoint(
+            "ru-relay",
+            EndpointRouteClass.MskRelay,
+            title = "Finland",
+            server = "ru-relay.example",
+            entryCountry = "ru",
+        )
+        val deRelay = endpoint(
+            "de-relay",
+            EndpointRouteClass.MskRelay,
+            title = "Finland",
+            server = "de-relay.example",
+            entryCountry = "de",
+        )
+        val endpoints = listOf(ruRelay, deRelay)
+
+        val connectivity = EndpointSelectionPolicy.rank(
+            endpoints = endpoints,
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "cellular:test;cc=de",
+        )
+        val saving = EndpointSelectionPolicy.rank(
+            endpoints = endpoints,
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "cellular:test;cc=de",
+            costProfile = TrafficCostProfile.ForeignTrafficSaving,
+        )
+
+        assertEquals(deRelay.id, connectivity.first().endpoint.id)
+        assertEquals(ruRelay.id, saving.first().endpoint.id)
+    }
+
+    @Test
+    fun foreignTrafficSavingPrefersDomesticDecoysInsideOneRelayGroup() {
+        val foreign = endpoint(
+            "relay-foreign",
+            EndpointRouteClass.MskRelay,
+            title = "Finland",
+            server = "relay.example",
+            routeId = "reality-msk",
+        )
+        val vk = endpoint(
+            "relay-vk",
+            EndpointRouteClass.MskRelay,
+            title = "Finland",
+            server = "relay.example",
+            routeId = "reality-msk-vk",
+            entryCountry = "ru",
+        )
+        val selfsteal = endpoint(
+            "relay-selfsteal",
+            EndpointRouteClass.MskRelay,
+            title = "Finland",
+            server = "relay.example",
+            routeId = "reality-msk-selfsteal",
+            entryCountry = "ru",
+        )
+
+        val withVk = EndpointSelectionPolicy.rank(
+            endpoints = listOf(foreign, vk),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "cellular:test;cc=ru",
+            costProfile = TrafficCostProfile.ForeignTrafficSaving,
+        )
+        val withSelfsteal = EndpointSelectionPolicy.rank(
+            endpoints = listOf(foreign, vk, selfsteal),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "cellular:test;cc=ru",
+            costProfile = TrafficCostProfile.ForeignTrafficSaving,
+        )
+
+        assertEquals(listOf(vk.id), withVk.map { it.endpoint.id })
+        assertEquals(listOf(selfsteal.id), withSelfsteal.map { it.endpoint.id })
+    }
+
+    @Test
+    fun foreignTrafficSavingCarriesWarningWhenOnlyForeignEntriesExist() {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland", routeId = "reality")
+        val reserve = endpoint(
+            "reserve",
+            EndpointRouteClass.XhttpFallback,
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+        )
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(direct, reserve),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "cellular:test;cc=ru",
+            costProfile = TrafficCostProfile.ForeignTrafficSaving,
+        )
+
+        assertEquals(setOf(direct.id, reserve.id), ranked.map { it.endpoint.id }.toSet())
+        assertTrue(ranked.isNotEmpty())
+        assertTrue(ranked.all { it.costWarning == TrafficCostWarning.OnlyForeignEntriesHealthy })
+    }
+
+    @Test
+    fun foreignTrafficSavingFallsBackWithWarningWhenTheRuRelayIsHardDown() {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland", routeId = "reality")
+        val relay = endpoint("relay", EndpointRouteClass.MskRelay, title = "Finland", server = "relay.example")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        repeat(4) {
+            health.recordConnectFailure(relay.id, "cellular:test;cc=ru", ConnectFailureClass.ConnectTimeout)
+        }
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(direct, relay),
+            records = health.all(),
+            preferredEndpointId = null,
+            networkKey = "cellular:test;cc=ru",
+            costProfile = TrafficCostProfile.ForeignTrafficSaving,
+        )
+
+        assertEquals(direct.id, ranked.first().endpoint.id)
+        assertTrue(ranked.all { it.costWarning == TrafficCostWarning.OnlyForeignEntriesHealthy })
+    }
+
+    @Test
+    fun foreignTrafficSavingDoesNotClaimHealthyForeignEntriesWhenTheyAreHardDownToo() {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland", routeId = "reality")
+        val relay = endpoint("relay", EndpointRouteClass.MskRelay, title = "Finland", server = "relay.example")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        repeat(4) {
+            health.recordConnectFailure(direct.id, "cellular:test;cc=ru", ConnectFailureClass.ConnectTimeout)
+            health.recordConnectFailure(relay.id, "cellular:test;cc=ru", ConnectFailureClass.ConnectTimeout)
+        }
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(direct, relay),
+            records = health.all(),
+            preferredEndpointId = null,
+            networkKey = "cellular:test;cc=ru",
+            costProfile = TrafficCostProfile.ForeignTrafficSaving,
+        )
+
+        assertTrue(ranked.isNotEmpty())
+        assertTrue(ranked.all { it.costWarning == null })
+    }
+
+    @Test
     fun stableDirectFailureMemoryPrefersTheRelayOnThatNetwork() {
         val msk = endpoint("msk", EndpointRouteClass.MskRelay, title = "Finland")
         val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland")

@@ -15,6 +15,28 @@ class ConnectOrchestratorTest {
     private val network = "wifi:test"
 
     @Test
+    fun connectPlanCostProfileReachesEndpointSelection() = runTest {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland", routeId = "reality")
+        val relay = endpoint("relay", EndpointRouteClass.MskRelay, "Finland", server = "relay.example")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        val operations = FakeTunnelOperations()
+
+        val result = ConnectOrchestrator(health).connect(
+            plan = ConnectPlan(
+                endpoints = listOf(direct, relay),
+                preferredEndpointId = null,
+                networkKey = "cellular:test;cc=ru",
+                costProfile = TrafficCostProfile.ForeignTrafficSaving,
+            ),
+            operations = operations,
+        )
+
+        val success = assertIs<ConnectRunResult.Success>(result)
+        assertEquals(relay.id, success.endpoint.id)
+        assertEquals(listOf("preflight:relay", "start:relay", "verify:relay"), operations.calls)
+    }
+
+    @Test
     fun connectTimeoutFailsOverToRelayBeforeRetryingDirect() = runTest {
         val msk = endpoint("msk", EndpointRouteClass.MskRelay, "Finland")
         val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland")

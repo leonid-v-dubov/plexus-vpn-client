@@ -28,6 +28,10 @@ data class ConnectPlan(
     val currentEndpointId: String? = null,
     val ignoreCurrentStickiness: Boolean = false,
     val selectionTiebreakSalt: String? = null,
+    /** Dormant stage-1 cost posture. No production settings surface sets this
+     * yet; the default keeps the connect path byte-for-byte in
+     * ConnectivityFirst while tests can exercise the pure saving policy. */
+    val costProfile: TrafficCostProfile = TrafficCostProfile.ConnectivityFirst,
     val pinnedEndpointId: String? = null,
     val maxTotalAttempts: Int = DefaultMaxTotalAttempts,
     val maxAttemptsPerEndpoint: Int = DefaultMaxAttemptsPerEndpoint,
@@ -122,6 +126,7 @@ class ConnectOrchestrator(
             tiebreakSalt = plan.selectionTiebreakSalt,
             nowEpochSeconds = health.currentEpochSeconds(),
             ipv6Available = plan.ipv6Available,
+            costProfile = plan.costProfile,
         ).map { it.endpoint }
         val candidates = if (plan.pinnedEndpointId == null) {
             ranked
