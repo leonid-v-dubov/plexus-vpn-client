@@ -157,6 +157,19 @@ do not erode those boundaries inside this repository.
   dead address. Multiple physical exits may share one logical-exit title; each
   edge keeps its own direct slot, and the candidate window widens per additional
   edge so the relay and reserve seats are not squeezed out.
+- Standard `vless` xhttp+reality links are first-class primary transports:
+  the parser preserves pbk/sid/spiderX/fp/path/host metadata, the compiler
+  emits `realitySettings` rather than `tlsSettings`, and xhttp never receives
+  `xtls-rprx-vision` or `mux.cool`. Direct xhttp-reality configs emit only
+  `path` unless the link explicitly carries `host`; xray's own
+  serverName/address host fallback is intentional. Cloudflare xhttp+tls
+  remains the reserve transport, while xhttp+reality direct/relay routes are
+  primary candidates in their route class. tcp-reality and xhttp-reality on
+  one outer host:port still share one physical candidate slot; the best local
+  evidence wins the slot, verification failure may fall forward to the other
+  transport after same-transport decoys, but throughput demotion is keyed by
+  host:port+transport+security so one shape never inherits the other's
+  passive demotion.
 - `reality-v6` is deliberately NOT one of those same-host decoys: it is the
   primary REALITY decoy reached through a separate AAAA-only hostname, so it is
   an independent direct physical path with its own host:port collapse/health

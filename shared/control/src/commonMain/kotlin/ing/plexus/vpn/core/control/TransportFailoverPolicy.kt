@@ -24,9 +24,12 @@ object TransportFailoverPolicy {
     )
 
     fun isReserveTransport(endpoint: Endpoint): Boolean =
-        endpoint.protocol == TransportProtocol.VlessXhttp ||
-            endpoint.protocol == TransportProtocol.AmneziaWg ||
-            endpoint.routeClass == EndpointRouteClass.XhttpFallback
+        endpoint.protocol == TransportProtocol.AmneziaWg ||
+            endpoint.routeClass == EndpointRouteClass.XhttpFallback ||
+            (
+                endpoint.protocol == TransportProtocol.VlessXhttp &&
+                    !endpoint.security.equals("reality", ignoreCase = true)
+                )
 
     fun isPrimaryTransport(endpoint: Endpoint): Boolean =
         endpoint.protocol != TransportProtocol.Unsupported && !isReserveTransport(endpoint)

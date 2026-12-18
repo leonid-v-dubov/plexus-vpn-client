@@ -610,6 +610,96 @@ class EndpointSelectionPolicyTest {
     }
 
     @Test
+    fun tcpAndXhttpRealityOnOneDirectEntryShareOneSlotWithTcpFirstByDefault() {
+        val tcp = endpoint(
+            "direct-tcp",
+            EndpointRouteClass.Direct,
+            title = "Finland",
+            protocol = TransportProtocol.VlessReality,
+            server = "edge.example",
+            routeId = "reality-ru",
+            transport = "tcp",
+            security = "reality",
+        )
+        val xhttp = endpoint(
+            "direct-xhttp",
+            EndpointRouteClass.Direct,
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+            server = "edge.example",
+            routeId = "xhttp-reality",
+            transport = "xhttp",
+            security = "reality",
+        )
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(tcp, xhttp),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "wifi:test;cc=ru",
+        )
+
+        assertEquals(listOf(tcp.id), ranked.map { it.endpoint.id })
+    }
+
+    @Test
+    fun throughputDemotionDoesNotCrossContaminateTransportsOnOneOuterEndpoint() {
+        val tcp = endpoint(
+            "direct-tcp",
+            EndpointRouteClass.Direct,
+            title = "Finland",
+            protocol = TransportProtocol.VlessReality,
+            server = "edge.example",
+            routeId = "reality-ru",
+            transport = "tcp",
+            security = "reality",
+        )
+        val xhttp = endpoint(
+            "direct-xhttp",
+            EndpointRouteClass.Direct,
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+            server = "edge.example",
+            routeId = "xhttp-reality",
+            transport = "xhttp",
+            security = "reality",
+        )
+        val now = 10_000L
+        val records = listOf(throughputRecord(tcp.id, "wifi:test;cc=ru", demotedAt = now))
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(tcp, xhttp),
+            records = records,
+            preferredEndpointId = null,
+            networkKey = "wifi:test;cc=ru",
+            nowEpochSeconds = now,
+        )
+
+        assertEquals(listOf(xhttp.id), ranked.map { it.endpoint.id })
+        assertEquals(false, ranked.single().throughputDemoted)
+    }
+
+    @Test
+    fun unsupportedEndpointsNeverEnterTheRankedFailoverWindow() {
+        val unsupported = endpoint(
+            "unsupported",
+            EndpointRouteClass.Direct,
+            title = "Finland",
+            protocol = TransportProtocol.Unsupported,
+        )
+        val supported = endpoint("supported", EndpointRouteClass.Direct, title = "Finland")
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(unsupported, supported),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = network,
+        )
+
+        assertEquals(listOf(supported.id), ranked.map { it.endpoint.id })
+    }
+
+    @Test
     fun v6DirectEntryKeepsItsOwnCandidateSlotBecauseTheOuterHostDiffers() {
         val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland", server = "vpn.example", routeId = "reality")
         val v6 = endpoint("direct-v6", EndpointRouteClass.Direct, title = "Finland", server = "v6.example", routeId = "reality-v6")
@@ -1011,6 +1101,8 @@ class EndpointSelectionPolicyTest {
         routeId: String? = null,
         routePriority: Int? = null,
         entryCountry: String? = null,
+        transport: String = if (protocol == TransportProtocol.VlessXhttp) "xhttp" else "tcp",
+        security: String = if (protocol == TransportProtocol.VlessXhttp) "tls" else "reality",
     ) = Endpoint(
         id = id,
         title = title,
@@ -1018,6 +1110,8 @@ class EndpointSelectionPolicyTest {
         server = server,
         port = port,
         uuid = "11111111-2222-3333-4444-555555555555",
+        security = security,
+        transport = transport,
         routeClass = routeClass,
         routeId = routeId,
         routePriority = routePriority,

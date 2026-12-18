@@ -111,7 +111,7 @@ object EndpointSelectionPolicy {
         }
         val demotedDirectPathKeys = endpoints
             .filter { it.routeClass == EndpointRouteClass.Direct && throughputDemoted(it.id) }
-            .map { it.server.lowercase() + ":" + it.port }
+            .map(::transportPathKey)
             .toSet()
         val pingPool = nowEpochSeconds?.let { now ->
             relayPingPool(endpoints, healthById, now, config.pingEvidence)
@@ -180,13 +180,12 @@ object EndpointSelectionPolicy {
                     score -= verificationPenalty
                     reasons += "verification:-$verificationPenalty"
                 }
-                // The two REALITY decoys of one edge are independent connect-level
-                // candidates but the same throughput path: host, port and outer
-                // transport are identical. A demotion measured on either variant
-                // therefore applies to the shared direct path as a whole; otherwise
-                // the decoy collapse would silently resurrect the slow path under
-                // the sibling identity.
-                val directPathKey = endpoint.server.lowercase() + ":" + endpoint.port
+                // REALITY decoys of one edge are independent connect-level
+                // candidates but the same throughput path only while host, port
+                // and outer transport are identical. tcp-reality and xhttp-reality
+                // deliberately do not share this key: their traffic shapes and
+                // throughput characteristics differ even on one outer endpoint.
+                val directPathKey = transportPathKey(endpoint)
                 val throughputDemoted = throughputDemoted(endpoint.id) ||
                     (endpoint.routeClass == EndpointRouteClass.Direct && directPathKey in demotedDirectPathKeys)
                 if (throughputDemoted) {
@@ -204,10 +203,14 @@ object EndpointSelectionPolicy {
             )
             .toMutableList()
         applyHysteresis(scored, stickyCurrentEndpointId, preferredEndpointId, config)
-        collapseDirectDecoyVariants(scored)
-        collapseRelayDecoyVariants(scored)
+        collapseDirectPathVariants(scored)
+        collapseRelayPathVariants(scored)
         val directSlots = scored.count { it.endpoint.routeClass == EndpointRouteClass.Direct }
-        val relayGroupSlots = scored.count { it.endpoint.routeClass == EndpointRouteClass.MskRelay }
+        val relayGroupSlots = scored
+            .filter { it.endpoint.routeClass == EndpointRouteClass.MskRelay }
+            .map { relayGroupKey(it.endpoint) }
+            .distinct()
+            .size
         val additionalDirectSlots = (directSlots - 1).coerceAtLeast(0)
         val additionalRelayGroupSlots = (minOf(relayGroupSlots, config.relayGroupsBeforeReserve) - 1)
             .coerceAtLeast(0)
@@ -354,6 +357,14 @@ object EndpointSelectionPolicy {
     private fun relayGroupKey(endpoint: Endpoint): String =
         endpoint.server.lowercase() + ":" + endpoint.port
 
+    /** Throughput path identity. Decoy variants differ only in TLS/SNI
+     * camouflage and therefore share this key, while tcp-reality and
+     * xhttp-reality may share a relay or edge host:port without being the same
+     * traffic shape. Transport belongs in throughput evidence even though the
+     * physical candidate slot itself remains host:port keyed. */
+    private fun transportPathKey(endpoint: Endpoint): String =
+        relayGroupKey(endpoint) + "|" + endpoint.transport.lowercase() + "|" + endpoint.security.lowercase()
+
     /** Comparator stage between the server priority and the per-endpoint hash:
      *  the installation's rendezvous-preferred physical relay group sorts
      *  ahead of other relay groups inside the same priority tier. Server
@@ -414,10 +425,12 @@ object EndpointSelectionPolicy {
      * name heuristics must not grow for relays in other countries. */
     private fun relayPriority(endpoint: Endpoint, networkCountry: String?): Int {
         val entryCountry = endpoint.entryCountry
-        if (entryCountry != null && networkCountry != null) {
-            return if (entryCountry == networkCountry) 100 else 70
+        val base = if (entryCountry != null && networkCountry != null) {
+            if (entryCountry == networkCountry) 100 else 70
+        } else {
+            relayPriority(isRussia = networkCountry == null || networkCountry == "ru")
         }
-        return relayPriority(isRussia = networkCountry == null || networkCountry == "ru")
+        return base - xhttpRealityPenalty(endpoint)
     }
 
     private fun relayPriority(isRussia: Boolean): Int = if (isRussia) 100 else 70
@@ -438,34 +451,50 @@ object EndpointSelectionPolicy {
             "reality" -> if (ruNetwork) 108 else 112
             DIRECT_IPV6_ROUTE_ID -> if (ipv6Available == true && ruNetwork) 116 else 110
             else -> 110
-        }
+        } - xhttpRealityPenalty(endpoint)
     }
 
-    /** Direct REALITY endpoints sharing server:port are decoy variants of the
-     * same direct path, not independent paths. Keep only the best-scored one in
-     * the ranked window — the orchestrator can still reach the dropped sibling
-     * through the full endpoint list when the first decoy's verification fails.
-     * Without this collapse two decoys would consume the whole candidate window
-     * and starve the relay fallback the user model requires. */
-    private fun collapseDirectDecoyVariants(scored: MutableList<ScoredEndpoint>) {
+    /** xhttp-reality is an additive escape transport, not the fresh-network
+     * default: the established tcp-reality shape keeps its small static lead
+     * until connect/throughput evidence says otherwise. The penalty is only
+     * large enough to order the transport inside the same class, never to push
+     * it behind the next route class. */
+    private fun xhttpRealityPenalty(endpoint: Endpoint): Int =
+        if (endpoint.protocol == TransportProtocol.VlessXhttp &&
+            endpoint.security.equals("reality", ignoreCase = true)
+        ) {
+            4
+        } else {
+            0
+        }
+
+    /** Direct endpoints sharing server:port are camouflage or transport
+     * variants of the same direct path, not independent paths. Keep only the
+     * best-scored one in the ranked window — the orchestrator can still reach
+     * a dropped sibling through the full endpoint list when verification
+     * fails. Without this collapse decoy/transport inventory would consume
+     * the whole candidate window and starve the relay fallback the user model
+     * requires. */
+    private fun collapseDirectPathVariants(scored: MutableList<ScoredEndpoint>) {
         val seen = mutableSetOf<String>()
         val iterator = scored.iterator()
         while (iterator.hasNext()) {
             val item = iterator.next()
             val endpoint = item.endpoint
             if (endpoint.routeClass != EndpointRouteClass.Direct) continue
-            val key = endpoint.server.lowercase() + ":" + endpoint.port
+            val key = relayGroupKey(endpoint)
             if (!seen.add(key)) iterator.remove()
         }
     }
 
-    /** Relay decoy variants share the same outer relay host:port and therefore
-     * are not independent physical failover paths. Keep only the best-scored
+    /** Relay variants share the same outer relay host:port and therefore are
+     * not independent physical failover paths, whether they differ in SNI
+     * camouflage or in tcp/xhttp transport. Keep only the best-scored
      * representative per relay box in the ranked window. The orchestrator can
-     * still retry one alternate decoy of that box after a verification/TLS
-     * failure, but the candidate seats are reserved for sibling physical
-     * relays before the reserve transport. */
-    private fun collapseRelayDecoyVariants(scored: MutableList<ScoredEndpoint>) {
+     * still retry alternates of that box after a verification/TLS failure,
+     * but the candidate seats are reserved for sibling physical relays before
+     * the reserve transport. */
+    private fun collapseRelayPathVariants(scored: MutableList<ScoredEndpoint>) {
         val seen = mutableSetOf<String>()
         val iterator = scored.iterator()
         while (iterator.hasNext()) {

@@ -22,6 +22,10 @@ class LegacySubscriptionParserTest {
     private val xhttpLink = "vless://$uuid@cdn.example:443" +
         "?security=tls&encryption=none&type=xhttp&path=%2Fxh-secret%2F" +
         "&host=cdn.example&sni=cdn.example&fp=chrome#Plexus%20Finland%20%C2%B7%20Pixel"
+    private val xhttpRealityLink = "vless://$uuid@edge.example:443" +
+        "?security=reality&encryption=none&type=xhttp&path=%2Fassets%2Fapi%2Fv2%2F" +
+        "&host=cover.example&sni=cover.example&pbk=pubKey&sid=ab12" +
+        "&spx=%2Fassets%2Fspider&fp=firefox#Plexus%20Finland%20%C2%B7%20Pixel"
 
     @Test
     fun decodesBase64ShareLinkBody() {
@@ -67,6 +71,89 @@ class LegacySubscriptionParserTest {
         assertEquals("/xh-secret/", endpoint.path)
         assertEquals("cdn.example", endpoint.hostHeader)
         assertEquals("xhttp", endpoint.transport)
+    }
+
+    @Test
+    fun parsesXhttpRealityEndpointWithRealityParametersIntact() {
+        val result = LegacySubscriptionParser.parseEndpoints(xhttpRealityLink)
+        val success = assertIs<SubscriptionParseResult.Success>(result)
+        val endpoint = success.endpoints.single()
+        assertEquals(TransportProtocol.VlessXhttp, endpoint.protocol)
+        assertEquals("reality", endpoint.security)
+        assertEquals("xhttp", endpoint.transport)
+        assertEquals("edge.example", endpoint.server)
+        assertEquals(443, endpoint.port)
+        assertEquals("/assets/api/v2/", endpoint.path)
+        assertEquals("cover.example", endpoint.hostHeader)
+        assertEquals("cover.example", endpoint.sni)
+        assertEquals("pubKey", endpoint.publicKey)
+        assertEquals("ab12", endpoint.shortId)
+        assertEquals("/assets/spider", endpoint.spiderX)
+        assertEquals("firefox", endpoint.fingerprint)
+        assertEquals(EndpointRouteClass.Direct, endpoint.routeClass)
+    }
+
+    @Test
+    fun spiderXAlsoSurvivesTheLongQueryKey() {
+        val link = xhttpRealityLink.replace("spx=%2Fassets%2Fspider", "spiderX=%2Fassets%2Flong")
+        val success = assertIs<SubscriptionParseResult.Success>(LegacySubscriptionParser.parseEndpoints(link))
+        assertEquals("/assets/long", success.endpoints.single().spiderX)
+    }
+
+    @Test
+    fun xhttpRealityRelayClassificationUsesExplicitMarkers() {
+        val byRouteHint = assertIs<SubscriptionParseResult.Success>(
+            LegacySubscriptionParser.parseEndpoints(
+                xhttpRealityLink.substringBefore('#') + "&plexus-route=xhttp-reality-msk2#Plexus%20Finland",
+            ),
+        ).endpoints.single()
+        assertEquals(EndpointRouteClass.MskRelay, byRouteHint.routeClass)
+        assertEquals("xhttp-reality-msk2", byRouteHint.routeId)
+
+        val byEntryCountry = assertIs<SubscriptionParseResult.Success>(
+            LegacySubscriptionParser.parseEndpoints(
+                xhttpRealityLink.substringBefore('#') + "&plexus-geo=ru#Plexus%20Finland",
+            ),
+        ).endpoints.single()
+        assertEquals(EndpointRouteClass.MskRelay, byEntryCountry.routeClass)
+        assertEquals("ru", byEntryCountry.entryCountry)
+    }
+
+    @Test
+    fun spiderXDoesNotResetEndpointIdentity() {
+        val first = assertIs<SubscriptionParseResult.Success>(
+            LegacySubscriptionParser.parseEndpoints(xhttpRealityLink),
+        ).endpoints.single()
+        val second = assertIs<SubscriptionParseResult.Success>(
+            LegacySubscriptionParser.parseEndpoints(
+                xhttpRealityLink.replace("spx=%2Fassets%2Fspider", "spx=%2Fassets%2Fother"),
+            ),
+        ).endpoints.single()
+        assertEquals(first.id, second.id)
+        assertEquals("/assets/other", second.spiderX)
+    }
+
+    @Test
+    fun legacyEndpointIdRemainsByteStable() {
+        val endpoint = assertIs<SubscriptionParseResult.Success>(
+            LegacySubscriptionParser.parseEndpoints(realityLink),
+        ).endpoints.single()
+        assertEquals("vless-64ae50fa21ab794f", endpoint.id)
+    }
+
+    @Test
+    fun unsupportedTransportSecurityCombinationsStayUnsupported() {
+        val cases = listOf(
+            "type=ws&security=reality",
+            "type=grpc&security=tls",
+            "type=xhttp&security=none",
+            "type=tcp&security=none",
+        )
+        for (query in cases) {
+            val link = "vless://$uuid@edge.example:443?$query&path=%2F#Plexus%20Finland"
+            val success = assertIs<SubscriptionParseResult.Success>(LegacySubscriptionParser.parseEndpoints(link))
+            assertEquals(TransportProtocol.Unsupported, success.endpoints.single().protocol, query)
+        }
     }
 
     @Test

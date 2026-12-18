@@ -426,17 +426,44 @@ object XrayConfigCompiler {
     private fun xhttpOutbound(endpoint: Endpoint): JsonObject {
         val rawPath = required(endpoint.path, "path")
         val path = if (rawPath.endsWith("/")) rawPath else "$rawPath/"
-        val host = endpoint.hostHeader?.ifBlank { null } ?: endpoint.server
+        val security = endpoint.security.lowercase()
+        val explicitHost = endpoint.hostHeader?.ifBlank { null }
+        val host = explicitHost
+            ?: endpoint.sni?.ifBlank { null }
+            ?: endpoint.server
         return baseVlessOutbound(endpoint, includeFlow = false) {
             put("network", "xhttp")
-            put("security", "tls")
-            put("tlsSettings", buildJsonObject {
-                put("serverName", endpoint.sni?.ifBlank { null } ?: host)
-                put("fingerprint", endpoint.fingerprint?.ifBlank { null } ?: "chrome")
-            })
+            when (security) {
+                "reality" -> {
+                    put("security", "reality")
+                    put("realitySettings", buildJsonObject {
+                        put("serverName", required(endpoint.sni, "sni"))
+                        put("fingerprint", endpoint.fingerprint?.ifBlank { null } ?: "chrome")
+                        put("publicKey", required(endpoint.publicKey, "public-key"))
+                        put("shortId", required(endpoint.shortId, "short-id"))
+                        put("spiderX", endpoint.spiderX.orEmpty())
+                    })
+                }
+                "tls" -> {
+                    put("security", "tls")
+                    put("tlsSettings", buildJsonObject {
+                        put("serverName", endpoint.sni?.ifBlank { null } ?: host)
+                        put("fingerprint", endpoint.fingerprint?.ifBlank { null } ?: "chrome")
+                    })
+                }
+                else -> throw IllegalArgumentException("unsupported xhttp security")
+            }
             put("xhttpSettings", buildJsonObject {
                 put("path", path)
-                put("host", host)
+                // Upstream xhttp guidance is to fill only path for direct
+                // TLS/Reality. When the share link carries no host parameter,
+                // xray itself falls back through serverName and then address.
+                // CDN fallback links do carry host explicitly and must keep it.
+                if (security == "reality") {
+                    explicitHost?.let { put("host", it) }
+                } else {
+                    put("host", host)
+                }
             })
         }
     }

@@ -310,19 +310,21 @@ object LegacySubscriptionParser {
         val query = parseQuery(queryText)
         val transport = (query["type"] ?: "tcp").lowercase()
         val security = (query["security"] ?: "").lowercase()
+        val normalizedTransport = if (transport == "splithttp") "xhttp" else transport
         val protocol = when {
-            transport == "xhttp" || transport == "splithttp" -> TransportProtocol.VlessXhttp
-            security == "reality" -> TransportProtocol.VlessReality
-            security == "tls" -> TransportProtocol.VlessTls
+            normalizedTransport == "xhttp" && security == "reality" -> TransportProtocol.VlessXhttp
+            normalizedTransport == "xhttp" && security == "tls" -> TransportProtocol.VlessXhttp
+            normalizedTransport == "tcp" && security == "reality" -> TransportProtocol.VlessReality
+            normalizedTransport == "tcp" && security == "tls" -> TransportProtocol.VlessTls
             else -> TransportProtocol.Unsupported
         }
-        val normalizedTransport = if (transport == "splithttp") "xhttp" else transport
         val path = query["path"]
         val hostHeader = query["host"]
         val sni = query["sni"]
         val flow = query["flow"]
         val publicKey = query["pbk"]
         val shortId = query["sid"]
+        val spiderX = query["spiderx"] ?: query["spx"]
         val fingerprint = query["fp"]
         val packetEncoding = query["packetEncoding"] ?: query["packetencoding"]
         // The port is deliberately excluded: throttling moves the same logical
@@ -347,11 +349,19 @@ object LegacySubscriptionParser {
             flow = flow,
             publicKey = publicKey,
             shortId = shortId,
+            spiderX = spiderX,
             fingerprint = fingerprint,
             path = path,
             hostHeader = hostHeader,
             packetEncoding = packetEncoding,
-            routeClass = routeClass(fragment, protocol, query["plexus-route"]),
+            routeClass = routeClass(
+                fragment,
+                protocol,
+                query["plexus-route"],
+                security,
+                normalizedTransport,
+                parseEntryCountry(query["plexus-geo"]),
+            ),
             routeId = query["plexus-route"]?.lowercase(),
             routePriority = query["plexus-prio"]?.trim()?.toIntOrNull(),
             entryCountry = parseEntryCountry(query["plexus-geo"]),
@@ -366,20 +376,38 @@ object LegacySubscriptionParser {
         return if (value.length == 2 && value.all { it in 'a'..'z' }) value else null
     }
 
-    private fun routeClass(fragment: String, protocol: TransportProtocol, routeHint: String?): EndpointRouteClass {
-        when (routeHint?.lowercase()) {
-            "reality" -> return EndpointRouteClass.Direct
-            "reality-ru" -> return EndpointRouteClass.Direct
-            "reality-v6" -> return EndpointRouteClass.Direct
+    private fun routeClass(
+        fragment: String,
+        protocol: TransportProtocol,
+        routeHint: String?,
+        security: String,
+        transport: String,
+        entryCountry: String?,
+    ): EndpointRouteClass {
+        val hint = routeHint?.lowercase()
+        when (hint) {
+            "reality", "reality-ru", "reality-v6", "reality-alt", "reality-vk",
+            "xhttp-reality", "xhttp-reality-v6",
+            -> return EndpointRouteClass.Direct
             "xhttp" -> return EndpointRouteClass.XhttpFallback
             "ru-exit" -> return EndpointRouteClass.MskRelay
         }
-        if (routeHint?.lowercase()?.startsWith("reality-msk") == true) return EndpointRouteClass.MskRelay
+        if (hint != null && (
+                hint.startsWith("reality-msk") ||
+                    hint.startsWith("xhttp-reality-msk") ||
+                    hint.startsWith("xhttp-msk") ||
+                    hint.startsWith("xhttp-relay-msk")
+                )
+        ) {
+            return EndpointRouteClass.MskRelay
+        }
         val decoded = percentDecode(fragment).lowercase()
         return when {
+            entryCountry != null -> EndpointRouteClass.MskRelay
             "msk" in decoded || "moscow" in decoded || "ru-exit" in decoded ||
                 ((decoded.startsWith("plexus-vless") || decoded.startsWith("plexus-vpn")) && "exit" in decoded) ->
                 EndpointRouteClass.MskRelay
+            transport == "xhttp" && security == "reality" -> EndpointRouteClass.Direct
             protocol == TransportProtocol.VlessXhttp || decoded.startsWith("plexus-cf") -> EndpointRouteClass.XhttpFallback
             protocol == TransportProtocol.VlessReality || protocol == TransportProtocol.VlessTls -> EndpointRouteClass.Direct
             else -> EndpointRouteClass.Unknown

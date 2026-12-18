@@ -272,6 +272,47 @@ class ConnectOrchestratorTest {
     }
 
     @Test
+    fun verificationFailureOnTcpRealityFallsForwardToXhttpRealityOnTheSameEntry() = runTest {
+        val tcp = endpoint(
+            "direct-tcp",
+            EndpointRouteClass.Direct,
+            "Finland",
+            routeId = "reality-ru",
+        )
+        val xhttp = endpoint(
+            "direct-xhttp",
+            EndpointRouteClass.Direct,
+            "Finland",
+            routeId = "xhttp-reality",
+            protocol = TransportProtocol.VlessXhttp,
+            transport = "xhttp",
+            security = "reality",
+        )
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, "Finland", server = "relay.example")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        val operations = FakeTunnelOperations(verifyFailures = mutableSetOf(tcp.id))
+
+        val result = ConnectOrchestrator(health).connect(
+            plan = ConnectPlan(
+                endpoints = listOf(tcp, xhttp, relay),
+                preferredEndpointId = null,
+                networkKey = network,
+            ),
+            operations = operations,
+        )
+
+        val success = assertIs<ConnectRunResult.Success>(result)
+        assertEquals(xhttp.id, success.endpoint.id)
+        assertEquals(
+            listOf(
+                "preflight:direct-tcp", "start:direct-tcp", "verify:direct-tcp",
+                "preflight:direct-xhttp", "start:direct-xhttp", "verify:direct-xhttp",
+            ),
+            operations.calls.filter { it != "teardown" },
+        )
+    }
+
+    @Test
     fun verificationFailureOnRelayTriesTheSiblingRelayBeforeTheAlternateDecoy() = runTest {
         val relayA = endpoint("relay-a", EndpointRouteClass.MskRelay, "relay-aa", server = "relay-a.example")
         val relayAAlt = endpoint("relay-a-alt", EndpointRouteClass.MskRelay, "relay-ab", server = "relay-a.example")
@@ -517,13 +558,18 @@ class ConnectOrchestratorTest {
         title: String,
         server: String = "vpn.example",
         routeId: String? = null,
+        protocol: TransportProtocol = TransportProtocol.VlessReality,
+        transport: String = if (protocol == TransportProtocol.VlessXhttp) "xhttp" else "tcp",
+        security: String = if (protocol == TransportProtocol.VlessXhttp) "tls" else "reality",
     ) = Endpoint(
         id = id,
         title = title,
-        protocol = TransportProtocol.VlessReality,
+        protocol = protocol,
         server = server,
         port = 443,
         uuid = "11111111-2222-3333-4444-555555555555",
+        security = security,
+        transport = transport,
         routeClass = routeClass,
         routeId = routeId,
     )

@@ -40,6 +40,7 @@ data class Endpoint(
     val flow: String? = null,
     val publicKey: String? = null,
     val shortId: String? = null,
+    val spiderX: String? = null,
     val fingerprint: String? = null,
     val path: String? = null,
     val hostHeader: String? = null,
