@@ -179,14 +179,55 @@ class ConnectOrchestratorTest {
             ),
         )
 
+        val events = mutableListOf<ConnectProgress>()
         val result = ConnectOrchestrator(health).connect(
             plan = ConnectPlan(endpoints = endpoints, preferredEndpointId = null, networkKey = network),
             operations = operations,
+            emit = { events += it },
         )
 
         val failure = assertIs<ConnectRunResult.Failure>(result)
         assertEquals(6, failure.attempts)
         assertEquals(6, operations.calls.count { it.startsWith("preflight:") })
+        val failures = events.filterIsInstance<ConnectProgress.AttemptFailed>()
+        assertTrue(failures.first().continuesConnecting)
+        assertFalse(failures.last().continuesConnecting)
+    }
+
+    @Test
+    fun exhaustedAttemptBudgetEndsTheUserVisibleConnectEpisode() = runTest {
+        val endpoints = listOf(
+            endpoint("msk", EndpointRouteClass.MskRelay, "Moscow"),
+            endpoint("direct", EndpointRouteClass.Direct, "Finland"),
+            endpoint("xhttp", EndpointRouteClass.XhttpFallback, "Alternate"),
+        )
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        val operations = FakeTunnelOperations(
+            preflightFailures = mutableMapOf(
+                "msk" to mutableListOf(ConnectFailureClass.ConnectTimeout),
+                "direct" to mutableListOf(ConnectFailureClass.ConnectTimeout),
+                "xhttp" to mutableListOf(ConnectFailureClass.ConnectTimeout),
+            ),
+        )
+        val events = mutableListOf<ConnectProgress>()
+
+        val result = ConnectOrchestrator(health).connect(
+            plan = ConnectPlan(
+                endpoints = endpoints,
+                preferredEndpointId = null,
+                networkKey = network,
+                maxTotalAttempts = 2,
+            ),
+            operations = operations,
+            emit = { events += it },
+        )
+
+        assertIs<ConnectRunResult.Failure>(result)
+        val failures = events.filterIsInstance<ConnectProgress.AttemptFailed>()
+        assertEquals(2, failures.size)
+        assertTrue(failures.first().continuesConnecting)
+        assertTrue(failures.last().nextEndpoint != null)
+        assertFalse(failures.last().continuesConnecting)
     }
 
     @Test

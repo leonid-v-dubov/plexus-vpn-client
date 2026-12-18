@@ -32,6 +32,10 @@ data class AvailabilityConnect(
     val success: Boolean,
     val failureClass: String? = null,
     val latencyMs: Long? = null,
+    /** Coarse direct-internet context measured outside the tunnel for failed
+     *  attempts: global / ru-only / none / unknown. Null is a legacy or not yet
+     *  classified measurement, never a host or target identity. */
+    val internetState: String? = null,
 )
 
 @Serializable
@@ -40,6 +44,15 @@ data class AvailabilityHeartbeat(
     val verifyFailed: Int = 0,
     val trafficProven: Int = 0,
     val bucketMinutes: Int = 15,
+    /** Subsets of verifyFailed excluded from VPN evidence because the direct
+     *  internet baseline itself was down or could not be established. */
+    val verifyFailedNoInternet: Int = 0,
+    val verifyFailedInternetUnknown: Int = 0,
+    /** Client-side aggregated seconds inside this coarse bucket. The exact
+     *  transition timestamps never leave the device; only the bucket totals do. */
+    val verifiedSeconds: Int = 0,
+    val degradedSeconds: Int = 0,
+    val outageSeconds: Int = 0,
 )
 
 @Serializable
