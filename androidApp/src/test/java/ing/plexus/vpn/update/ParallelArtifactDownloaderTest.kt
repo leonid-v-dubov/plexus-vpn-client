@@ -64,12 +64,18 @@ class ParallelArtifactDownloaderTest {
             }
         }
 
-        ParallelArtifactDownloader().download(
+        val report = ParallelArtifactDownloader().download(
             urls = listOf(server.url("/artifact.apk").toString()),
             sizeBytes = bytes.size.toLong(),
         ) { index -> chunkFile(index) }
 
         val ranges = UpdateDownloadChunks.ranges(bytes.size.toLong())
+        assertEquals(ranges.size, report.chunks.size)
+        assertTrue(
+            report.chunks.all { chunk ->
+                chunk.attempts == 1 && chunk.url?.startsWith(server.url("/").toString()) == true
+            },
+        )
         assertEquals(
             ranges.map { "bytes=${it.start}-${it.endInclusive}" }.toSet(),
             seenRanges.toSet(),
@@ -105,6 +111,26 @@ class ParallelArtifactDownloaderTest {
     }
 
     @Test
+    fun `complete chunks resume without artifact requests`() = runTest {
+        val bytes = artifactBytes(64 * 1024)
+        UpdateDownloadChunks.ranges(bytes.size.toLong()).forEachIndexed { index, range ->
+            val segment = bytes.copyOfRange(range.start.toInt(), range.endInclusive.toInt() + 1)
+            chunkFile(index).writeBytes(segment)
+        }
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse.Builder().code(500).build()
+        }
+
+        val report = ParallelArtifactDownloader().download(
+            urls = listOf(server.url("/artifact.apk").toString()),
+            sizeBytes = bytes.size.toLong(),
+        ) { index -> chunkFile(index) }
+
+        assertTrue(report.chunks.all { chunk -> chunk.url == null && chunk.attempts == 0 })
+    }
+
+    @Test
     fun `mirror host is used when preferred host fails`() = runTest {
         val bytes = artifactBytes(64 * 1024)
         val fallback = MockWebServer()
@@ -126,7 +152,7 @@ class ParallelArtifactDownloaderTest {
                 }
             }
 
-            ParallelArtifactDownloader(maxAttemptsPerChunk = 2).download(
+            val report = ParallelArtifactDownloader(maxAttemptsPerChunk = 2).download(
                 urls = listOf(
                     server.url("/artifact.apk").toString(),
                     fallback.url("/artifact.apk").toString(),
@@ -136,6 +162,11 @@ class ParallelArtifactDownloaderTest {
 
             assertEquals(UpdateDownloadChunks.ranges(bytes.size.toLong()).size, primaryRequests.size)
             assertEquals(UpdateDownloadChunks.ranges(bytes.size.toLong()).size, fallbackRequests.size)
+            assertTrue(
+                report.chunks.all { chunk ->
+                    chunk.attempts == 2 && chunk.url?.startsWith(fallback.url("/").toString()) == true
+                },
+            )
         } finally {
             fallback.close()
         }

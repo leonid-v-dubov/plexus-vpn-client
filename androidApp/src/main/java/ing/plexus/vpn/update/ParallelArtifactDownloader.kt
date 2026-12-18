@@ -25,20 +25,30 @@ internal class ParallelArtifactDownloader(
     private val client: OkHttpClient = defaultClient(),
     private val maxAttemptsPerChunk: Int = DefaultMaxAttemptsPerChunk,
 ) {
+    data class ArtifactDownloadReport(
+        val chunks: List<ChunkDownload>,
+    )
+
+    data class ChunkDownload(
+        val url: String?,
+        val attempts: Int,
+    )
+
     suspend fun download(
         urls: List<String>,
         sizeBytes: Long,
         chunkFile: (Int) -> File,
-    ) {
+    ): ArtifactDownloadReport {
         require(urls.isNotEmpty()) { "at least one artifact URL is required" }
         val ranges = UpdateDownloadChunks.ranges(sizeBytes)
-        coroutineScope {
+        val chunks = coroutineScope {
             ranges.mapIndexed { index, range ->
                 async(Dispatchers.IO) {
                     downloadChunkWithRetries(urls, range, sizeBytes, chunkFile(index))
                 }
             }.awaitAll()
         }
+        return ArtifactDownloadReport(chunks)
     }
 
     private suspend fun downloadChunkWithRetries(
@@ -46,14 +56,17 @@ internal class ParallelArtifactDownloader(
         range: LongRange,
         sizeBytes: Long,
         file: File,
-    ) {
+    ): ChunkDownload {
         var lastFailure: IOException? = null
         repeat(maxAttemptsPerChunk) { attemptIndex ->
             currentCoroutineContext().ensureActive()
             val url = urls[attemptIndex % urls.size]
             try {
-                downloadChunkOnce(url, range, sizeBytes, file)
-                return
+                val fetched = downloadChunkOnce(url, range, sizeBytes, file)
+                return ChunkDownload(
+                    url = if (fetched) url else null,
+                    attempts = if (fetched) attemptIndex + 1 else 0,
+                )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: IOException) {
@@ -72,14 +85,14 @@ internal class ParallelArtifactDownloader(
         range: LongRange,
         sizeBytes: Long,
         file: File,
-    ) {
+    ): Boolean {
         val expectedBytes = range.endInclusive - range.start + 1L
         var existingBytes = if (file.isFile) file.length() else 0L
         if (existingBytes > expectedBytes) {
             if (!file.delete()) throw IOException("stale update chunk is locked")
             existingBytes = 0L
         }
-        if (existingBytes == expectedBytes) return
+        if (existingBytes == expectedBytes) return false
         file.parentFile?.let { parent ->
             if (!parent.exists() && !parent.mkdirs()) throw IOException("update chunk storage unavailable")
         }
@@ -133,6 +146,7 @@ internal class ParallelArtifactDownloader(
         } finally {
             cancellationRegistration.dispose()
         }
+        return true
     }
 
     private fun validateResponse(

@@ -101,7 +101,7 @@ class AppUpdateDownloadService : Service() {
         diagnosticLog.basic(
             "update.download.start",
             "version" to stored.version,
-            "artifactHost" to artifactHostLabel(stored.downloadBaseUrl),
+            "preferredArtifactHost" to artifactHostLabel(stored.downloadBaseUrl),
             "sizeBytes" to stored.sizeBytes,
             "chunks" to UpdateDownloadChunks.ranges(stored.sizeBytes).size,
             "resumeBytes" to resumedBytes,
@@ -114,7 +114,7 @@ class AppUpdateDownloadService : Service() {
         }
         downloadJob = serviceScope.launch {
             try {
-                withContext(Dispatchers.IO) {
+                val downloadReport = withContext(Dispatchers.IO) {
                     ParallelArtifactDownloader().download(
                         urls = controller.artifactDownloadUrls(stored),
                         sizeBytes = stored.sizeBytes,
@@ -128,9 +128,18 @@ class AppUpdateDownloadService : Service() {
                 controller.noteDownloadSucceeded(stored.downloadToken)
                 val durationMs = (SystemClock.elapsedRealtime() - startedAtElapsedMs).coerceAtLeast(1L)
                 val transferredBytes = (artifact.length() - resumedBytes).coerceAtLeast(0L)
+                val apiChunks = downloadReport.chunks.count { chunk ->
+                    chunk.url?.let(::artifactHostLabel) == ApiArtifactHost
+                }
+                val ruChunks = downloadReport.chunks.count { chunk ->
+                    chunk.url?.let(::artifactHostLabel) == RuArtifactHost
+                }
                 val finishFields = mutableListOf<Pair<String, Any?>>(
                     "outcome" to "success",
-                    "artifactHost" to artifactHostLabel(stored.downloadBaseUrl),
+                    "preferredArtifactHost" to artifactHostLabel(stored.downloadBaseUrl),
+                    "apiFetchedChunks" to apiChunks,
+                    "ruFetchedChunks" to ruChunks,
+                    "maxChunkAttempts" to downloadReport.chunks.maxOf { it.attempts },
                     "sizeBytes" to artifact.length(),
                     "transferredBytes" to transferredBytes,
                     "durationMs" to durationMs,
@@ -147,7 +156,7 @@ class AppUpdateDownloadService : Service() {
                 diagnosticLog.basic(
                     "update.download.finish",
                     "outcome" to "failure",
-                    "artifactHost" to artifactHostLabel(stored.downloadBaseUrl),
+                    "preferredArtifactHost" to artifactHostLabel(stored.downloadBaseUrl),
                     "error" to failure,
                     "durationMs" to durationMs,
                 )
@@ -289,6 +298,8 @@ class AppUpdateDownloadService : Service() {
         private const val ProgressUnits = 1_000
         private const val WakeLockTimeoutMs = 30L * 60 * 1000
         private const val WakeLockTag = "plexus:update-download"
+        private const val ApiArtifactHost = "api.plexus.ing"
+        private const val RuArtifactHost = "ru.api.plexus.ing"
         private val TerminalStates = setOf(
             AppUpdateController.DownloadStatus.Successful,
             AppUpdateController.DownloadStatus.Failed,
