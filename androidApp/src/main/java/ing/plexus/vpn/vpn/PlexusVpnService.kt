@@ -63,6 +63,7 @@ import ing.plexus.vpn.net.UnderlyingNetworkSelection
 import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
 import ing.plexus.vpn.net.BootstrapDnsResolverSelector
 import ing.plexus.vpn.net.DirectRuReachabilityProber
+import ing.plexus.vpn.net.InternetBaselineProber
 import ing.plexus.vpn.net.PrimaryTransportProber
 import ing.plexus.vpn.net.protectTcpSocketBeforeConnect
 import ing.plexus.vpn.reliability.TunnelStartRestorer
@@ -120,6 +121,7 @@ class PlexusVpnService : VpnService() {
     @Volatile private var bootstrapDnsSelection: Pair<String, String?>? = null
     private val primaryTransportProber = PrimaryTransportProber()
     private val directRuProber = DirectRuReachabilityProber()
+    private val internetBaselineProber = InternetBaselineProber()
     private var connectJob: Job? = null
     private var splitTunnelSettingsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
     private var nightSaverSettingsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
@@ -183,7 +185,15 @@ class PlexusVpnService : VpnService() {
             nowEpochSeconds = { System.currentTimeMillis() / 1000L },
         )
         networkIdentityProvider = AndroidNetworkIdentityProvider(applicationContext)
-        availabilityReporter = AvailabilityReporter(applicationContext, settingsStore, networkIdentityProvider)
+        availabilityReporter = AvailabilityReporter(
+            applicationContext,
+            settingsStore,
+            networkIdentityProvider,
+            baselineProbe = {
+                internetBaselineProber.probe(InternetBaselineProbeTimeoutMs) { socket -> protect(socket) }
+            },
+            classificationScope = serviceScope,
+        )
         installationIdentityStore = InstallationIdentityStore(applicationContext)
         directReachabilityRepository = DirectReachabilityRepository(
             JsonDirectReachabilityStore(applicationContext),
@@ -231,6 +241,7 @@ class PlexusVpnService : VpnService() {
     }
 
     override fun onRevoke() {
+        availabilityReporter.endUsage()
         VpnReliabilityController.markUserDisconnected(applicationContext)
         val revokeGeneration = generation
         mainHandler.post {
@@ -247,6 +258,7 @@ class PlexusVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        availabilityReporter.endUsage()
         mainHandler.removeCallbacks(splitTunnelRestartRunnable)
         splitTunnelSettingsListener?.let(settingsStore::unregisterSplitTunnelChangeListener)
         nightSaverSettingsListener?.let(settingsStore::unregisterPreferenceChangeListener)
@@ -391,6 +403,7 @@ class PlexusVpnService : VpnService() {
         when (progress) {
             is ConnectProgress.CandidatesOrdered -> Unit
             is ConnectProgress.AttemptStarted -> {
+                if (!ephemeralTunnel) availabilityReporter.recordConnectStarted(progress.endpoint)
                 endpointId = progress.endpoint.id
                 val title = localizedEndpointTitle(progress.endpoint)
                 val detail = if (progress.retryOfEndpoint) {
@@ -409,7 +422,13 @@ class PlexusVpnService : VpnService() {
             }
             is ConnectProgress.AttemptFailed -> {
                 if (!ephemeralTunnel) {
-                    availabilityReporter.recordConnect(progress.endpoint, false, progress.failureClass, null)
+                    availabilityReporter.recordConnect(
+                        progress.endpoint,
+                        false,
+                        progress.failureClass,
+                        null,
+                        continuesConnecting = progress.nextEndpoint != null,
+                    )
                     if (progress.nextEndpoint == null) scheduleAvailabilityFlush(PostConnectFlushDelayMs)
                 }
                 ConnectFailureDiagnostics.write(
@@ -1176,6 +1195,7 @@ class PlexusVpnService : VpnService() {
 
     private fun finishNoEndpoints(startGeneration: Int) {
         if (startGeneration != generation) return
+        availabilityReporter.endUsage()
         connectedEndpoint = null
         // No-endpoints is a failure boundary exactly like total connect
         // failure: with the soft kill switch enabled, replacing the existing
@@ -1331,6 +1351,7 @@ class PlexusVpnService : VpnService() {
     }
 
     private fun stopTunnel() {
+        availabilityReporter.endUsage()
         generation++
         connectJob?.cancel()
         connectedEndpoint = null
@@ -1879,6 +1900,7 @@ class PlexusVpnService : VpnService() {
         private const val DirectRuProbeIntervalMs = 120_000L
         private const val NightDirectRuProbeIntervalMs = 600_000L
         private const val DirectRuProbeTimeoutMs = 9_000L
+        private const val InternetBaselineProbeTimeoutMs = 6_000L
         private const val RecoveryProbeEndpointLimit = 3
         private const val RequiredRecoverySuccesses = 3
         private const val FailedRecoveryHolddownMs = 300_000L

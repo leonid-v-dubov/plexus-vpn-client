@@ -151,6 +151,32 @@ class AvailabilityQueueTest {
     }
 
     @Test
+    fun `duration totals merge inside one heartbeat bucket`() {
+        val queue = AvailabilityQueue(FakeAndroidContext(temporaryFolder.newFolder()))
+        val template = heartbeatTemplate("2026-12-15T20:00:00Z")
+
+        queue.addHeartbeatDurations(template, verifiedSeconds = 20)
+        queue.addHeartbeatDurations(template, verifiedSeconds = 7, degradedSeconds = 3)
+        queue.addHeartbeatDurations(template, outageSeconds = 5)
+
+        val heartbeat = queue.pending().single().heartbeat!!
+        assertEquals(27, heartbeat.verifiedSeconds)
+        assertEquals(3, heartbeat.degradedSeconds)
+        assertEquals(5, heartbeat.outageSeconds)
+    }
+
+    @Test
+    fun `baseline classification backfills a pending connect event`() {
+        val queue = AvailabilityQueue(FakeAndroidContext(temporaryFolder.newFolder()))
+        val event = connectEvent("2026-12-15T20:00:00Z")
+        queue.append(event)
+
+        queue.updateConnectInternetState(event.id, "none")
+
+        assertEquals("none", queue.pending().single().connect!!.internetState)
+    }
+
+    @Test
     fun `corrupt queue content degrades to an empty queue`() {
         val folder = temporaryFolder.newFolder()
         java.io.File(folder, "availability-queue.jsonl").writeText("not json at all\n{\"broken\":true}\n")

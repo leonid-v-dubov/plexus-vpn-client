@@ -18,7 +18,7 @@ class AvailabilityWireTest {
         measuredAt = "2026-12-15T20:01:00Z",
         network = AvailabilityNetwork(type = "cellular", country = "ru", operatorMccMnc = "25001", roaming = false),
         route = AvailabilityRoute(protocol = "vless-reality", routeClass = "direct"),
-        connect = AvailabilityConnect(success = false, failureClass = "ConnectTimeout", latencyMs = null),
+        connect = AvailabilityConnect(success = false, failureClass = "ConnectTimeout", latencyMs = null, internetState = "ru-only"),
     )
 
     @Test
@@ -32,7 +32,33 @@ class AvailabilityWireTest {
         assertEquals(event.network.operatorMccMnc, decoded.network.operatorMccMnc)
         assertEquals(event.route.routeClass, decoded.route.routeClass)
         assertEquals(event.connect!!.failureClass, decoded.connect!!.failureClass)
+        assertEquals("ru-only", decoded.connect!!.internetState)
         assertEquals(1, decoded.delivery.uploadAttempts)
+    }
+
+    @Test
+    fun `schema v2 measurement fields survive the queue roundtrip`() {
+        val event = AvailabilityEvent(
+            id = "v2", kind = AvailabilityEvent.KindHeartbeat, measuredAt = "2026-12-18T09:00:00Z",
+            network = AvailabilityNetwork(type = "wifi", country = "ru", operatorMccMnc = null, roaming = false),
+            route = AvailabilityRoute(protocol = "vless-reality", routeClass = "msk-relay"),
+            heartbeat = AvailabilityHeartbeat(
+                verifyFailed = 2,
+                verifyFailedNoInternet = 1,
+                verifyFailedInternetUnknown = 1,
+                verifiedSeconds = 600,
+                degradedSeconds = 20,
+                outageSeconds = 7,
+            ),
+        )
+
+        val decoded = AvailabilityWire.decodeEvent(AvailabilityWire.encodeEvent(event))!!
+
+        assertEquals(1, decoded.heartbeat!!.verifyFailedNoInternet)
+        assertEquals(1, decoded.heartbeat!!.verifyFailedInternetUnknown)
+        assertEquals(600, decoded.heartbeat!!.verifiedSeconds)
+        assertEquals(20, decoded.heartbeat!!.degradedSeconds)
+        assertEquals(7, decoded.heartbeat!!.outageSeconds)
     }
 
     @Test

@@ -589,8 +589,11 @@ do not erode those boundaries inside this repository.
   (default off). `AvailabilityReporter` records coarse cohort outcomes at the
   connect/passive-verification seams of `PlexusVpnService` - operator PLMN (reduced
   to a group server-side), country, network type, route class/protocol, outcome and
-  failure class, minute-precision timestamps. Never: account, device, endpoint
-  addresses or ids, route ids, network names, traffic content.
+  failure class, minute-precision timestamps, client-side aggregated
+  verified/degraded/outage seconds inside 15-minute buckets, and the coarse
+  direct-internet baseline state (global/ru-only/none/unknown). Never: account,
+  device, endpoint addresses or ids, route ids, network names, baseline probe
+  targets, traffic content.
 - `AvailabilityQueue` is the durable honest-delivery store: measurements taken while
   the API is unreachable upload later with their original measurement minute,
   `uploadAttempts` counts every try (1 = first-try delivery) and `blockedWhileOnline`
@@ -600,7 +603,13 @@ do not erode those boundaries inside this repository.
   `isEndpointHealthRelevant` filter as the health journal); offline devices record
   nothing; ephemeral measurement tunnels are excluded.
 - Heartbeat evidence merges into wall-clock 15-minute buckets per cohort, so passive
-  verification volume stays small before it ever reaches the server.
+  verification volume stays small before it ever reaches the server. Usage time is
+  accrued client-side into those buckets; exact connect/disconnect transition times
+  stay in memory and never leave the device.
+- Direct Internet baseline probes run only to classify failures, use credential-free
+  HTTPS outside the tunnel against compile-time mass-market references, and are
+  asynchronous so they can never delay failover. Only their coarse outcome leaves
+  the device; target hostnames do not.
 - Any change to what leaves the device here must update the toggle copy, the privacy
   policy (mind `vpn/legal-privacy-policy.html`), the Play data-safety form and the
   vault page `vpn-availability-reporting` in the same session.

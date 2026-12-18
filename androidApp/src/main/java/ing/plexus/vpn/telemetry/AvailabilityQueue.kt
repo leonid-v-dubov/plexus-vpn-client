@@ -35,26 +35,66 @@ class AvailabilityQueue(context: Context) {
      *  boundary simply opens a fresh partial bucket — server-side aggregation
      *  sums them back together. */
     fun incrementHeartbeat(template: AvailabilityEvent, counter: HeartbeatCounter) {
+        updateHeartbeat(template) { heartbeat ->
+            when (counter) {
+                HeartbeatCounter.VerifyOk -> heartbeat.copy(verifyOk = heartbeat.verifyOk + 1)
+                HeartbeatCounter.VerifyFailed -> heartbeat.copy(verifyFailed = heartbeat.verifyFailed + 1)
+                HeartbeatCounter.TrafficProven -> heartbeat.copy(trafficProven = heartbeat.trafficProven + 1)
+                HeartbeatCounter.VerifyFailedNoInternet ->
+                    heartbeat.copy(verifyFailedNoInternet = heartbeat.verifyFailedNoInternet + 1)
+                HeartbeatCounter.VerifyFailedInternetUnknown ->
+                    heartbeat.copy(verifyFailedInternetUnknown = heartbeat.verifyFailedInternetUnknown + 1)
+            }
+        }
+    }
+
+    /** Adds client-side aggregated state seconds to the coarse heartbeat bucket.
+     *  The runtime tracker passes only bucket totals; exact transition times stay
+     *  in memory and never become wire data. */
+    fun addHeartbeatDurations(
+        template: AvailabilityEvent,
+        verifiedSeconds: Int = 0,
+        degradedSeconds: Int = 0,
+        outageSeconds: Int = 0,
+    ) {
+        if (verifiedSeconds <= 0 && degradedSeconds <= 0 && outageSeconds <= 0) return
+        updateHeartbeat(template) { heartbeat ->
+            heartbeat.copy(
+                verifiedSeconds = heartbeat.verifiedSeconds + verifiedSeconds,
+                degradedSeconds = heartbeat.degradedSeconds + degradedSeconds,
+                outageSeconds = heartbeat.outageSeconds + outageSeconds,
+            )
+        }
+    }
+
+    /** Backfills the asynchronous direct-internet baseline onto a still-pending
+     *  connect measurement. If the row already uploaded, the classification is
+     *  simply absent — an honest unknown, never a fabricated positive. */
+    fun updateConnectInternetState(eventId: String, internetState: String) {
+        synchronized(Lock) {
+            var changed = false
+            val updated = readLocked().map { event ->
+                if (event.id == eventId && event.kind == AvailabilityEvent.KindConnect && event.connect != null) {
+                    changed = true
+                    event.copy(connect = event.connect.copy(internetState = internetState))
+                } else {
+                    event
+                }
+            }
+            if (changed) writeLocked(pruneLocked(updated))
+        }
+    }
+
+    private fun updateHeartbeat(template: AvailabilityEvent, transform: (AvailabilityHeartbeat) -> AvailabilityHeartbeat) {
         synchronized(Lock) {
             val events = readLocked().toMutableList()
             val key = template.heartbeatKey ?: return
             val index = events.indexOfFirst { it.heartbeatKey == key }
             if (index < 0) {
-                val initial = when (counter) {
-                    HeartbeatCounter.VerifyOk -> AvailabilityHeartbeat(verifyOk = 1)
-                    HeartbeatCounter.VerifyFailed -> AvailabilityHeartbeat(verifyFailed = 1)
-                    HeartbeatCounter.TrafficProven -> AvailabilityHeartbeat(trafficProven = 1)
-                }
-                events += template.copy(heartbeat = initial)
+                events += template.copy(heartbeat = transform(AvailabilityHeartbeat()))
             } else {
                 val current = events[index]
-                val heartbeat = current.heartbeat ?: AvailabilityHeartbeat()
-                val updated = when (counter) {
-                    HeartbeatCounter.VerifyOk -> heartbeat.copy(verifyOk = heartbeat.verifyOk + 1)
-                    HeartbeatCounter.VerifyFailed -> heartbeat.copy(verifyFailed = heartbeat.verifyFailed + 1)
-                    HeartbeatCounter.TrafficProven -> heartbeat.copy(trafficProven = heartbeat.trafficProven + 1)
-                }
-                events[index] = current.copy(heartbeat = updated)
+                events[index] = current.copy(heartbeat = transform(current.heartbeat ?: AvailabilityHeartbeat()))
             }
             writeLocked(pruneLocked(events))
         }
@@ -103,6 +143,8 @@ class AvailabilityQueue(context: Context) {
         VerifyOk,
         VerifyFailed,
         TrafficProven,
+        VerifyFailedNoInternet,
+        VerifyFailedInternetUnknown,
     }
 
     private fun pruneLocked(events: List<AvailabilityEvent>): List<AvailabilityEvent> {
