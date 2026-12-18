@@ -78,6 +78,12 @@ object VpnProcessDeathRecorder {
             "subreason" to subReason,
             "importance" to info.importance,
             "desired" to desiredConnected,
+            // Exemption state at detection time, not at death time — still the
+            // best available evidence when judging OEM kill candidates.
+            "batteryExempt" to runCatching {
+                context.getSystemService(android.os.PowerManager::class.java)
+                    ?.isIgnoringBatteryOptimizations(context.packageName)
+            }.getOrNull(),
         )
     }
 }
