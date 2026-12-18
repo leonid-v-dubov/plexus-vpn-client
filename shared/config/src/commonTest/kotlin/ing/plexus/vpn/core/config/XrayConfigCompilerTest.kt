@@ -668,7 +668,7 @@ class XrayConfigCompilerTest {
     }
 
     @Test
-    fun disabledDnsFilterKeepsLegacyConfigShape() {
+    fun disabledDnsFilterOmitsOnlyTheFilterArtifacts() {
         val endpoint = Endpoint(
             id = "endpoint", title = "Finland", protocol = TransportProtocol.VlessReality,
             server = "vpn.example", port = 8443,
