@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Environment
+import android.os.SystemClock
 import androidx.core.content.FileProvider
 import ing.plexus.vpn.core.api.AppUpdateArtifact
 import ing.plexus.vpn.core.api.AppUpdateManifest
@@ -14,9 +15,25 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
 
 enum class UpdateCheckSource(val wireValue: String) {
     InApp("in-app"),
@@ -26,13 +43,17 @@ enum class UpdateCheckSource(val wireValue: String) {
 
 private class UpdateHttpStatusException(val httpStatus: Int) : IOException("update host unavailable: $httpStatus")
 
-class UpdateOverallTimeoutException : IOException("overall update check timeout")
-
 /** Direct-distribution update control plane. The manifest and binaries are
  * fetched from the DNS-only machine hosts, never through the Cloudflare-facing
  * browser host. Downloads themselves are delegated to the platform
  * DownloadManager; the app installs only after size and SHA-256 verification. */
-class AppUpdateController(private val context: Context) {
+class AppUpdateController(
+    private val context: Context,
+    private val fetcher: ManifestFetcher = OkHttpManifestFetcher(),
+    private val hedgeDelayMs: Long = DefaultHedgeDelayMs,
+    private val perHostBudgetMs: Long = DefaultPerHostBudgetMs,
+    private val signatureVerifier: (AppUpdateManifest) -> Boolean = { AppUpdateSignatureVerifier.verify(it) },
+) {
     data class Update(
         val version: String,
         val versionCode: Int,
@@ -69,7 +90,7 @@ class AppUpdateController(private val context: Context) {
         val totalBytes: Long,
     )
 
-    private data class FetchResponse(
+    data class FetchResponse(
         val statusCode: Int,
         val body: String,
         val byteCount: Int,
@@ -78,116 +99,64 @@ class AppUpdateController(private val context: Context) {
     private val preferences = context.getSharedPreferences(PreferencesName, Context.MODE_PRIVATE)
     private val downloadManager: DownloadManager? = context.getSystemService(DownloadManager::class.java)
 
-    fun checkForUpdate(
+    /** Outcome of one host attempt: a signed, valid manifest always decides —
+     * even when its answer is "up to date" — while every transport or
+     * validation failure falls through to the other host. */
+    private sealed interface HostOutcome {
+        data class Decided(val update: Update?) : HostOutcome
+        data class Failed(val error: IOException) : HostOutcome
+    }
+
+    /** Transport seam for the manifest fetch. Production rides OkHttp because
+     * `Call.cancel()` genuinely aborts in-flight connect/read work — unlike
+     * thread interruption, which blocking DNS and connect ignore — while tests
+     * inject scripted fetchers to pin the hedging behaviour. */
+    fun interface ManifestFetcher {
+        suspend fun fetch(url: String): FetchResponse
+    }
+
+    /** Hedged manifest check: the fallback host starts as soon as the primary
+     * fails or once the hedge window elapses without a decision, so one
+     * stalled DNS lookup or connect can no longer eat the whole check budget.
+     * Each attempt is additionally capped by its own budget, and the first
+     * host producing a valid signed manifest decides — error-shaped answers
+     * must never outrank a proven authentic one. */
+    suspend fun checkForUpdate(
         currentVersionCode: Int,
         supportedAbis: List<String>,
         diagnosticLog: DiagnosticLog? = null,
         source: UpdateCheckSource = UpdateCheckSource.Unknown,
-        throwIfCancelled: () -> Unit = {},
-        overallDeadlineMs: Long? = null,
-    ): Update? {
-        var lastFailure: IOException? = null
+    ): Update? = supervisorScope {
+        val results = Channel<HostOutcome>(capacity = UpdateHosts.size)
+        val jobs = mutableListOf<Job>()
+        var previousOutcome: CompletableDeferred<HostOutcome>? = null
         UpdateHosts.forEach { host ->
-            throwIfPastDeadline(overallDeadlineMs, throwIfCancelled)
-            val hostLabel = hostLabel(host)
-            val startedAtNanos = System.nanoTime()
-            diagnosticLog?.verbose(
-                "update.fetch.start",
-                "source" to source.wireValue,
-                "host" to hostLabel,
-            )
-            try {
-                val response = fetch(host + ManifestPath, throwIfCancelled, overallDeadlineMs)
-                diagnosticLog?.verbose(
-                    "update.fetch.finish",
-                    "source" to source.wireValue,
-                    "host" to hostLabel,
-                    "httpStatus" to response.statusCode,
-                    "bytes" to response.byteCount,
-                    "durationMs" to elapsedMs(startedAtNanos),
-                )
-                val manifest = AppUpdateManifestParser.parse(response.body)
-                if (manifest == null) {
-                    diagnosticLog?.basic(
-                        "update.manifest.invalid",
-                        "source" to source.wireValue,
-                        "host" to hostLabel,
-                    )
-                    throw IOException("invalid update manifest")
+            val chainedTo = previousOutcome
+            val outcome = CompletableDeferred<HostOutcome>()
+            previousOutcome = outcome
+            jobs += launch {
+                if (chainedTo != null) {
+                    // Hedged start: run immediately once the previous host has
+                    // failed, otherwise when the hedge window passes — but stay
+                    // parked entirely when that host actually decided.
+                    val failedFast = withTimeoutOrNull(hedgeDelayMs) {
+                        chainedTo.await() is HostOutcome.Failed
+                    }
+                    if (failedFast == false) return@launch
                 }
-                if (!AppUpdateSignatureVerifier.verify(manifest)) {
-                    // unsigned or wrongly signed manifests are attack-shaped
-                    // exactly like malformed ones — TLS and the artifact hash
-                    // alone never proved the document came from the owner
-                    diagnosticLog?.basic(
-                        "update.manifest.signature-invalid",
-                        "source" to source.wireValue,
-                        "host" to hostLabel,
-                    )
-                    throw IOException("update manifest signature invalid")
+                val attempt = runHostAttempt(host, currentVersionCode, supportedAbis, diagnosticLog, source)
+                outcome.complete(attempt)
+                results.send(attempt)
+            }
+        }
+        var lastFailure: IOException? = null
+        repeat(jobs.size) {
+            when (val result = results.receive()) {
+                is HostOutcome.Decided -> {
+                    jobs.forEach { it.cancel() }
+                    return@supervisorScope result.update
                 }
-                diagnosticLog?.verbose(
-                    "update.manifest.parsed",
-                    "source" to source.wireValue,
-                    "host" to hostLabel,
-                    "manifestVersionCode" to manifest.versionCode,
-                    "artifactCount" to manifest.artifacts.size,
-                )
-                if (manifest.versionCode <= currentVersionCode) {
-                    diagnosticLog?.verbose(
-                        "update.selection",
-                        "source" to source.wireValue,
-                        "outcome" to "up-to-date",
-                        "currentVersionCode" to currentVersionCode,
-                        "manifestVersionCode" to manifest.versionCode,
-                    )
-                    return null
-                }
-                val (abi, artifact) = manifest.selectArtifact(supportedAbis) ?: run {
-                    diagnosticLog?.verbose(
-                        "update.selection",
-                        "source" to source.wireValue,
-                        "outcome" to "no-supported-artifact",
-                        "currentVersionCode" to currentVersionCode,
-                        "manifestVersionCode" to manifest.versionCode,
-                    )
-                    return null
-                }
-                val update = Update(
-                    version = manifest.version,
-                    versionCode = manifest.versionCode,
-                    abi = abi,
-                    artifact = artifact,
-                    downloadBaseUrl = host + DownloadsPath,
-                )
-                noteDiscoveredUpdate(update)
-                diagnosticLog?.basic(
-                    "update.discovered",
-                    "source" to source.wireValue,
-                    "version" to update.version,
-                    "versionCode" to update.versionCode,
-                    "abi" to update.abi,
-                    "sizeBytes" to update.artifact.sizeBytes,
-                )
-                return update
-            } catch (timeout: UpdateOverallTimeoutException) {
-                diagnosticLog?.basic(
-                    "update.fetch.timeout",
-                    "source" to source.wireValue,
-                    "host" to hostLabel,
-                    "durationMs" to elapsedMs(startedAtNanos),
-                )
-                throw timeout
-            } catch (failure: IOException) {
-                lastFailure = failure
-                val fields = mutableListOf<Pair<String, Any?>>(
-                    "source" to source.wireValue,
-                    "host" to hostLabel,
-                    "error" to failure,
-                    "durationMs" to elapsedMs(startedAtNanos),
-                )
-                (failure as? UpdateHttpStatusException)?.let { fields += "httpStatus" to it.httpStatus }
-                diagnosticLog?.verbose("update.fetch.failure", *fields.toTypedArray())
+                is HostOutcome.Failed -> lastFailure = result.error
             }
         }
         val failure = lastFailure ?: IOException("update host unavailable")
@@ -197,6 +166,157 @@ class AppUpdateController(private val context: Context) {
             "error" to failure,
         )
         throw failure
+    }
+
+    /** Attempt timing on the monotonic clock: durations count only the time
+     * the device was actually awake (`uptimeMillis`), while the realtime delta
+     * additionally includes suspend. The difference is logged as device sleep
+     * so a doze window no longer masquerades as a multi-minute DNS stall. */
+    private class AttemptClock {
+        private val startUptimeMs = SystemClock.uptimeMillis()
+        private val startRealtimeMs = SystemClock.elapsedRealtime()
+
+        fun durationMs(): Long = SystemClock.uptimeMillis() - startUptimeMs
+
+        fun deviceSleepMs(): Long {
+            val realtime = SystemClock.elapsedRealtime() - startRealtimeMs
+            return (realtime - durationMs()).coerceAtLeast(0L)
+        }
+
+        fun appendTo(fields: MutableList<Pair<String, Any?>>) {
+            fields += "durationMs" to durationMs()
+            val sleptMs = deviceSleepMs()
+            if (sleptMs >= SignificantSleepMs) fields += "deviceSleepMs" to sleptMs
+        }
+    }
+
+    private suspend fun runHostAttempt(
+        host: String,
+        currentVersionCode: Int,
+        supportedAbis: List<String>,
+        diagnosticLog: DiagnosticLog?,
+        source: UpdateCheckSource,
+    ): HostOutcome {
+        val hostLabel = hostLabel(host)
+        val clock = AttemptClock()
+        diagnosticLog?.verbose(
+            "update.fetch.start",
+            "source" to source.wireValue,
+            "host" to hostLabel,
+        )
+        return try {
+            val decided = withTimeoutOrNull(perHostBudgetMs) {
+                attemptHost(host, hostLabel, clock, currentVersionCode, supportedAbis, diagnosticLog, source)
+            }
+            if (decided != null) {
+                decided
+            } else {
+                val fields = mutableListOf<Pair<String, Any?>>(
+                    "source" to source.wireValue,
+                    "host" to hostLabel,
+                )
+                clock.appendTo(fields)
+                diagnosticLog?.basic("update.fetch.timeout", *fields.toTypedArray())
+                HostOutcome.Failed(IOException("update host attempt timed out"))
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            val error = failure as? IOException ?: IOException("update host attempt failed", failure)
+            val fields = mutableListOf<Pair<String, Any?>>(
+                "source" to source.wireValue,
+                "host" to hostLabel,
+                "error" to error,
+            )
+            clock.appendTo(fields)
+            (error as? UpdateHttpStatusException)?.let { fields += "httpStatus" to it.httpStatus }
+            diagnosticLog?.verbose("update.fetch.failure", *fields.toTypedArray())
+            HostOutcome.Failed(error)
+        }
+    }
+
+    private suspend fun attemptHost(
+        host: String,
+        hostLabel: String,
+        clock: AttemptClock,
+        currentVersionCode: Int,
+        supportedAbis: List<String>,
+        diagnosticLog: DiagnosticLog?,
+        source: UpdateCheckSource,
+    ): HostOutcome.Decided {
+        val response = fetcher.fetch(host + ManifestPath)
+        val fields = mutableListOf<Pair<String, Any?>>(
+            "source" to source.wireValue,
+            "host" to hostLabel,
+            "httpStatus" to response.statusCode,
+            "bytes" to response.byteCount,
+        )
+        clock.appendTo(fields)
+        diagnosticLog?.verbose("update.fetch.finish", *fields.toTypedArray())
+        val manifest = AppUpdateManifestParser.parse(response.body)
+        if (manifest == null) {
+            diagnosticLog?.basic(
+                "update.manifest.invalid",
+                "source" to source.wireValue,
+                "host" to hostLabel,
+            )
+            throw IOException("invalid update manifest")
+        }
+        if (!signatureVerifier(manifest)) {
+            // unsigned or wrongly signed manifests are attack-shaped
+            // exactly like malformed ones — TLS and the artifact hash
+            // alone never proved the document came from the owner
+            diagnosticLog?.basic(
+                "update.manifest.signature-invalid",
+                "source" to source.wireValue,
+                "host" to hostLabel,
+            )
+            throw IOException("update manifest signature invalid")
+        }
+        diagnosticLog?.verbose(
+            "update.manifest.parsed",
+            "source" to source.wireValue,
+            "host" to hostLabel,
+            "manifestVersionCode" to manifest.versionCode,
+            "artifactCount" to manifest.artifacts.size,
+        )
+        if (manifest.versionCode <= currentVersionCode) {
+            diagnosticLog?.verbose(
+                "update.selection",
+                "source" to source.wireValue,
+                "outcome" to "up-to-date",
+                "currentVersionCode" to currentVersionCode,
+                "manifestVersionCode" to manifest.versionCode,
+            )
+            return HostOutcome.Decided(null)
+        }
+        val (abi, artifact) = manifest.selectArtifact(supportedAbis) ?: run {
+            diagnosticLog?.verbose(
+                "update.selection",
+                "source" to source.wireValue,
+                "outcome" to "no-supported-artifact",
+                "currentVersionCode" to currentVersionCode,
+                "manifestVersionCode" to manifest.versionCode,
+            )
+            return HostOutcome.Decided(null)
+        }
+        val update = Update(
+            version = manifest.version,
+            versionCode = manifest.versionCode,
+            abi = abi,
+            artifact = artifact,
+            downloadBaseUrl = host + DownloadsPath,
+        )
+        noteDiscoveredUpdate(update)
+        diagnosticLog?.basic(
+            "update.discovered",
+            "source" to source.wireValue,
+            "version" to update.version,
+            "versionCode" to update.versionCode,
+            "abi" to update.abi,
+            "sizeBytes" to update.artifact.sizeBytes,
+        )
+        return HostOutcome.Decided(update)
     }
 
     fun startDownload(update: Update): Long {
@@ -416,52 +536,66 @@ class AppUpdateController(private val context: Context) {
         }
     }
 
-    private fun fetch(url: String, throwIfCancelled: () -> Unit, overallDeadlineMs: Long?): FetchResponse {
-        val connection = URL(url).openConnection() as HttpURLConnection
-        connection.connectTimeout = 10_000
-        connection.readTimeout = 5_000
-        connection.instanceFollowRedirects = false
-        connection.requestMethod = "GET"
-        connection.setRequestProperty("Accept", "application/json")
-        connection.setRequestProperty("User-Agent", "plexus-vpn-android/0.3")
-        return try {
-            throwIfPastDeadline(overallDeadlineMs, throwIfCancelled)
-            val code = connection.responseCode
-            throwIfPastDeadline(overallDeadlineMs, throwIfCancelled)
-            if (code !in 200..299) throw UpdateHttpStatusException(code)
-            val body = connection.inputStream.use { readLimited(it, MaxManifestBytes, throwIfCancelled, overallDeadlineMs) }
-            FetchResponse(code, body.decodeToString(), body.size)
-        } finally {
-            connection.disconnect()
+    private class OkHttpManifestFetcher : ManifestFetcher {
+        private val client = OkHttpClient.Builder()
+            .connectTimeout(ConnectTimeoutMs, TimeUnit.MILLISECONDS)
+            .readTimeout(ReadTimeoutMs, TimeUnit.MILLISECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+
+        override suspend fun fetch(url: String): FetchResponse {
+            val request = Request.Builder()
+                .url(url)
+                .header("Accept", "application/json")
+                .header("User-Agent", "plexus-vpn-android/0.3")
+                .build()
+            val response = executeSuspending(request)
+            return withContext(Dispatchers.IO) {
+                response.use { active ->
+                    if (active.code !in 200..299) throw UpdateHttpStatusException(active.code)
+                    val bytes = active.body.byteStream().use { readLimited(it, MaxManifestBytes) }
+                    FetchResponse(active.code, bytes.decodeToString(), bytes.size)
+                }
+            }
+        }
+
+        /** enqueue-backed suspension: cancelling the coroutine cancels the
+         * call, and OkHttp genuinely aborts in-flight socket work — unlike
+         * thread interruption, which blocking DNS and connect ignore. */
+        private suspend fun executeSuspending(request: Request): Response =
+            suspendCancellableCoroutine { continuation ->
+                val call = client.newCall(request)
+                continuation.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (continuation.isActive) continuation.resumeWithException(e)
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        if (continuation.isActive) {
+                            continuation.resume(response)
+                        } else {
+                            response.close()
+                        }
+                    }
+                })
+            }
+
+        private fun readLimited(input: InputStream, maxBytes: Int): ByteArray {
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                total += read
+                if (total > maxBytes) throw IOException("update manifest too large")
+                output.write(buffer, 0, read)
+            }
+            return output.toByteArray()
         }
     }
-
-    private fun readLimited(
-        input: InputStream,
-        maxBytes: Int,
-        throwIfCancelled: () -> Unit,
-        overallDeadlineMs: Long?,
-    ): ByteArray {
-        val output = ByteArrayOutputStream()
-        val buffer = ByteArray(8192)
-        var total = 0
-        while (true) {
-            throwIfPastDeadline(overallDeadlineMs, throwIfCancelled)
-            val read = input.read(buffer)
-            if (read < 0) break
-            total += read
-            if (total > maxBytes) throw IOException("update manifest too large")
-            output.write(buffer, 0, read)
-        }
-        return output.toByteArray()
-    }
-
-    private fun throwIfPastDeadline(overallDeadlineMs: Long?, throwIfCancelled: () -> Unit) {
-        throwIfCancelled()
-        if (overallDeadlineMs != null && System.currentTimeMillis() >= overallDeadlineMs) throw UpdateOverallTimeoutException()
-    }
-
-    private fun elapsedMs(startedAtNanos: Long): Long = (System.nanoTime() - startedAtNanos) / 1_000_000L
 
     private fun hostLabel(host: String): String = host.removePrefix("https://")
 
@@ -497,6 +631,11 @@ class AppUpdateController(private val context: Context) {
         private const val StagedApkName = "update.apk"
         private const val PartialSuffix = ".partial"
         private const val MaxManifestBytes = 64 * 1024
+        private const val ConnectTimeoutMs = 8_000L
+        private const val ReadTimeoutMs = 5_000L
+        private const val DefaultHedgeDelayMs = 3_000L
+        private const val DefaultPerHostBudgetMs = 12_000L
+        private const val SignificantSleepMs = 500L
         private const val DefaultDownloadBaseUrl = "https://api.plexus.ing$DownloadsPath"
         private val UpdateHosts = listOf("https://api.plexus.ing", "https://ru.api.plexus.ing")
         private val Sha256Pattern = Regex("[0-9a-fA-F]{64}")
