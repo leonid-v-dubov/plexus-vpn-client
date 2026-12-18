@@ -71,8 +71,9 @@ do not erode those boundaries inside this repository.
 - Application inclusion is a union with domain inclusion. Android first uses
   `addAllowedApplication` for the included packages; xray also receives their
   owner UIDs as a proxy rule placed after the ownerless/night block rules and
-  before domain rules. That owner rule is required because the terminal direct
-  catch-all would otherwise turn app-only inclusion back into direct traffic.
+  after the local-network/DNS system rules, but before domain rules. That owner
+  rule is required because the terminal direct catch-all would otherwise turn
+  app-only inclusion back into direct traffic.
   If none of the synced packages is installed, no owner rule exists and the
   inclusion setup degrades to direct instead of accidentally becoming a full
   VPN tunnel. Exclusion mode uses `addDisallowedApplication` as before.
@@ -83,6 +84,12 @@ do not erode those boundaries inside this repository.
   connectivity without a privacy benefit. The rule also covers DNS sent
   directly to private resolvers and survives vkturn whitelist suppress-bypass
   mode; suppression applies to Internet bypasses, not local reachability.
+- Plain UDP/TCP DNS to non-local resolvers is tunnel hygiene, not a user split
+  atom: with filtering disabled an explicit port-53 `proxy` rule precedes user
+  domain/application rules and the inclusion terminal direct catch-all; with
+  filtering enabled the same traffic goes to `dns-filter`. Never let the
+  inclusion catch-all turn plaintext application DNS into physical-network
+  direct traffic.
 - Account synchronization is opt-in and whole-state last-write-wins through
   `GET/PUT /api/vpn/split-tunnel`; there is no line-level merging. Enabling
   sync with divergent local and account copies must ask the user which copy
@@ -119,15 +126,34 @@ do not erode those boundaries inside this repository.
   remain fail-open: a missing or corrupt artifact disables filtering for that
   connect attempt, never VPN connectivity.
 - Routing order is security-sensitive: ownerless and night-saver blackhole UID
-  rules stay first; then the local-network system carve-out goes `direct`,
-  `dns-vpn` internal resolver traffic goes to `proxy`, port-53 TUN traffic goes
-  to `dns-filter`, and only then the inclusion-mode proxied-UID rule, domain
-  rules and terminal direct catch-all. The inclusion UID rule must not precede
-  DNS interception because non-blocked DNS still exits through `proxy` while
-  filtered apps would otherwise bypass the feature.
+  rules stay first; then the local-network system carve-out goes `direct`.
+  With filtering enabled, `dns-vpn` internal resolver traffic goes to `proxy`
+  and port-53 TUN traffic goes to `dns-filter`; with filtering disabled the
+  explicit port-53 rule goes to `proxy`. Only then come the inclusion-mode
+  proxied-UID rule, domain rules and terminal direct catch-all. The inclusion
+  UID rule must not precede the LAN/DNS system rules because non-blocked DNS
+  still exits through `proxy` and LAN reachability must survive inclusion.
 - There are no per-domain logs or blocked-query counters. Any future artifact
   update channel must preserve the zero-telemetry boundary and use signed or
   otherwise strongly authenticated first-party metadata.
+
+## Leak hygiene and kill-switch boundaries
+
+- The dated control-plane/DNS/kill-switch inventory lives in
+  `docs/control-plane-leak-audit.md`. Treat deliberate physical-network probes
+  as part of the threat model: credential-free, bounded, non-user-destination
+  traffic only. Do not add automatic crash analytics or push telemetry under
+  the control-plane umbrella.
+- With the soft kill switch enabled, ordinary failover, total connect failure
+  and the no-endpoints boundary preserve an existing blackhole interface;
+  closing it would turn a reconnect/failure window into direct application
+  traffic. Fail-open behavior without the setting is unchanged, and explicit
+  user stop/revoke still closes the interface because that is user intent.
+- Blackhole reuse requires the same interface shape, including the IPv6 mirror
+  bit. Never reuse a stale `::/0` interface after the underlying network lost
+  global IPv6 merely because mtu/address match. Proactive network-transition
+  repair and atomic/fail-closed forced rebuilds remain structural follow-up
+  issue #181.
 
 ## Transport failover
 
@@ -301,8 +327,12 @@ do not erode those boundaries inside this repository.
   primary connect; a failed return is suppressed before probing again. Do not
   turn this into latency-based exit switching.
 - The credential-free probe never receives endpoint UUIDs or subscription
-  material. It is only a transport-reachability hint; the actual recovery decision
-  is still validated by the normal tunnel-start and traffic-verification path.
+  material. It covers tcp-reality/tcp-tls only; xhttp-reality recovery probing
+  needs a cover-shape-aware design (issue #185), because outer TLS bytes alone
+  neither exercise xhttp framing nor guarantee a large enough cover response.
+  Every probe result remains only a transport-reachability hint and the actual
+  recovery decision is still validated by the normal tunnel-start and
+  traffic-verification path.
 - The vkturn fallback (carrier -> terminator -> AmneziaWG) is a reserve
   transport candidate family: synthetic `AmneziaWg` endpoints per exit join the
   candidate universe last — one per datagram carrier, `<exit>:vkturn@directudp`

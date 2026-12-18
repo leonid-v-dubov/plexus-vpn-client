@@ -139,6 +139,7 @@ class PlexusVpnService : VpnService() {
     private var vkturnSession: VkturnSession? = null
     private var interfaceMtu = 0
     private var interfaceAddress: String? = null
+    private var interfaceIpv6Enabled = false
     private var endpointId: String? = null
     @Volatile private var generation = 0
     private var activeRequest: PendingTunnelStart? = null
@@ -1090,13 +1091,28 @@ class PlexusVpnService : VpnService() {
     private fun finishNoEndpoints(startGeneration: Int) {
         if (startGeneration != generation) return
         connectedEndpoint = null
-        closeTunnel()
+        // No-endpoints is a failure boundary exactly like total connect
+        // failure: with the soft kill switch enabled, replacing the existing
+        // blackhole by direct physical routing would leak applications during
+        // recovery. Keep the interface until a later successful start or an
+        // explicit disconnect; without kill switch the historical fail-open
+        // close remains unchanged.
+        val preserveBlackhole = tunnel != null && settingsStore.killSwitchEnabled()
+        if (preserveBlackhole) {
+            runCatching { engine.stop() }
+            blackholeActive = true
+            refreshForegroundNotification()
+        } else {
+            closeTunnel()
+        }
         stateMachine.failed(endpointId, TunnelErrorCodes.NoEndpoints)
         TunnelStateBus.publishSessionStatsBaseline(null)
         publishState()
         VpnReliabilityController.markConnectFailure(applicationContext)
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        if (!preserveBlackhole) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
     }
 
     private fun text(resourceId: Int, vararg args: Any?): String =
@@ -1278,6 +1294,7 @@ class PlexusVpnService : VpnService() {
         tunnel = null
         interfaceMtu = 0
         interfaceAddress = null
+        interfaceIpv6Enabled = false
     }
 
     private fun publishStoppedIfTunnelInFlight() {
@@ -1502,12 +1519,16 @@ class PlexusVpnService : VpnService() {
             prefixLength: Int = 32,
         ): ParcelFileDescriptor = synchronized(tunnelLock) {
             // Kill-switch blackhole reuse requires the live descriptor and the
-            // same interface shape.
+            // same interface shape. The address-family mirror is part of that
+            // shape: after a cellular-v6 -> wifi-v4 transition a reused ::/0
+            // interface keeps dual-stack applications blackholed even if the
+            // v4 tunnel itself still verifies.
+            val ipv6Available = underlyingHasGlobalIpv6()
             val reusable = tunnel != null &&
-                interfaceMtu == mtu && interfaceAddress == address
+                interfaceMtu == mtu && interfaceAddress == address &&
+                interfaceIpv6Enabled == ipv6Available
             if (settingsStore.killSwitchEnabled() && reusable) return@synchronized tunnel!!
             closeInterfaceLocked()
-            val ipv6Available = underlyingHasGlobalIpv6()
             val builder = Builder()
                 .setSession(text(R.string.app_name))
                 .setMtu(mtu)
@@ -1523,6 +1544,7 @@ class PlexusVpnService : VpnService() {
             tunnel = established
             interfaceMtu = mtu
             interfaceAddress = address
+            interfaceIpv6Enabled = ipv6Available
             val lockdownEnabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 isLockdownEnabled
             } else {

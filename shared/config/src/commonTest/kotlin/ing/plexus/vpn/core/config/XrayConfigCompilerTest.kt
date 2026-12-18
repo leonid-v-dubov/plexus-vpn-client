@@ -191,13 +191,16 @@ class XrayConfigCompilerTest {
         ).jsonObject
         val rules = root.getValue("routing").jsonObject.getValue("rules").jsonArray
         assertFalse(rules[0].jsonObject.containsKey("port"))
-        val domainRule = rules[1].jsonObject
+        val dnsRule = rules[1].jsonObject
+        assertEquals("proxy", dnsRule.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("53", dnsRule.getValue("port").jsonPrimitive.content)
+        val domainRule = rules[2].jsonObject
         assertEquals("direct", domainRule.getValue("outboundTag").jsonPrimitive.content)
         assertEquals(
             listOf("domain:ru", "domain:userapi.com"),
             domainRule.getValue("domain").jsonArray.map { it.jsonPrimitive.content },
         )
-        assertEquals("geoip:private", rules[2].jsonObject.getValue("ip").jsonArray.single().jsonPrimitive.content)
+        assertEquals("geoip:private", rules[3].jsonObject.getValue("ip").jsonArray.single().jsonPrimitive.content)
 
         val androidRoot = Json.parseToJsonElement(
             XrayConfigCompiler.androidTunConfig(XrayConfigCompiler.clientConfig(endpoint, listOf("ru", "userapi.com", "geoip:private")), 42),
@@ -223,11 +226,16 @@ class XrayConfigCompilerTest {
             ),
         ).jsonObject
         val rules = root.getValue("routing").jsonObject.getValue("rules").jsonArray
-        assertEquals("proxy", rules[1].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("direct", rules[0].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        val plaintextDns = rules[1].jsonObject
+        assertEquals("proxy", plaintextDns.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("53", plaintextDns.getValue("port").jsonPrimitive.content)
         assertEquals("proxy", rules[2].jsonObject.getValue("outboundTag").jsonPrimitive.content)
-        val terminal = rules[3].jsonObject
+        assertEquals("proxy", rules[3].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        val terminal = rules[4].jsonObject
         assertEquals("direct", terminal.getValue("outboundTag").jsonPrimitive.content)
         assertEquals("tcp,udp", terminal.getValue("network").jsonPrimitive.content)
+        assertFalse(terminal.containsKey("port"))
 
         val androidRoot = Json.parseToJsonElement(
             XrayConfigCompiler.androidTunConfig(
@@ -245,7 +253,9 @@ class XrayConfigCompilerTest {
         assertEquals("block", androidRules[1].jsonObject.getValue("outboundTag").jsonPrimitive.content)
         assertEquals("direct", androidRules[2].jsonObject.getValue("outboundTag").jsonPrimitive.content)
         assertEquals("proxy", androidRules[3].jsonObject.getValue("outboundTag").jsonPrimitive.content)
-        assertEquals("direct", androidRules[4].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("53", androidRules[3].jsonObject.getValue("port").jsonPrimitive.content)
+        assertEquals("proxy", androidRules[4].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("direct", androidRules[5].jsonObject.getValue("outboundTag").jsonPrimitive.content)
     }
 
     @Test
@@ -260,7 +270,7 @@ class XrayConfigCompilerTest {
             XrayConfigCompiler.androidTunConfig(
                 XrayConfigCompiler.clientConfig(
                     endpoint,
-                    emptyList(),
+                    listOf("example.com"),
                     splitTunnelMode = SplitTunnelMode.Include,
                 ),
                 42,
@@ -269,13 +279,17 @@ class XrayConfigCompilerTest {
         ).jsonObject
         val rules = root.getValue("routing").jsonObject.getValue("rules").jsonArray
         assertEquals("block", rules[0].jsonObject.getValue("outboundTag").jsonPrimitive.content)
-        val appRule = rules[1].jsonObject
+        assertEquals("direct", rules[1].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("proxy", rules[2].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("53", rules[2].jsonObject.getValue("port").jsonPrimitive.content)
+        val appRule = rules[3].jsonObject
         assertEquals("proxy", appRule.getValue("outboundTag").jsonPrimitive.content)
         assertEquals(
             listOf("10042", "10123"),
             appRule.getValue("process").jsonArray.map { it.jsonPrimitive.content },
         )
-        assertEquals("direct", rules[2].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("proxy", rules[4].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("direct", rules[5].jsonObject.getValue("outboundTag").jsonPrimitive.content)
     }
 
     @Test
@@ -295,8 +309,8 @@ class XrayConfigCompilerTest {
             ),
         ).jsonObject
         val rules = root.getValue("routing").jsonObject.getValue("rules").jsonArray
-        assertEquals("proxy", rules[1].jsonObject.getValue("outboundTag").jsonPrimitive.content)
-        assertEquals("direct", rules[2].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("proxy", rules[2].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("direct", rules[3].jsonObject.getValue("outboundTag").jsonPrimitive.content)
     }
 
     @Test
@@ -319,7 +333,10 @@ class XrayConfigCompilerTest {
         assertEquals("freedom", outbounds[1].jsonObject.getValue("protocol").jsonPrimitive.content)
         val rules = root.getValue("routing").jsonObject.getValue("rules").jsonArray
         assertEquals("direct", rules[0].jsonObject.getValue("outboundTag").jsonPrimitive.content)
-        assertEquals("direct", rules[1].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("proxy", rules[1].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("53", rules[1].jsonObject.getValue("port").jsonPrimitive.content)
+        assertEquals("direct", rules[2].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("direct", rules[3].jsonObject.getValue("outboundTag").jsonPrimitive.content)
         // No server material beyond loopback may appear anywhere in the config.
         assertFalse(root.toString().contains("vless"))
         assertFalse(root.toString().contains("reality"))
@@ -341,9 +358,11 @@ class XrayConfigCompilerTest {
             ),
         ).jsonObject
         val rules = root.getValue("routing").jsonObject.getValue("rules").jsonArray
-        assertEquals(1, rules.size)
-        assertEquals("direct", rules.single().jsonObject.getValue("outboundTag").jsonPrimitive.content)
-        assertFalse(rules.single().jsonObject.containsKey("domain"))
+        assertEquals(2, rules.size)
+        assertEquals("direct", rules[0].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertFalse(rules[0].jsonObject.containsKey("domain"))
+        assertEquals("proxy", rules[1].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("53", rules[1].jsonObject.getValue("port").jsonPrimitive.content)
         // The freedom outbound itself stays identical to normal mode.
         val outbounds = root.getValue("outbounds").jsonArray
         assertEquals("freedom", outbounds[1].jsonObject.getValue("protocol").jsonPrimitive.content)
@@ -530,9 +549,11 @@ class XrayConfigCompilerTest {
             XrayConfigCompiler.vkturnClientConfig(endpoint, socksPort = 47818, suppressBypass = true),
         ).jsonObject
         val suppressedRules = suppressed.getValue("routing").jsonObject.getValue("rules").jsonArray
-        assertEquals(1, suppressedRules.size)
-        assertEquals("direct", suppressedRules.single().jsonObject.getValue("outboundTag").jsonPrimitive.content)
-        assertFalse(suppressedRules.single().jsonObject.containsKey("port"))
+        assertEquals(2, suppressedRules.size)
+        assertEquals("direct", suppressedRules[0].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertFalse(suppressedRules[0].jsonObject.containsKey("port"))
+        assertEquals("proxy", suppressedRules[1].jsonObject.getValue("outboundTag").jsonPrimitive.content)
+        assertEquals("53", suppressedRules[1].jsonObject.getValue("port").jsonPrimitive.content)
     }
 
     @Test
