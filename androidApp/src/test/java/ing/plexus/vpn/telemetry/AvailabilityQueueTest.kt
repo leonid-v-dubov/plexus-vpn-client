@@ -176,6 +176,23 @@ class AvailabilityQueueTest {
         assertEquals("none", queue.pending().single().connect!!.internetState)
     }
 
+
+    @Test
+    fun `late baseline correction never recreates an uploaded heartbeat bucket`() {
+        val queue = AvailabilityQueue(FakeAndroidContext(temporaryFolder.newFolder()))
+        val template = heartbeatTemplate("2026-12-15T20:00:00Z")
+
+        assertFalse(queue.incrementExistingHeartbeat(template, AvailabilityQueue.HeartbeatCounter.VerifyFailedNoInternet))
+
+        queue.incrementHeartbeat(template, AvailabilityQueue.HeartbeatCounter.VerifyFailed)
+        assertTrue(queue.incrementExistingHeartbeat(template, AvailabilityQueue.HeartbeatCounter.VerifyFailedNoInternet))
+        assertEquals(1, queue.pending().single().heartbeat!!.verifyFailedNoInternet)
+
+        queue.markUploaded(setOf(queue.pending().single().id))
+        assertFalse(queue.incrementExistingHeartbeat(template, AvailabilityQueue.HeartbeatCounter.VerifyFailedNoInternet))
+        assertTrue(queue.pending().isEmpty())
+    }
+
     @Test
     fun `corrupt queue content degrades to an empty queue`() {
         val folder = temporaryFolder.newFolder()

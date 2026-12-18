@@ -427,7 +427,7 @@ class PlexusVpnService : VpnService() {
                         false,
                         progress.failureClass,
                         null,
-                        continuesConnecting = progress.nextEndpoint != null,
+                        continuesConnecting = progress.continuesConnecting,
                     )
                     if (progress.nextEndpoint == null) scheduleAvailabilityFlush(PostConnectFlushDelayMs)
                 }

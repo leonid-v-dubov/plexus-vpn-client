@@ -605,15 +605,20 @@ do not erode those boundaries inside this repository.
 - Heartbeat evidence merges into wall-clock 15-minute buckets per cohort, so passive
   verification volume stays small before it ever reaches the server. Usage time is
   accrued client-side into those buckets; exact connect/disconnect transition times
-  stay in memory and never leave the device.
+  stay in memory and never leave the device. Negative degraded/outage chunks stay
+  memory-only until their direct-internet baseline is classified: `global`/`ru-only`
+  publishes the buffered bucket seconds, while `none`/`unknown` discards them.
+  Recovery or a successful connect does not by itself prove what the baseline was
+  during the preceding negative interval.
 - Direct Internet baseline probes run only to classify failures, use credential-free
   HTTPS outside the tunnel against compile-time mass-market references, and are
   asynchronous so they can never delay failover. Only their coarse outcome leaves
   the device; target hostnames do not. A connect failure enters the queue as
-  `unknown` until classification completes; uploads wait briefly for in-flight
-  classifications and keep still-pending rows queued, because legacy null would
-  otherwise count as positive VPN evidence and a dead upstream could be misreported
-  as a VPN failure.
+  `unknown` until classification completes; passive failures likewise backfill
+  no-internet/unknown subset counters. Upload coordination is process-wide across
+  the service/UI reporter instances and waits briefly for in-flight classifications,
+  because legacy null would otherwise count as positive VPN evidence and a dead
+  upstream could be misreported as a VPN failure.
 - Any change to what leaves the device here must update the toggle copy, the privacy
   policy (mind `vpn/legal-privacy-policy.html`), the Play data-safety form and the
   vault page `vpn-availability-reporting` in the same session.

@@ -11,6 +11,7 @@ import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
 import ing.plexus.vpn.net.InternetBaselineState
 import ing.plexus.vpn.settings.VpnSettingsStore
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -22,6 +23,7 @@ import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Opt-in availability reporting brain. Recording is a no-op unless the user
@@ -52,19 +54,27 @@ class AvailabilityReporter(
 
     private val appContext = context.applicationContext
     private val queue = AvailabilityQueue(appContext)
-    private val usageTracker = AvailabilityUsageTracker(nowMs = nowMs) { template, verified, degraded, outage ->
-        queue.addHeartbeatDurations(
-            template,
-            verifiedSeconds = verified,
-            degradedSeconds = degraded,
-            outageSeconds = outage,
-        )
+    private val usageTracker = AvailabilityUsageTracker(
+        nowMs = nowMs,
+        consentGeneration = { queueGeneration.get() },
+    ) { template, verified, degraded, outage ->
+        // The toggle race matters: a revocation running concurrently with a
+        // monitor transition must not let the transition write one last row
+        // after the queue was cleared. The settings read is deliberately the
+        // live store, not the enabled snapshot taken when the transition began.
+        synchronized(consentWriteLock) {
+            if (enabled) {
+                queue.addHeartbeatDurations(
+                    template,
+                    verifiedSeconds = verified,
+                    degradedSeconds = degraded,
+                    outageSeconds = outage,
+                )
+            }
+        }
     }
-    private val flushMutex = Mutex()
     private val baselineMutex = Mutex()
-    private val pendingConnectBaselines = ConcurrentHashMap.newKeySet<String>()
     @Volatile private var baselineCache: BaselineCache? = null
-    @Volatile private var lastFailureAtMs = 0L
 
     val enabled: Boolean get() = settingsStore.availabilityReportingEnabled()
 
@@ -74,15 +84,18 @@ class AvailabilityReporter(
      *  of user intent. Baseline probing is failure-triggered and asynchronous,
      *  so it never blocks or taxes the healthy connect path. */
     fun recordConnectStarted(endpoint: Endpoint) {
-        if (!enabled) return
+        if (!enabled) {
+            usageTracker.reset()
+            return
+        }
         val facts = networkIdentityProvider.currentNetworkFacts()
         if (facts.type == "offline") {
+            discardUsageEvidence()
             usageTracker.end()
             return
         }
-        if (!baselineBlocksVpnEvidence(cachedBaselineState())) {
-            usageTracker.connectStarted(endpoint.availabilityRoute(), facts.toWire())
-        }
+        usageTracker.connectStarted(endpoint.availabilityRoute(), facts.toWire())
+        applyBaselineToUsageClock(cachedBaselineState())
     }
 
     /** One finished connect attempt — success meaning full tunnel verification,
@@ -97,52 +110,67 @@ class AvailabilityReporter(
         latencyMs: Long?,
         continuesConnecting: Boolean = false,
     ) {
-        if (!enabled) return
+        if (!enabled) {
+            usageTracker.reset()
+            return
+        }
+        val consentGeneration = queueGeneration.get()
         if (!success && failureClass != null && !failureClass.isEndpointHealthRelevant()) {
+            discardUsageEvidence()
             usageTracker.end()
             return
         }
         val facts = networkIdentityProvider.currentNetworkFacts()
         if (facts.type == "offline") {
+            discardUsageEvidence()
             usageTracker.end()
             return
         }
         val wireNetwork = facts.toWire()
         val route = endpoint.availabilityRoute()
         val baseline = cachedBaselineState()
+        val trackBaseline = !success && classificationScope != null && baselineProbe != null
         if (success) {
             usageTracker.connectSucceeded(route, wireNetwork)
-        } else if (!baselineBlocksVpnEvidence(baseline)) {
+            resolvePendingUsageAfterPositiveEvidence(baseline)
+        } else {
             usageTracker.connectFailed(continuesConnecting, route, wireNetwork)
+            applyBaselineToUsageClock(baseline)
+            if (baseline == null && !trackBaseline) usageTracker.internetUnavailable()
         }
         val eventId = UUID.randomUUID().toString()
-        val trackBaseline = !success && classificationScope != null && baselineProbe != null
         if (trackBaseline) pendingConnectBaselines.add(eventId)
-        try {
-            queue.append(
-                AvailabilityEvent(
-                    id = eventId,
-                    kind = AvailabilityEvent.KindConnect,
-                    measuredAt = measurementMinute(),
-                    network = wireNetwork,
-                    route = route,
-                    connect = AvailabilityConnect(
-                        success = success,
-                        failureClass = if (success) null else failureClass?.name,
-                        latencyMs = latencyMs?.coerceIn(0, 120_000),
-                        // Unknown is the safe initial state, not a missing value:
-                        // legacy null means positive VPN evidence for v1
-                        // compatibility, while a v2 failure whose baseline probe
-                        // has not finished must not accuse the VPN yet.
-                        internetState = if (success) null else (baseline ?: InternetBaselineState.Unknown).wireValue(),
+        val appended = try {
+            consentWrite(consentGeneration) {
+                queue.append(
+                    AvailabilityEvent(
+                        id = eventId,
+                        kind = AvailabilityEvent.KindConnect,
+                        measuredAt = measurementMinute(),
+                        network = wireNetwork,
+                        route = route,
+                        connect = AvailabilityConnect(
+                            success = success,
+                            failureClass = if (success) null else failureClass?.name,
+                            latencyMs = latencyMs?.coerceIn(0, 120_000),
+                            // Unknown is the safe initial state, not a missing value:
+                            // legacy null means positive VPN evidence for v1
+                            // compatibility, while a v2 failure whose baseline probe
+                            // has not finished must not accuse the VPN yet.
+                            internetState = if (success) null else (baseline ?: InternetBaselineState.Unknown).wireValue(),
+                        ),
                     ),
-                ),
-            )
+                )
+            }
         } catch (error: Throwable) {
             if (trackBaseline) pendingConnectBaselines.remove(eventId)
             throw error
         }
-        if (!success) scheduleConnectBaseline(eventId)
+        if (!appended) {
+            if (trackBaseline) pendingConnectBaselines.remove(eventId)
+            return
+        }
+        if (!success) scheduleConnectBaseline(eventId, consentGeneration)
     }
 
     /** One monitor-loop verification tick. Real user traffic proving the tunnel
@@ -151,22 +179,31 @@ class AvailabilityReporter(
      *  failed tick additionally receives an asynchronous direct-baseline
      *  classification so a dead upstream does not masquerade as VPN downtime. */
     fun recordPassiveVerification(endpoint: Endpoint, outcome: PassiveOutcome) {
-        if (!enabled) return
+        if (!enabled) {
+            usageTracker.reset()
+            return
+        }
+        val consentGeneration = queueGeneration.get()
         val facts = networkIdentityProvider.currentNetworkFacts()
         if (facts.type == "offline") {
+            discardUsageEvidence()
             usageTracker.end()
             return
         }
         val wireNetwork = facts.toWire()
         val route = endpoint.availabilityRoute()
         val baseline = cachedBaselineState()
+        val trackBaseline = outcome == PassiveOutcome.Failed && classificationScope != null && baselineProbe != null
         when (outcome) {
             PassiveOutcome.TrafficProven,
-            PassiveOutcome.ProbeSucceeded -> usageTracker.passiveVerified(route, wireNetwork)
+            PassiveOutcome.ProbeSucceeded -> {
+                usageTracker.passiveVerified(route, wireNetwork)
+                resolvePendingUsageAfterPositiveEvidence(baseline)
+            }
             PassiveOutcome.Failed -> {
-                if (!baselineBlocksVpnEvidence(baseline)) {
-                    usageTracker.passiveFailed(route, wireNetwork)
-                }
+                usageTracker.passiveFailed(route, wireNetwork)
+                applyBaselineToUsageClock(baseline)
+                if (baseline == null && !trackBaseline) usageTracker.internetUnavailable()
             }
         }
         val template = AvailabilityEvent(
@@ -181,52 +218,151 @@ class AvailabilityReporter(
             PassiveOutcome.ProbeSucceeded -> AvailabilityQueue.HeartbeatCounter.VerifyOk
             PassiveOutcome.Failed -> AvailabilityQueue.HeartbeatCounter.VerifyFailed
         }
-        queue.incrementHeartbeat(template, counter)
-        if (outcome == PassiveOutcome.Failed) schedulePassiveBaseline(template)
+        if (trackBaseline) {
+            // Reserve the classification before the row exists in the durable
+            // queue: a flush already running on another component must observe
+            // the in-flight classification before snapshotting the bucket.
+            pendingPassiveBaselineClassifications.incrementAndGet()
+        }
+        val written = try {
+            consentWrite(consentGeneration) {
+                queue.incrementHeartbeat(template, counter)
+            }
+        } catch (error: Throwable) {
+            if (trackBaseline) pendingPassiveBaselineClassifications.decrementAndGet()
+            throw error
+        }
+        if (!written) {
+            if (trackBaseline) pendingPassiveBaselineClassifications.decrementAndGet()
+            return
+        }
+        if (outcome == PassiveOutcome.Failed) {
+            if (trackBaseline) {
+                schedulePassiveBaseline(template, consentGeneration)
+            } else {
+                // Without a service-owned classifier the conservative wire
+                // state is unknown, not positive VPN evidence.
+                consentWrite(consentGeneration) {
+                    queue.incrementExistingHeartbeat(template, AvailabilityQueue.HeartbeatCounter.VerifyFailedInternetUnknown)
+                }
+                usageTracker.internetUnavailable()
+            }
+        }
     }
 
     fun endUsage() {
-        usageTracker.end()
+        if (enabled) {
+            usageTracker.end()
+        } else {
+            usageTracker.reset()
+        }
     }
 
-    private fun scheduleConnectBaseline(eventId: String) {
+    private fun scheduleConnectBaseline(eventId: String, generation: Int) {
         val scope = classificationScope ?: return
         if (baselineProbe == null) return
-        val job = scope.launch {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                val state = baselineState()
-                queue.updateConnectInternetState(eventId, state.wireValue())
-                applyBaselineToUsageClock(state)
+                // Even a cancelled/failed classifier must settle the conservative
+                // unknown path; otherwise passive evidence could accidentally
+                // remain positive and buffered usage time would never resolve.
+                val state = runCatching { baselineState() }.getOrDefault(InternetBaselineState.Unknown)
+                val writeAllowed = consentWrite(generation) {
+                    queue.updateConnectInternetState(eventId, state.wireValue())
+                }
+                if (writeAllowed) applyBaselineToUsageClock(state)
             } finally {
                 pendingConnectBaselines.remove(eventId)
             }
         }
-        if (!job.isActive) pendingConnectBaselines.remove(eventId)
+        // LAZY start makes the accounting exact: start() returns true when the
+        // body was handed to the scope even if it completes immediately, while
+        // false means a cancelled scope will never run the finally block.
+        if (!job.start()) {
+            // The row was born as unknown; a classifier that never starts must
+            // also make the buffered usage time conservatively non-evidence.
+            usageTracker.internetUnavailable()
+            pendingConnectBaselines.remove(eventId)
+        }
     }
 
-    private fun schedulePassiveBaseline(template: AvailabilityEvent) {
+    private fun schedulePassiveBaseline(template: AvailabilityEvent, generation: Int) {
         val scope = classificationScope ?: return
         if (baselineProbe == null) return
-        scope.launch {
-            val state = baselineState()
-            when (state) {
-                InternetBaselineState.None ->
-                    queue.incrementHeartbeat(template, AvailabilityQueue.HeartbeatCounter.VerifyFailedNoInternet)
-                InternetBaselineState.Unknown ->
-                    queue.incrementHeartbeat(template, AvailabilityQueue.HeartbeatCounter.VerifyFailedInternetUnknown)
-                InternetBaselineState.Global,
-                InternetBaselineState.RuOnly -> Unit
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                // Same conservative settlement as connect classification.
+                val state = runCatching { baselineState() }.getOrDefault(InternetBaselineState.Unknown)
+                val writeAllowed = consentWrite(generation) {
+                    when (state) {
+                        InternetBaselineState.None ->
+                            queue.incrementExistingHeartbeat(template, AvailabilityQueue.HeartbeatCounter.VerifyFailedNoInternet)
+                        InternetBaselineState.Unknown ->
+                            queue.incrementExistingHeartbeat(template, AvailabilityQueue.HeartbeatCounter.VerifyFailedInternetUnknown)
+                        InternetBaselineState.Global,
+                        InternetBaselineState.RuOnly -> Unit
+                    }
+                }
+                if (writeAllowed) applyBaselineToUsageClock(state)
+            } finally {
+                pendingPassiveBaselineClassifications.decrementAndGet()
             }
-            applyBaselineToUsageClock(state)
+        }
+        // LAZY start makes the accounting exact: start() returns true when the
+        // body was handed to the scope even if it completes immediately, while
+        // false means a cancelled scope will never run the finally block.
+        if (!job.start()) {
+            consentWrite(generation) {
+                queue.incrementExistingHeartbeat(template, AvailabilityQueue.HeartbeatCounter.VerifyFailedInternetUnknown)
+            }
+            usageTracker.internetUnavailable()
+            pendingPassiveBaselineClassifications.decrementAndGet()
         }
     }
 
     private fun applyBaselineToUsageClock(state: InternetBaselineState?) {
-        if (baselineBlocksVpnEvidence(state)) usageTracker.internetUnavailable()
+        when (state) {
+            InternetBaselineState.Global,
+            InternetBaselineState.RuOnly -> usageTracker.internetEvidenceAvailable()
+            InternetBaselineState.None,
+            InternetBaselineState.Unknown -> usageTracker.internetUnavailable()
+            null -> Unit
+        }
     }
 
-    private fun baselineBlocksVpnEvidence(state: InternetBaselineState?): Boolean =
-        state == InternetBaselineState.None || state == InternetBaselineState.Unknown
+    /** A transition back to verified time does not by itself prove what the
+     *  direct baseline was during the preceding negative interval. Publish the
+     *  buffered interval only with a positive baseline classification; keep it
+     *  memory-only while a failure-triggered probe is still in flight and drop
+     *  it conservatively when no classifier will ever answer. */
+    private fun resolvePendingUsageAfterPositiveEvidence(state: InternetBaselineState?) {
+        when {
+            state == InternetBaselineState.Global || state == InternetBaselineState.RuOnly ->
+                usageTracker.internetEvidenceAvailable()
+            state == InternetBaselineState.None || state == InternetBaselineState.Unknown ->
+                usageTracker.internetUnavailable()
+            pendingConnectBaselines.isEmpty() && pendingPassiveBaselineClassifications.get() == 0 ->
+                usageTracker.internetUnavailable()
+            else -> Unit
+        }
+    }
+
+    private fun discardUsageEvidence() {
+        usageTracker.internetUnavailable()
+    }
+
+    /** Serialize every fresh measurement write with consent revocation. Either
+     *  the write wins and clearAll removes it, or revocation wins and the
+     *  generation/enabled check prevents a post-clear resurrection. */
+    private fun consentWrite(generation: Int, write: () -> Unit): Boolean =
+        synchronized(consentWriteLock) {
+            if (!enabled || generation != queueGeneration.get()) {
+                false
+            } else {
+                write()
+                true
+            }
+        }
 
     /** Cached per network attachment so a failover burst costs at most one
      *  control round. Two minutes is deliberately short: upstream connectivity
@@ -276,8 +412,11 @@ class AvailabilityReporter(
     fun pendingCount(): Int = queue.pending().size
 
     fun clearAll() {
-        usageTracker.end()
-        queue.clear()
+        usageTracker.reset()
+        synchronized(consentWriteLock) {
+            queueGeneration.incrementAndGet()
+            queue.clear()
+        }
     }
 
     /** Uploads the oldest pending batch when the user is signed in and the
@@ -291,7 +430,7 @@ class AvailabilityReporter(
         try {
             val now = System.currentTimeMillis()
             if (now - lastFailureAtMs < FailureBackoffMs) return@withContext false
-            awaitConnectBaselineClassifications()
+            awaitBaselineClassifications()
             val pending = queue.pending().filterNot { pendingConnectBaselines.contains(it.id) }
             if (pending.isEmpty()) return@withContext false
             val authClient = VpnAuthClient(EncryptedAuthStore(appContext))
@@ -338,14 +477,17 @@ class AvailabilityReporter(
         }
     }
 
-    /** Connect failures are the one place where late classification cannot be
-     *  represented as a later additive row: the immutable event id is the only
-     *  carrier of its baseline state. Give the asynchronous probe a bounded
-     *  grace period and keep still-pending rows queued rather than publishing
-     *  a conservative unknown prematurely. */
-    private suspend fun awaitConnectBaselineClassifications() {
+    /** Late baseline classification must not lose the upload race. Connect
+     *  failures carry their state on one immutable row, while passive failures
+     *  backfill an additive subset counter into their heartbeat bucket; both
+     *  shapes therefore wait for the bounded probe round. The coordination
+     *  state is process-wide because the queue itself is process-wide and the
+     *  UI owner of a best-effort flush is a different reporter instance than
+     *  the VPN service owner of measurements. */
+    private suspend fun awaitBaselineClassifications() {
         val deadline = System.currentTimeMillis() + BaselinePublishGraceMs
-        while (pendingConnectBaselines.isNotEmpty() && System.currentTimeMillis() < deadline) {
+        while ((pendingConnectBaselines.isNotEmpty() || pendingPassiveBaselineClassifications.get() > 0) &&
+            System.currentTimeMillis() < deadline) {
             delay(200)
         }
     }
@@ -373,5 +515,17 @@ class AvailabilityReporter(
         private const val BaselineCacheMs = 2 * 60 * 1000L
         private const val BaselineProbeHardTimeoutMs = 15_000L
         private const val BaselinePublishGraceMs = 16_000L
+
+        /** Queue-wide upload coordination. Reporter instances are lightweight
+         *  owners in different Android components, but they share one durable
+         *  queue inside one process; making these locks instance-local would
+         *  let a UI-triggered flush overtake the service's still-running
+         *  baseline classification. */
+        private val flushMutex = Mutex()
+        private val pendingConnectBaselines = ConcurrentHashMap.newKeySet<String>()
+        private val pendingPassiveBaselineClassifications = AtomicInteger(0)
+        private val queueGeneration = AtomicInteger(0)
+        private val consentWriteLock = Any()
+        @Volatile private var lastFailureAtMs = 0L
     }
 }

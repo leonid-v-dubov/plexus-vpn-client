@@ -75,6 +75,11 @@ sealed interface ConnectProgress {
         val endpoint: Endpoint,
         val failureClass: ConnectFailureClass,
         val nextEndpoint: Endpoint?,
+        /** Whether the orchestrator will really consume that next candidate.
+         *  A queued candidate alone is not enough: the total attempt budget may
+         *  already be exhausted, and treating that as ongoing user intent would
+         *  leak an unclosed availability outage segment. */
+        val continuesConnecting: Boolean,
     ) : ConnectProgress
     data class Backoff(val delayMs: Long, val nextEndpoint: Endpoint?) : ConnectProgress
     data class AttemptSucceeded(val endpoint: Endpoint, val latencyMs: Long?) : ConnectProgress
@@ -191,8 +196,9 @@ class ConnectOrchestrator(
                 }
             }
             val nextEndpoint = queue.getOrNull(candidateIndex + 1)
-            emit(ConnectProgress.AttemptFailed(endpoint, failure, nextEndpoint))
-            if (nextEndpoint != null && attempts < plan.maxTotalAttempts) {
+            val continuesConnecting = nextEndpoint != null && attempts < plan.maxTotalAttempts
+            emit(ConnectProgress.AttemptFailed(endpoint, failure, nextEndpoint, continuesConnecting))
+            if (continuesConnecting) {
                 backoffIndex++
                 val delayMs = backoffPolicy.delayMs(backoffIndex)
                 emit(ConnectProgress.Backoff(delayMs, nextEndpoint))

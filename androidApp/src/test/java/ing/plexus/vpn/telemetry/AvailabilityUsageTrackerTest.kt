@@ -31,6 +31,7 @@ class AvailabilityUsageTrackerTest {
 
         tracker.connectStarted(direct, network)
         advance(1_000)
+        tracker.internetEvidenceAvailable()
         tracker.connectSucceeded(direct, network)
         advance(1_000)
         tracker.end()
@@ -46,6 +47,7 @@ class AvailabilityUsageTrackerTest {
         tracker.connectStarted(direct, network)
         advance(10_000)
         tracker.connectFailed(true, direct, network)
+        tracker.internetEvidenceAvailable()
         tracker.connectStarted(relay, network)
         advance(5_000)
         tracker.connectFailed(false, relay, network)
@@ -63,6 +65,7 @@ class AvailabilityUsageTrackerTest {
         advance(60_000)
         tracker.passiveFailed(relay, network)
         advance(20_000)
+        tracker.internetEvidenceAvailable()
         tracker.passiveVerified(relay, network)
         advance(5_000)
         tracker.end()
@@ -90,7 +93,7 @@ class AvailabilityUsageTrackerTest {
     }
 
     @Test
-    fun `a dead internet baseline stops the availability clock`() {
+    fun `a dead internet baseline retracts unclassified outage time`() {
         val (tracker, emissions, advance) = fixture("2026-12-18T09:00:00Z")
 
         tracker.connectStarted(direct, network)
@@ -99,6 +102,122 @@ class AvailabilityUsageTrackerTest {
         advance(100_000)
         tracker.end()
 
+        assertEquals(0, emissions.sumOf { it.outageSeconds })
+        assertEquals(0, emissions.sumOf { it.verifiedSeconds })
+        assertEquals(0, emissions.sumOf { it.degradedSeconds })
+    }
+
+    @Test
+    fun `unclassified negative time never reaches the durable queue`() {
+        val (tracker, emissions, advance) = fixture("2026-12-18T09:00:00Z")
+
+        tracker.connectStarted(direct, network)
+        advance(10_000)
+        tracker.connectFailed(false, direct, network)
+        advance(100_000)
+        tracker.end()
+
+        assertEquals(0, emissions.size)
+    }
+
+    @Test
+    fun `positive baseline publishes negative time retroactively after the episode`() {
+        val (tracker, emissions, advance) = fixture("2026-12-18T09:00:00Z")
+
+        tracker.connectStarted(direct, network)
+        advance(10_000)
+        tracker.connectFailed(false, direct, network)
+        advance(2_000)
+        tracker.internetEvidenceAvailable()
+
         assertEquals(10, emissions.sumOf { it.outageSeconds })
+    }
+
+    @Test
+    fun `unclassified negative time does not migrate across network attachments`() {
+        val (tracker, emissions, advance) = fixture("2026-12-18T09:00:00Z")
+        val cellular = network.copy(type = "cellular", operatorMccMnc = "25001")
+
+        tracker.connectStarted(direct, network)
+        advance(10_000)
+        tracker.connectStarted(direct, cellular)
+        advance(4_000)
+        tracker.internetEvidenceAvailable()
+        tracker.end()
+
+        assertEquals(4, emissions.sumOf { it.outageSeconds })
+        assertEquals(0, emissions.filter { it.template.network.type == "wifi" }.sumOf { it.outageSeconds })
+    }
+
+    @Test
+    fun `recovery on another network does not validate the old network outage`() {
+        val (tracker, emissions, advance) = fixture("2026-12-18T09:00:00Z")
+        val cellular = network.copy(type = "cellular", operatorMccMnc = "25001")
+
+        tracker.connectStarted(direct, network)
+        advance(10_000)
+        tracker.connectSucceeded(direct, cellular)
+        tracker.internetEvidenceAvailable()
+        tracker.end()
+
+        assertEquals(0, emissions.sumOf { it.outageSeconds })
+    }
+
+    @Test
+    fun `positive evidence does not migrate across network attachments`() {
+        val (tracker, emissions, advance) = fixture("2026-12-18T09:00:00Z")
+        val cellular = network.copy(type = "cellular", operatorMccMnc = "25001")
+
+        tracker.connectStarted(direct, network)
+        tracker.internetEvidenceAvailable()
+        advance(5_000)
+        tracker.connectStarted(direct, cellular)
+        advance(7_000)
+        tracker.end()
+
+        assertEquals(5, emissions.sumOf { it.outageSeconds })
+        assertEquals(0, emissions.filter { it.template.network.type == "cellular" }.sumOf { it.outageSeconds })
+    }
+
+    @Test
+    fun `a consent epoch change invalidates pre revocation measurements`() {
+        var nowMs = Instant.parse("2026-12-18T09:00:00Z").toEpochMilli()
+        var generation = 0
+        val emissions = mutableListOf<Emission>()
+        val tracker = AvailabilityUsageTracker(
+            nowMs = { nowMs },
+            consentGeneration = { generation },
+        ) { template, verified, degraded, outage ->
+            emissions += Emission(template, verified, degraded, outage)
+        }
+
+        tracker.passiveVerified(relay, network)
+        nowMs += 10_000
+        generation += 1
+        nowMs += 5_000
+        tracker.end()
+
+        assertEquals(0, emissions.size)
+
+        tracker.passiveVerified(relay, network)
+        nowMs += 3_000
+        tracker.end()
+
+        assertEquals(3, emissions.sumOf { it.verifiedSeconds })
+    }
+
+    @Test
+    fun `negative evidence can resume when a later baseline becomes positive`() {
+        val (tracker, emissions, advance) = fixture("2026-12-18T09:00:00Z")
+
+        tracker.connectStarted(direct, network)
+        advance(5_000)
+        tracker.internetUnavailable()
+        advance(5_000)
+        tracker.internetEvidenceAvailable()
+        advance(5_000)
+        tracker.end()
+
+        assertEquals(5, emissions.sumOf { it.outageSeconds })
     }
 }

@@ -35,18 +35,35 @@ class AvailabilityQueue(context: Context) {
      *  boundary simply opens a fresh partial bucket — server-side aggregation
      *  sums them back together. */
     fun incrementHeartbeat(template: AvailabilityEvent, counter: HeartbeatCounter) {
-        updateHeartbeat(template) { heartbeat ->
-            when (counter) {
-                HeartbeatCounter.VerifyOk -> heartbeat.copy(verifyOk = heartbeat.verifyOk + 1)
-                HeartbeatCounter.VerifyFailed -> heartbeat.copy(verifyFailed = heartbeat.verifyFailed + 1)
-                HeartbeatCounter.TrafficProven -> heartbeat.copy(trafficProven = heartbeat.trafficProven + 1)
-                HeartbeatCounter.VerifyFailedNoInternet ->
-                    heartbeat.copy(verifyFailedNoInternet = heartbeat.verifyFailedNoInternet + 1)
-                HeartbeatCounter.VerifyFailedInternetUnknown ->
-                    heartbeat.copy(verifyFailedInternetUnknown = heartbeat.verifyFailedInternetUnknown + 1)
-            }
+        updateHeartbeat(template) { heartbeat -> increment(heartbeat, counter) }
+    }
+
+    /** Adds a classification subset only to a bucket row that is still pending.
+     *  Unlike the primary counters, a late baseline correction must never
+     *  recreate a bucket after the original measurement already uploaded. */
+    fun incrementExistingHeartbeat(template: AvailabilityEvent, counter: HeartbeatCounter): Boolean {
+        synchronized(Lock) {
+            val events = readLocked().toMutableList()
+            val key = template.heartbeatKey ?: return false
+            val index = events.indexOfFirst { it.heartbeatKey == key }
+            if (index < 0) return false
+            val current = events[index]
+            events[index] = current.copy(heartbeat = increment(current.heartbeat ?: AvailabilityHeartbeat(), counter))
+            writeLocked(pruneLocked(events))
+            return true
         }
     }
+
+    private fun increment(heartbeat: AvailabilityHeartbeat, counter: HeartbeatCounter): AvailabilityHeartbeat =
+        when (counter) {
+            HeartbeatCounter.VerifyOk -> heartbeat.copy(verifyOk = heartbeat.verifyOk + 1)
+            HeartbeatCounter.VerifyFailed -> heartbeat.copy(verifyFailed = heartbeat.verifyFailed + 1)
+            HeartbeatCounter.TrafficProven -> heartbeat.copy(trafficProven = heartbeat.trafficProven + 1)
+            HeartbeatCounter.VerifyFailedNoInternet ->
+                heartbeat.copy(verifyFailedNoInternet = heartbeat.verifyFailedNoInternet + 1)
+            HeartbeatCounter.VerifyFailedInternetUnknown ->
+                heartbeat.copy(verifyFailedInternetUnknown = heartbeat.verifyFailedInternetUnknown + 1)
+        }
 
     /** Adds client-side aggregated state seconds to the coarse heartbeat bucket.
      *  The runtime tracker passes only bucket totals; exact transition times stay
