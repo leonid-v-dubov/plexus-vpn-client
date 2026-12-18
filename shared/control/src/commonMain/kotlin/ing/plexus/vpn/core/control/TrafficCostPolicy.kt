@@ -39,23 +39,26 @@ object TrafficCostPolicy {
      * remain fail-open when they have no evidence; degraded relays still count
      * as usable because cost mode must not collapse connectivity merely due to
      * a quality warning. If no such relay exists, the original universe is
-     * retained and marked with the dormant warning state. */
+     * retained. The dormant warning is emitted only when at least one
+     * foreign-visible entry is itself usable — the state means what it says,
+     * rather than merely reporting that no domestic relay is configured. */
     fun candidateUniverse(
         endpoints: List<Endpoint>,
         costProfile: TrafficCostProfile,
-        relayUsable: (Endpoint) -> Boolean,
+        entryUsable: (Endpoint) -> Boolean,
     ): CandidateUniverse {
         if (costProfile == TrafficCostProfile.ConnectivityFirst) {
             return CandidateUniverse(endpoints)
         }
         val relays = endpoints.filter { it.routeClass == EndpointRouteClass.MskRelay }
-        val hasUsableRuRelay = relays.any { isRuEntryRelay(it) && relayUsable(it) }
+        val hasUsableRuRelay = relays.any { isRuEntryRelay(it) && entryUsable(it) }
         return if (hasUsableRuRelay) {
             CandidateUniverse(relays)
         } else {
+            val usableForeignVisibleEntry = endpoints.any { !isRuEntryRelay(it) && entryUsable(it) }
             CandidateUniverse(
                 endpoints = endpoints,
-                warning = TrafficCostWarning.OnlyForeignEntriesHealthy,
+                warning = if (usableForeignVisibleEntry) TrafficCostWarning.OnlyForeignEntriesHealthy else null,
             )
         }
     }

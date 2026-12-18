@@ -115,7 +115,7 @@ object EndpointSelectionPolicy {
         val costUniverse = TrafficCostPolicy.candidateUniverse(
             endpoints = endpoints,
             costProfile = costProfile,
-            relayUsable = { endpoint ->
+            entryUsable = { endpoint ->
                 endpoint.protocol != TransportProtocol.Unsupported &&
                     !assess(healthById[endpoint.id], config).hardDown
             },

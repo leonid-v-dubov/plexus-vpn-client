@@ -272,6 +272,28 @@ class EndpointSelectionPolicyTest {
     }
 
     @Test
+    fun foreignTrafficSavingDoesNotClaimHealthyForeignEntriesWhenTheyAreHardDownToo() {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland", routeId = "reality")
+        val relay = endpoint("relay", EndpointRouteClass.MskRelay, title = "Finland", server = "relay.example")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        repeat(4) {
+            health.recordConnectFailure(direct.id, "cellular:test;cc=ru", ConnectFailureClass.ConnectTimeout)
+            health.recordConnectFailure(relay.id, "cellular:test;cc=ru", ConnectFailureClass.ConnectTimeout)
+        }
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(direct, relay),
+            records = health.all(),
+            preferredEndpointId = null,
+            networkKey = "cellular:test;cc=ru",
+            costProfile = TrafficCostProfile.ForeignTrafficSaving,
+        )
+
+        assertTrue(ranked.isNotEmpty())
+        assertTrue(ranked.all { it.costWarning == null })
+    }
+
+    @Test
     fun stableDirectFailureMemoryPrefersTheRelayOnThatNetwork() {
         val msk = endpoint("msk", EndpointRouteClass.MskRelay, title = "Finland")
         val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland")
