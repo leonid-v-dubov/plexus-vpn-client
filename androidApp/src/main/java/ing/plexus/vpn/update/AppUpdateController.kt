@@ -3,7 +3,6 @@ package ing.plexus.vpn.update
 import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Environment
 import android.os.SystemClock
 import androidx.core.content.FileProvider
@@ -16,6 +15,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -45,8 +45,8 @@ private class UpdateHttpStatusException(val httpStatus: Int) : IOException("upda
 
 /** Direct-distribution update control plane. The manifest and binaries are
  * fetched from the DNS-only machine hosts, never through the Cloudflare-facing
- * browser host. Downloads themselves are delegated to the platform
- * DownloadManager; the app installs only after size and SHA-256 verification. */
+ * browser host. Artifact bytes use bounded parallel HTTP ranges inside the app
+ * process; the app installs only after size and SHA-256 verification. */
 class AppUpdateController(
     private val context: Context,
     private val fetcher: ManifestFetcher = OkHttpManifestFetcher(),
@@ -65,7 +65,6 @@ class AppUpdateController(
     }
 
     data class StoredDownload(
-        val downloadId: Long,
         val version: String,
         val versionCode: Int,
         val abi: String,
@@ -73,15 +72,23 @@ class AppUpdateController(
         val sha256: String,
         val sizeBytes: Long,
         val downloadBaseUrl: String,
+        val downloadToken: String,
+        val state: DownloadStatus,
+        val failureClass: String?,
     )
 
-    enum class DownloadStatus {
-        Pending,
-        Running,
-        Paused,
-        Successful,
-        Failed,
-        Missing,
+    enum class DownloadStatus(val wireValue: String) {
+        Pending("pending"),
+        Running("running"),
+        Paused("paused"),
+        Successful("successful"),
+        Failed("failed"),
+        Missing("missing"),
+        ;
+
+        companion object {
+            fun fromWireValue(value: String): DownloadStatus? = entries.firstOrNull { it.wireValue == value }
+        }
     }
 
     data class DownloadSnapshot(
@@ -97,7 +104,6 @@ class AppUpdateController(
     )
 
     private val preferences = context.getSharedPreferences(PreferencesName, Context.MODE_PRIVATE)
-    private val downloadManager: DownloadManager? = context.getSystemService(DownloadManager::class.java)
 
     /** Outcome of one host attempt: a signed, valid manifest always decides —
      * even when its answer is "up to date" — while every transport or
@@ -319,30 +325,161 @@ class AppUpdateController(
         return HostOutcome.Decided(update)
     }
 
-    fun startDownload(update: Update): Long {
-        val manager = downloadManager ?: throw IOException("download manager unavailable")
-        val target = targetFile(update.artifact.fileName) ?: throw IOException("update storage unavailable")
+    /** Records the artifact selected for download and prepares resumable chunk
+     * state. The manifest host remains the mirror fallback. While a verified
+     * tunnel is active the direct edge host is preferred because the tunnel exit
+     * is effectively local to it; using the ru.* Moscow relay inside the tunnel
+     * would hairpin artifact bytes back across the restricted path. */
+    fun prepareDownload(
+        update: Update,
+        preferTunnelLocalArtifactHost: Boolean = false,
+        diagnosticLog: DiagnosticLog? = null,
+    ): StoredDownload {
+        val effectiveUpdate = if (preferTunnelLocalArtifactHost) {
+            update.copy(downloadBaseUrl = PrimaryDownloadBaseUrl)
+        } else {
+            update
+        }
+        val fileName = effectiveUpdate.artifact.fileName
+        val target = targetFile(fileName) ?: throw IOException("update storage unavailable")
         target.parentFile?.let { parent ->
             if (!parent.exists() && !parent.mkdirs()) throw IOException("update storage unavailable")
         }
+        val previous = storedDownload()
+        val sameArtifact = previous?.let {
+            it.fileName == fileName &&
+                it.sha256.equals(effectiveUpdate.artifact.sha256, ignoreCase = true) &&
+                it.sizeBytes == effectiveUpdate.artifact.sizeBytes
+        } == true
+        if (!sameArtifact) {
+            previous?.let { deleteDownloadFiles(it.fileName, it.sizeBytes) }
+            deleteDownloadFiles(fileName, effectiveUpdate.artifact.sizeBytes)
+        }
         if (target.exists() && !target.delete()) throw IOException("stale update download is locked")
-        val request = DownloadManager.Request(Uri.parse(update.downloadUrl))
-            .setTitle("Plexus VPN ${update.version}")
-            .setMimeType(ApkMimeType)
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
-            .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, update.artifact.fileName)
-        val id = manager.enqueue(request)
+        assemblyFile(fileName)?.delete()
+        deleteStagedInstall()
+        val downloadToken = UUID.randomUUID().toString()
+        val stored = StoredDownload(
+            version = effectiveUpdate.version,
+            versionCode = effectiveUpdate.versionCode,
+            abi = effectiveUpdate.abi,
+            fileName = fileName,
+            sha256 = effectiveUpdate.artifact.sha256,
+            sizeBytes = effectiveUpdate.artifact.sizeBytes,
+            downloadBaseUrl = effectiveUpdate.downloadBaseUrl,
+            downloadToken = downloadToken,
+            state = DownloadStatus.Pending,
+            failureClass = null,
+        )
+        val committed = preferences.edit()
+            .putString(KeyVersion, stored.version)
+            .putInt(KeyVersionCode, stored.versionCode)
+            .putString(KeyAbi, stored.abi)
+            .putString(KeyFileName, stored.fileName)
+            .putString(KeySha256, stored.sha256)
+            .putLong(KeySizeBytes, stored.sizeBytes)
+            .putString(KeyDownloadBaseUrl, stored.downloadBaseUrl)
+            .putString(KeyDownloadToken, stored.downloadToken)
+            .putString(KeyDownloadState, stored.state.wireValue)
+            .remove(KeyDownloadFailureClass)
+            .remove(KeyDownloadId)
+            .commit()
+        if (!committed) throw IOException("update state unavailable")
+        diagnosticLog?.basic(
+            "update.download.prepare",
+            "version" to stored.version,
+            "artifactHost" to hostLabel(stored.downloadBaseUrl.removeSuffix(DownloadsPath)),
+            "sizeBytes" to stored.sizeBytes,
+            "chunks" to UpdateDownloadChunks.ranges(stored.sizeBytes).size,
+            "resumeBytes" to downloadedBytes(stored),
+        )
+        return stored
+    }
+
+    internal fun artifactDownloadUrls(stored: StoredDownload): List<String> {
+        val bases = mutableListOf(stored.downloadBaseUrl)
+        UpdateHosts.map { it + DownloadsPath }
+            .filterNot { it == stored.downloadBaseUrl }
+            .forEach(bases::add)
+        return bases.map { "$it/${stored.fileName}" }
+    }
+
+    internal fun chunkFile(fileName: String, index: Int): File? =
+        targetFile(UpdateDownloadChunks.chunkFileName(fileName, index))
+
+    internal fun noteDownloadStarted(downloadToken: String? = null) {
+        if (!downloadStateMatches(downloadToken)) return
         preferences.edit()
-            .putLong(KeyDownloadId, id)
-            .putString(KeyVersion, update.version)
-            .putInt(KeyVersionCode, update.versionCode)
-            .putString(KeyAbi, update.abi)
-            .putString(KeyFileName, update.artifact.fileName)
-            .putString(KeySha256, update.artifact.sha256)
-            .putLong(KeySizeBytes, update.artifact.sizeBytes)
-            .putString(KeyDownloadBaseUrl, update.downloadBaseUrl)
-            .apply()
-        return id
+            .putString(KeyDownloadState, DownloadStatus.Running.wireValue)
+            .remove(KeyDownloadFailureClass)
+            .commit()
+    }
+
+    internal fun noteDownloadSucceeded(downloadToken: String? = null) {
+        if (!downloadStateMatches(downloadToken)) return
+        preferences.edit()
+            .putString(KeyDownloadState, DownloadStatus.Successful.wireValue)
+            .remove(KeyDownloadFailureClass)
+            .commit()
+    }
+
+    internal fun noteDownloadFailed(error: Throwable, downloadToken: String? = null) {
+        if (!downloadStateMatches(downloadToken)) return
+        preferences.edit()
+            .putString(KeyDownloadState, DownloadStatus.Failed.wireValue)
+            .putString(KeyDownloadFailureClass, error.javaClass.simpleName.ifBlank { "Exception" }.take(64))
+            .commit()
+    }
+
+    private fun downloadStateMatches(downloadToken: String?): Boolean {
+        if (!preferences.contains(KeyDownloadState)) return false
+        return downloadToken == null || preferences.getString(KeyDownloadToken, null) == downloadToken
+    }
+
+    internal fun assembleDownload(stored: StoredDownload): File? {
+        val target = targetFile(stored.fileName) ?: return null
+        val assembly = assemblyFile(stored.fileName) ?: return null
+        val ranges = UpdateDownloadChunks.ranges(stored.sizeBytes)
+        ranges.forEachIndexed { index, range ->
+            val chunk = chunkFile(stored.fileName, index) ?: return null
+            val expected = range.endInclusive - range.start + 1L
+            if (!chunk.isFile || chunk.length() != expected) return null
+        }
+        if (target.exists() && !target.delete()) return null
+        assembly.delete()
+        val assembled = runCatching {
+            assembly.outputStream().buffered().use { output ->
+                ranges.indices.forEach { index ->
+                    chunkFile(stored.fileName, index)?.inputStream()?.buffered()?.use { input ->
+                        input.copyTo(output)
+                    } ?: throw IOException("update chunk missing")
+                }
+            }
+        }.isSuccess
+        if (!assembled || assembly.length() != stored.sizeBytes) {
+            assembly.delete()
+            return null
+        }
+        if (!assembly.renameTo(target)) {
+            assembly.delete()
+            return null
+        }
+        ranges.indices.forEach { index -> chunkFile(stored.fileName, index)?.delete() }
+        return target
+    }
+
+    internal fun deleteDownloadFiles(stored: StoredDownload) {
+        deleteDownloadFiles(stored.fileName, stored.sizeBytes)
+    }
+
+    private fun deleteDownloadFiles(fileName: String, sizeBytes: Long) {
+        targetFile(fileName)?.delete()
+        assemblyFile(fileName)?.delete()
+        runCatching {
+            UpdateDownloadChunks.ranges(sizeBytes).indices.forEach { index ->
+                chunkFile(fileName, index)?.delete()
+            }
+        }
     }
 
     /** Update checks are cheap (a small JSON manifest) but must not hammer the
@@ -400,45 +537,114 @@ class AppUpdateController(
             .commit()
     }
 
+    private fun migrateLegacyPlatformDownload() {
+        if (preferences.contains(KeyDownloadState)) return
+        val legacyId = preferences.getLong(KeyDownloadId, -1L)
+        if (legacyId <= 0L) return
+        val fileName = preferences.getString(KeyFileName, null)
+        val sha256 = preferences.getString(KeySha256, null)
+        val sizeBytes = preferences.getLong(KeySizeBytes, -1L)
+        val metadataComplete = !fileName.isNullOrBlank() &&
+            safeFileName(fileName) &&
+            !sha256.isNullOrBlank() &&
+            Sha256Pattern.matches(sha256) &&
+            sizeBytes > 0L
+        val manager = context.getSystemService(DownloadManager::class.java)
+        val legacySuccessful = manager?.let { downloadManager ->
+            runCatching {
+                downloadManager.query(DownloadManager.Query().setFilterById(legacyId)).use { cursor ->
+                    cursor.moveToFirst() &&
+                        cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) ==
+                        DownloadManager.STATUS_SUCCESSFUL
+                }
+            }.getOrDefault(false)
+        } == true
+        if (legacySuccessful && metadataComplete) {
+            preferences.edit()
+                .putString(KeyDownloadState, DownloadStatus.Successful.wireValue)
+                .putString(KeyDownloadToken, LegacyDownloadToken)
+                .remove(KeyDownloadFailureClass)
+                .remove(KeyDownloadId)
+                .commit()
+        } else {
+            runCatching { manager?.remove(legacyId) }
+            if (metadataComplete) deleteDownloadFiles(fileName.orEmpty(), sizeBytes)
+            preferences.edit()
+                .remove(KeyDownloadId)
+                .remove(KeyVersion)
+                .remove(KeyVersionCode)
+                .remove(KeyAbi)
+                .remove(KeyFileName)
+                .remove(KeySha256)
+                .remove(KeySizeBytes)
+                .remove(KeyDownloadBaseUrl)
+                .remove(KeyDownloadToken)
+                .remove(KeyDownloadFailureClass)
+                .commit()
+        }
+    }
+
     fun storedDownload(): StoredDownload? {
-        val id = preferences.getLong(KeyDownloadId, -1L)
+        migrateLegacyPlatformDownload()
+        val state = preferences.getString(KeyDownloadState, null)
+            ?.let { DownloadStatus.fromWireValue(it) }
+            ?: return null
         val version = preferences.getString(KeyVersion, null)
         val versionCode = preferences.getInt(KeyVersionCode, -1)
         val abi = preferences.getString(KeyAbi, null)
         val fileName = preferences.getString(KeyFileName, null)
         val sha256 = preferences.getString(KeySha256, null)
-        if (id <= 0 || version.isNullOrBlank() || versionCode <= 0 || abi.isNullOrBlank() || fileName.isNullOrBlank() || sha256.isNullOrBlank()) {
+        if (version.isNullOrBlank() || versionCode <= 0 || abi.isNullOrBlank() || fileName.isNullOrBlank() || sha256.isNullOrBlank()) {
             return null
         }
-        if (!safeFileName(fileName)) return null
+        if (!safeFileName(fileName) || !Sha256Pattern.matches(sha256)) return null
         val size = preferences.getLong(KeySizeBytes, -1L)
         if (size <= 0) return null
-        val downloadBaseUrl = preferences.getString(KeyDownloadBaseUrl, null) ?: DefaultDownloadBaseUrl
-        return StoredDownload(id, version, versionCode, abi, fileName, sha256, size, downloadBaseUrl)
+        val downloadBaseUrl = preferences.getString(KeyDownloadBaseUrl, null) ?: PrimaryDownloadBaseUrl
+        if (downloadBaseUrl !in UpdateHosts.map { it + DownloadsPath }) return null
+        val downloadToken = preferences.getString(KeyDownloadToken, null)
+        if (downloadToken.isNullOrBlank() || downloadToken.length > 64) return null
+        return StoredDownload(
+            version = version,
+            versionCode = versionCode,
+            abi = abi,
+            fileName = fileName,
+            sha256 = sha256,
+            sizeBytes = size,
+            downloadBaseUrl = downloadBaseUrl,
+            downloadToken = downloadToken,
+            state = state,
+            failureClass = preferences.getString(KeyDownloadFailureClass, null)?.take(64),
+        )
     }
 
-    fun queryDownload(downloadId: Long): DownloadSnapshot {
-        val manager = downloadManager ?: return DownloadSnapshot(DownloadStatus.Missing, 0, 0)
-        val cursor = manager.query(DownloadManager.Query().setFilterById(downloadId))
-        cursor.use {
-            if (!it.moveToFirst()) return DownloadSnapshot(DownloadStatus.Missing, 0, 0)
-            val status = when (it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))) {
-                DownloadManager.STATUS_PENDING -> DownloadStatus.Pending
-                DownloadManager.STATUS_RUNNING -> DownloadStatus.Running
-                DownloadManager.STATUS_PAUSED -> DownloadStatus.Paused
-                DownloadManager.STATUS_SUCCESSFUL -> DownloadStatus.Successful
-                else -> DownloadStatus.Failed
+    fun queryDownload(stored: StoredDownload): DownloadSnapshot {
+        val currentState = preferences.getString(KeyDownloadState, null)
+            ?.let { DownloadStatus.fromWireValue(it) }
+            ?: DownloadStatus.Missing
+        val status = when (currentState) {
+            DownloadStatus.Successful -> {
+                if (targetFile(stored.fileName)?.isFile == true || stagedInstall() != null) {
+                    DownloadStatus.Successful
+                } else {
+                    DownloadStatus.Failed
+                }
             }
-            return DownloadSnapshot(
-                status = status,
-                downloadedBytes = it.getLong(it.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)),
-                totalBytes = it.getLong(it.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)),
-            )
+            else -> currentState
         }
+        return DownloadSnapshot(
+            status = status,
+            downloadedBytes = downloadedBytes(stored),
+            totalBytes = stored.sizeBytes,
+        )
     }
 
-    fun cancelDownload(downloadId: Long) {
-        runCatching { downloadManager?.remove(downloadId) }
+    private fun downloadedBytes(stored: StoredDownload): Long {
+        targetFile(stored.fileName)?.takeIf { it.isFile }?.let { return it.length() }
+        return UpdateDownloadChunks.ranges(stored.sizeBytes).mapIndexed { index, range ->
+            val expected = range.endInclusive - range.start + 1L
+            (chunkFile(stored.fileName, index)?.takeIf { it.isFile }?.length() ?: 0L).coerceAtMost(expected)
+        }.sum()
     }
 
     fun targetFile(fileName: String): File? {
@@ -447,6 +653,9 @@ class AppUpdateController(
         val file = File(root, fileName).canonicalFile
         return if (file.parentFile?.path == root.path) file else null
     }
+
+    private fun assemblyFile(fileName: String): File? =
+        targetFile(UpdateDownloadChunks.assemblyFileName(fileName))
 
     fun verifyDownload(file: File, sha256: String, sizeBytes: Long?): Boolean {
         if (!file.isFile) return false
@@ -512,7 +721,18 @@ class AppUpdateController(
         }
     }
 
+    internal fun clearStoredDownloadIfCurrent(downloadToken: String): Boolean {
+        if (preferences.getString(KeyDownloadToken, null) != downloadToken) return false
+        clearStoredDownload()
+        return true
+    }
+
     fun clearStoredDownload() {
+        val fileName = preferences.getString(KeyFileName, null)
+        val sizeBytes = preferences.getLong(KeySizeBytes, -1L)
+        if (!fileName.isNullOrBlank() && sizeBytes > 0L) {
+            deleteDownloadFiles(fileName, sizeBytes)
+        }
         deleteStagedInstall()
         preferences.edit()
             .remove(KeyDownloadId)
@@ -523,7 +743,10 @@ class AppUpdateController(
             .remove(KeySha256)
             .remove(KeySizeBytes)
             .remove(KeyDownloadBaseUrl)
-            .apply()
+            .remove(KeyDownloadToken)
+            .remove(KeyDownloadState)
+            .remove(KeyDownloadFailureClass)
+            .commit()
     }
 
     fun canRequestPackageInstalls(): Boolean = context.packageManager.canRequestPackageInstalls()
@@ -612,6 +835,9 @@ class AppUpdateController(
         private const val KeySha256 = "sha256"
         private const val KeySizeBytes = "size_bytes"
         private const val KeyDownloadBaseUrl = "download_base_url"
+        private const val KeyDownloadToken = "download_token"
+        private const val KeyDownloadState = "download_state"
+        private const val KeyDownloadFailureClass = "download_failure_class"
         private const val KeyLastCheckAt = "last_check_at"
         private const val KeyLastCheckOk = "last_check_ok"
         private const val KeyDiscoveredVersion = "discovered_version"
@@ -636,7 +862,8 @@ class AppUpdateController(
         private const val DefaultHedgeDelayMs = 3_000L
         private const val DefaultPerHostBudgetMs = 12_000L
         private const val SignificantSleepMs = 500L
-        private const val DefaultDownloadBaseUrl = "https://api.plexus.ing$DownloadsPath"
+        private const val LegacyDownloadToken = "legacy-platform-download"
+        private const val PrimaryDownloadBaseUrl = "https://api.plexus.ing$DownloadsPath"
         private val UpdateHosts = listOf("https://api.plexus.ing", "https://ru.api.plexus.ing")
         private val Sha256Pattern = Regex("[0-9a-fA-F]{64}")
     }

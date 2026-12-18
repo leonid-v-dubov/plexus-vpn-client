@@ -93,13 +93,24 @@ every artifact must carry a 64-hex `sha256` and a positive `sizeBytes`.
 Unknown extra fields are ignored so the manifest can grow without breaking older clients.
 
 When `versionCode` is newer than the installed build the main page shows an
-update card. Downloading is delegated to Android `DownloadManager` into the
-app-specific external download directory; after completion the client checks
-exact byte size and SHA-256 before enabling installation. The install action
-uses the full-flavor-only `FileProvider` and first sends the user to Android's
+update card. A user-started download runs in the full-flavor foreground
+update-download service so large artifacts can continue after the activity is
+closed. The service fetches disjoint HTTP byte ranges in parallel (normally
+four chunks), using HTTP/1.1 deliberately so the streams cannot be multiplexed
+back onto one TCP congestion window, writes resumable chunk files under the
+app-specific external download directory and assembles them atomically. While
+a verified tunnel is connected or degraded it prefers the direct `api` edge
+host for artifact bytes even if the mirror won the manifest hedge; outside a
+verified tunnel the manifest winner is tried first, with the other first-party
+host as the retry fallback. After assembly the client checks exact byte size
+and SHA-256 before enabling installation. The install action uses the
+full-flavor-only `FileProvider` and first sends the user to Android's
 unknown-apps permission screen when required. A stored interrupted download is
 resumed/reconciled on the next launch; a failed or corrupted download can be
-retried explicitly and never installs.
+retried explicitly and never installs. Legacy downloads enqueued through the
+platform `DownloadManager` by older clients are only reconciled during upgrade:
+an already completed file may still be verified, while unfinished or
+unrecoverable rows are discarded.
 
 ## Play Protect interstitial (expected, not an incident)
 

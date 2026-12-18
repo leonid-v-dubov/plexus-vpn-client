@@ -53,7 +53,10 @@ class FakeSharedPreferences : SharedPreferences {
     }
 }
 
-class FakeAndroidContext(private val privateFilesDir: File) : ContextWrapper(null) {
+class FakeAndroidContext(
+    private val privateFilesDir: File,
+    private val externalFilesDir: File = File(privateFilesDir, "external"),
+) : ContextWrapper(null) {
     private val preferencesByName = mutableMapOf<String, FakeSharedPreferences>()
 
     override fun getApplicationContext(): Context = this
@@ -64,6 +67,8 @@ class FakeAndroidContext(private val privateFilesDir: File) : ContextWrapper(nul
         }
 
     override fun getFilesDir(): File = privateFilesDir
+
+    override fun getExternalFilesDir(type: String?): File = File(externalFilesDir, type.orEmpty())
 
     override fun getPackageName(): String = "ing.plexus.vpn.test"
 

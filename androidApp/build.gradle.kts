@@ -156,6 +156,7 @@ dependencies {
     implementation(project(":engines:xray"))
     testImplementation("junit:junit:4.13.2")
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation("com.squareup.okhttp3:mockwebserver3:5.5.1")
     implementation(files(gocoreAar ?: "../engines/xray/libs/libXray.aar"))
     // Optional private harvester artifact: builds without -Pplexus.vkturnAar
     // physically lack the credential-harvest implementation and degrade the
