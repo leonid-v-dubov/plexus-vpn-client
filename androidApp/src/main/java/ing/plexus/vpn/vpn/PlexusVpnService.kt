@@ -17,9 +17,11 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
+import ing.plexus.vpn.diagnostics.ConnectFailureDiagnostics
 import ing.plexus.vpn.diagnostics.ConnectSuccessDiagnostics
 import ing.plexus.vpn.diagnostics.DiagnosticLog
 import ing.plexus.vpn.update.AppUpdateController
@@ -258,6 +260,13 @@ class PlexusVpnService : VpnService() {
         activeRequest = request
         TunnelRuntime.activeStart = request
         activeNetworkKey = networkIdentityProvider.currentNetworkKey()
+        // One line per tunnel start is the cheapest reliable place to capture
+        // the exemption state: processdeath forensics are meaningless without
+        // knowing whether Android was even allowed to keep the process alive.
+        DiagnosticLog(applicationContext).basic(
+            "reliability.battery",
+            "exempt" to batteryOptimizationExempt(),
+        )
         startForeground(NotificationId, notification())
         if (forceInterfaceRebuild) {
             forceInterfaceRebuild = false
@@ -382,6 +391,12 @@ class PlexusVpnService : VpnService() {
                     availabilityReporter.recordConnect(progress.endpoint, false, progress.failureClass, null)
                     if (progress.nextEndpoint == null) scheduleAvailabilityFlush(PostConnectFlushDelayMs)
                 }
+                ConnectFailureDiagnostics.write(
+                    DiagnosticLog(applicationContext),
+                    progress.endpoint,
+                    progress.failureClass,
+                    terminal = progress.nextEndpoint == null,
+                )
                 val title = localizedEndpointTitle(progress.endpoint)
                 val reason = failureDescription(progress.failureClass)
                 val nextEndpoint = progress.nextEndpoint
@@ -460,6 +475,8 @@ class PlexusVpnService : VpnService() {
         val recoverySuccesses = mutableMapOf<String, Int>()
         val throughputWindowCounter = PassiveThroughputWindowCounter()
         var throughputAttributionKey: String? = null
+        var lastLoggedNetworkKey: String? = null
+        var lastVerifySuccessLogAtMs = 0L
         val recoveryDiagnosticLog = DiagnosticLog(applicationContext)
         recoveryDiagnosticLog.verbose(
             "reserve.recovery.monitor",
@@ -581,6 +598,7 @@ class PlexusVpnService : VpnService() {
         suspend fun reconnect(
             endpoint: Endpoint,
             detail: String,
+            reason: String,
             pinnedEndpointId: String? = null,
             ignoreCurrentStickiness: Boolean = false,
         ): Boolean {
@@ -598,6 +616,12 @@ class PlexusVpnService : VpnService() {
                 ignoreCurrentStickiness = ignoreCurrentStickiness,
             )
             if (startGeneration != generation) return false
+            // One line per monitor-driven reconnect is the forensic backbone of
+            // any "tunnel was dead" investigation: why the loop reconnected and
+            // whether the attempt settled. Per-attempt detail already rides the
+            // connect.success/connect.failure events emitted inside runConnect.
+            val outcome: String
+            val settled: Boolean
             when (reconnectResult) {
                 is ConnectRunResult.Success -> {
                     val now = SystemClock.elapsedRealtime()
@@ -623,17 +647,26 @@ class PlexusVpnService : VpnService() {
                     )
                     publishSessionStats()
                     publishState()
-                    return true
+                    outcome = "success"
+                    settled = true
                 }
                 is ConnectRunResult.Failure -> {
                     finishConnectFailure(reconnectResult, startGeneration)
-                    return false
+                    outcome = "failure"
+                    settled = false
                 }
                 ConnectRunResult.NoEndpoints -> {
                     finishNoEndpoints(startGeneration)
-                    return false
+                    outcome = "no-endpoints"
+                    settled = false
                 }
             }
+            recoveryDiagnosticLog.basic(
+                "monitor.reconnect",
+                "reason" to reason,
+                "outcome" to outcome,
+            )
+            return settled
         }
 
         /** Whitelist-mode evidence gathering for vkturn sessions: credential-free
@@ -673,6 +706,7 @@ class PlexusVpnService : VpnService() {
             return reconnect(
                 endpoint,
                 text(R.string.status_reconnecting),
+                reason = "directru-flip",
                 pinnedEndpointId = endpoint.id,
             )
         }
@@ -757,13 +791,11 @@ class PlexusVpnService : VpnService() {
                     supportedAbis,
                 )
                 val updateFetchDue = controller.updateCheckDue(System.currentTimeMillis())
-                if (!unnotifiedDiscovery && !updateFetchDue) {
-                    diagnosticLog.verbose(
-                        "update.check.rate-limit",
-                        "source" to UpdateCheckSource.ServiceLoop.wireValue,
-                        "due" to false,
-                    )
-                }
+                // The not-due branch intentionally writes nothing: one verbose
+                // line per monitor tick produced three quarters of every
+                // exported ring and evicted the forensic evidence the ring
+                // exists for. Actual checks remain fully traced through
+                // update.job.start/check/fetch events.
                 val updateCheckWanted = unnotifiedDiscovery || updateFetchDue
                 if (updateCheckWanted && updateCheckJob?.isActive != true) {
                     diagnosticLog.basic("update.job.start")
@@ -813,6 +845,20 @@ class PlexusVpnService : VpnService() {
                 recoverySuccesses.clear()
             }
             activeNetworkKey = networkIdentityProvider.currentNetworkKey()
+            if (activeNetworkKey != lastLoggedNetworkKey) {
+                // First tick establishes the baseline; later lines are genuine
+                // transitions. Network identity is already the coarse key used
+                // for health memory — type plus capability booleans only, never
+                // SSIDs or operator ids beyond the existing key shape.
+                val facts = networkIdentityProvider.currentNetworkFacts()
+                recoveryDiagnosticLog.basic(
+                    "network.change",
+                    "type" to facts.type,
+                    "ipv6" to underlyingHasGlobalIpv6(),
+                    "validated" to facts.validated,
+                )
+                lastLoggedNetworkKey = activeNetworkKey
+            }
             val refreshedEndpoints = storedSubscriptionEndpoints()
             if (refreshedEndpoints != null && refreshedEndpoints != activeMonitorRequest.endpoints) {
                 val decision = rebalanceDecision(activeMonitorRequest.endpoints, refreshedEndpoints)
@@ -848,6 +894,7 @@ class PlexusVpnService : VpnService() {
                     if (!reconnect(
                             endpoint,
                             text(R.string.status_reconnecting),
+                            reason = "relay-rebalance",
                             ignoreCurrentStickiness = true,
                         )
                     ) {
@@ -948,6 +995,15 @@ class PlexusVpnService : VpnService() {
                         },
                     )
                 }
+                val verifySuccessNow = SystemClock.elapsedRealtime()
+                if (verifySuccessNow - lastVerifySuccessLogAtMs >= VerifySuccessLogIntervalMs) {
+                    lastVerifySuccessLogAtMs = verifySuccessNow
+                    recoveryDiagnosticLog.verbose(
+                        "monitor.verify.success",
+                        "source" to if (passiveProven) "passive" else "probe",
+                        "latencyMs" to probe.latencyMs,
+                    )
+                }
                 if (consecutiveFailures > 0) {
                     stateMachine.connected(
                         endpoint.id,
@@ -962,6 +1018,7 @@ class PlexusVpnService : VpnService() {
                 if (target != null && !reconnect(
                         endpoint,
                         text(R.string.status_returning_primary),
+                        reason = "recovery-primary",
                         pinnedEndpointId = target.id,
                     )
                 ) {
@@ -986,6 +1043,14 @@ class PlexusVpnService : VpnService() {
             }
             consecutiveFailures++
             consecutiveSuccesses = 0
+            // Basic, not verbose: a verification failure is exactly the moment
+            // an exported log must explain, and verbose is off by default.
+            recoveryDiagnosticLog.basic(
+                "monitor.verify.failure",
+                "failureClass" to failureClass,
+                "consecutiveFailures" to consecutiveFailures,
+                "engineRunning" to engineRunning,
+            )
             if (!ReconnectPolicy.shouldReconnect(consecutiveFailures)) {
                 stateMachine.degraded(
                     endpoint.id,
@@ -1006,7 +1071,7 @@ class PlexusVpnService : VpnService() {
             publishState()
             delay(ReconnectPolicy.backoffMs(reconnectRound))
             if (startGeneration != generation) return
-            if (!reconnect(endpoint, text(R.string.status_reconnecting))) return
+            if (!reconnect(endpoint, text(R.string.status_reconnecting), reason = "verify-failure")) return
         }
     }
 
@@ -1564,6 +1629,12 @@ class PlexusVpnService : VpnService() {
      *  because Chromium treats the VPN interface itself as IPv6-capable and
      *  never falls back to IPv4 in time. Wi-Fi is preferred over cellular to
      *  match Android's default-network ordering. */
+    /** Best-effort battery-exemption probe for diagnostics. A null answer means
+     *  the platform would not say, which is itself worth recording. */
+    private fun batteryOptimizationExempt(): Boolean? = runCatching {
+        getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName)
+    }.getOrNull()
+
     private fun underlyingHasGlobalIpv6(): Boolean {
         val manager = getSystemService(ConnectivityManager::class.java) ?: return false
         val candidates = manager.allNetworks.mapNotNull { network ->
@@ -1696,6 +1767,10 @@ class PlexusVpnService : VpnService() {
         private const val NightMonitorSteadyIntervalMs = 300_000L
         private const val MonitorSteadyAfterSuccesses = 4
         private const val MonitorProbeTimeoutMs = 5_000L
+        /** Verbose success evidence is throttled hard: it exists to answer
+         *  "was the tunnel verified alive around time T", not to mirror the
+         *  probe cadence into the ring. */
+        private const val VerifySuccessLogIntervalMs = 15 * 60 * 1000L
         private const val PassiveTrafficThresholdBytes = 32_768L
         private const val TunnelIpv4Address = "10.0.0.2"
         private const val XrayInterfaceMtu = 1500
