@@ -9,9 +9,7 @@ import android.os.Build
 import ing.plexus.vpn.R
 import ing.plexus.vpn.diagnostics.DiagnosticLog
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.coroutines.coroutineContext
 
 enum class UpdateNotifyOutcome(val wireValue: String) {
     Notified("notified"),
@@ -44,7 +42,6 @@ class AppUpdateNotifier(private val context: Context) {
     private sealed interface FetchOutcome {
         data class Success(val update: AppUpdateController.Update?) : FetchOutcome
         data class Failure(val error: Exception) : FetchOutcome
-        data object OverallTimeout : FetchOutcome
     }
 
     private data class NotificationPostResult(
@@ -77,7 +74,10 @@ class AppUpdateNotifier(private val context: Context) {
             "currentVersionCode" to currentVersionCode,
         )
         val startedAtMs = System.currentTimeMillis()
-        val overallDeadlineMs = startedAtMs + UpdateCheckOverallTimeoutMs
+        // The outer timeout is now a genuine bound: the controller's fetches
+        // ride cancellable OkHttp calls, so abandoning the coroutine here
+        // actually aborts the in-flight socket work instead of leaving an
+        // orphaned blocking thread running for minutes.
         val outcome = withTimeoutOrNull(UpdateCheckOverallTimeoutMs) {
             try {
                 FetchOutcome.Success(
@@ -86,14 +86,10 @@ class AppUpdateNotifier(private val context: Context) {
                         supportedAbis = supportedAbis,
                         diagnosticLog = diagnosticLog,
                         source = UpdateCheckSource.ServiceLoop,
-                        throwIfCancelled = { coroutineContext.ensureActive() },
-                        overallDeadlineMs = overallDeadlineMs,
                     ),
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (timeout: UpdateOverallTimeoutException) {
-                FetchOutcome.OverallTimeout
             } catch (failure: Exception) {
                 FetchOutcome.Failure(failure)
             }
@@ -118,16 +114,6 @@ class AppUpdateNotifier(private val context: Context) {
                     "durationMs" to (System.currentTimeMillis() - startedAtMs),
                 )
                 UpdateNotifyOutcome.Failed
-            }
-            FetchOutcome.OverallTimeout -> {
-                controller.noteUpdateCheckAttempt(System.currentTimeMillis(), false)
-                diagnosticLog.basic(
-                    "update.check.timeout",
-                    "source" to UpdateCheckSource.ServiceLoop.wireValue,
-                    "timeoutMs" to UpdateCheckOverallTimeoutMs,
-                    "durationMs" to (System.currentTimeMillis() - startedAtMs),
-                )
-                UpdateNotifyOutcome.Timeout
             }
             is FetchOutcome.Success -> {
                 controller.noteUpdateCheckAttempt(System.currentTimeMillis(), true)
