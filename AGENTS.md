@@ -273,6 +273,17 @@ do not erode those boundaries inside this repository.
   unreported country is most likely a Russian network hiding it), and
   pre-marker subscriptions fall back to the same legacy behavior — relay
   country must stay server-published metadata, never new name heuristics.
+- Cost-aware selection is dormant stage-1 scaffolding. `NetworkKeyFacts`
+  parses the existing network key into transport+country without changing the
+  legacy country semantics; `TrafficCostProfile.ConnectivityFirst` remains
+  the connect-path default and must stay byte-for-byte unchanged.
+  `ForeignTrafficSaving` is pure/inert policy coverage only: prefer usable
+  RU-entry relays, filter foreign-visible direct/reserve entries while they
+  are usable, prefer selfsteal then vk decoys, and carry
+  `OnlyForeignEntriesHealthy` as a warning state when saving cannot offer a
+  domestic entry. No user-facing setting exists. The byte-accounting
+  inventory and split-tunnel audit live in
+  `docs/traffic-cost-groundwork.md`.
 - Soft relay rebalancing is connect-time and jittered, never mid-tunnel. The
   service monitor watches only the encrypted endpoint inventory/priority list;
   when a foreground subscription refresh changes it, `RelayRebalancePolicy`

@@ -57,6 +57,7 @@ object EndpointSelectionPolicy {
         val assessment: Assessment,
         val reasons: List<String>,
         val throughputDemoted: Boolean = false,
+        val costWarning: TrafficCostWarning? = null,
     )
 
     fun assess(record: EndpointHealthRecord?, config: Config = Config()): Assessment {
@@ -98,7 +99,9 @@ object EndpointSelectionPolicy {
         tiebreakSalt: String? = null,
         nowEpochSeconds: Long? = null,
         ipv6Available: Boolean? = null,
+        costProfile: TrafficCostProfile = TrafficCostProfile.ConnectivityFirst,
     ): List<ScoredEndpoint> {
+        val network = NetworkKeyFacts.parse(networkKey)
         val healthById = records
             .filter { it.networkKey == networkKey }
             .associateBy { it.endpointId }
@@ -109,18 +112,27 @@ object EndpointSelectionPolicy {
             } ?: state
             return effective.demoted
         }
-        val demotedDirectPathKeys = endpoints
+        val costUniverse = TrafficCostPolicy.candidateUniverse(
+            endpoints = endpoints,
+            costProfile = costProfile,
+            relayUsable = { endpoint ->
+                endpoint.protocol != TransportProtocol.Unsupported &&
+                    !assess(healthById[endpoint.id], config).hardDown
+            },
+        )
+        val selectionEndpoints = costUniverse.endpoints
+        val demotedDirectPathKeys = selectionEndpoints
             .filter { it.routeClass == EndpointRouteClass.Direct && throughputDemoted(it.id) }
             .map(::transportPathKey)
             .toSet()
         val pingPool = nowEpochSeconds?.let { now ->
-            relayPingPool(endpoints, healthById, now, config.pingEvidence)
+            relayPingPool(selectionEndpoints, healthById, now, config.pingEvidence)
         }
-        val preferredRelayGroup = selectPreferredRelayGroup(endpoints, tiebreakSalt, pingPool)
-        val bestRelayPriority = endpoints
+        val preferredRelayGroup = selectPreferredRelayGroup(selectionEndpoints, tiebreakSalt, pingPool)
+        val bestRelayPriority = selectionEndpoints
             .filter { it.routeClass == EndpointRouteClass.MskRelay && it.protocol != TransportProtocol.Unsupported }
             .maxOfOrNull { it.routePriority ?: 0 }
-        val currentRelayServerDemoted = endpoints.firstOrNull { it.id == currentEndpointId }?.let { endpoint ->
+        val currentRelayServerDemoted = selectionEndpoints.firstOrNull { it.id == currentEndpointId }?.let { endpoint ->
             endpoint.routeClass == EndpointRouteClass.MskRelay &&
                 bestRelayPriority != null &&
                 (endpoint.routePriority ?: 0) < bestRelayPriority
@@ -132,16 +144,27 @@ object EndpointSelectionPolicy {
         val stickyCurrentEndpointId = currentEndpointId.takeUnless {
             ignoreCurrentStickiness || currentRelayServerDemoted
         }
-        val scored = endpoints
+        val scored = selectionEndpoints
             .filter { it.protocol != TransportProtocol.Unsupported }
             .filter { ipv6Available != false || it.routeId != DIRECT_IPV6_ROUTE_ID }
             .map { endpoint ->
                 val assessment = assess(healthById[endpoint.id], config)
                 val reasons = mutableListOf<String>()
-                val static = staticPriority(endpoint, networkCountry(networkKey), ipv6Available)
+                val static = staticPriority(endpoint, network, ipv6Available)
                 var score = static
                 reasons += "static:$static"
-                val reserveWithPrimary = TransportFailoverPolicy.isReserveTransport(endpoint) && endpoints.any { candidate ->
+                if (costProfile == TrafficCostProfile.ForeignTrafficSaving) {
+                    if (TrafficCostPolicy.isRuEntryRelay(endpoint)) {
+                        score += TrafficCostPolicy.RuEntryRelayBonus
+                        reasons += "cost-ru-entry:+${TrafficCostPolicy.RuEntryRelayBonus}"
+                    }
+                    val decoyBonus = TrafficCostPolicy.domesticDecoyBonus(endpoint)
+                    if (decoyBonus > 0) {
+                        score += decoyBonus
+                        reasons += "cost-decoy:+$decoyBonus"
+                    }
+                }
+                val reserveWithPrimary = TransportFailoverPolicy.isReserveTransport(endpoint) && selectionEndpoints.any { candidate ->
                     candidate.id != endpoint.id &&
                         TransportFailoverPolicy.isPrimaryTransport(candidate) &&
                         TransportFailoverPolicy.sameExit(candidate, endpoint)
@@ -192,7 +215,14 @@ object EndpointSelectionPolicy {
                     score -= config.throughputDemotionPenalty
                     reasons += "throughput:-${config.throughputDemotionPenalty}"
                 }
-                ScoredEndpoint(endpoint, score, assessment, reasons, throughputDemoted)
+                ScoredEndpoint(
+                    endpoint = endpoint,
+                    score = score,
+                    assessment = assessment,
+                    reasons = reasons,
+                    throughputDemoted = throughputDemoted,
+                    costWarning = costUniverse.warning,
+                )
             }
             .sortedWith(
                 compareByDescending<ScoredEndpoint> { it.score }
@@ -386,7 +416,7 @@ object EndpointSelectionPolicy {
         return hash
     }
 
-    private fun staticPriority(endpoint: Endpoint, networkCountry: String?, ipv6Available: Boolean?): Int {
+    private fun staticPriority(endpoint: Endpoint, network: NetworkKeyFacts, ipv6Available: Boolean?): Int {
         if (TransportFailoverPolicy.isVkturnCandidateId(endpoint.id)) {
             // Both carriers stay below every other transport class, but the
             // direct path is the cheaper connect (no harvest, no relay,
@@ -395,7 +425,11 @@ object EndpointSelectionPolicy {
             // the order to the per-install hash tiebreak.
             return if (TransportFailoverPolicy.vkturnCarrierSuffix(endpoint.id) == "directudp") 51 else 50
         }
-        return staticPriorityByClass(endpoint, networkCountry, ipv6Available)
+        // The typed network input deliberately reaches the policy boundary as
+        // one model: stage-2 cost rules need transport and country together,
+        // while ConnectivityFirst still consumes only the country exactly as
+        // the legacy inline regex did.
+        return staticPriorityByClass(endpoint, network.country, ipv6Available)
     }
 
     private fun staticPriorityByClass(
@@ -504,9 +538,6 @@ object EndpointSelectionPolicy {
             if (!seen.add(relayGroupKey(endpoint))) iterator.remove()
         }
     }
-
-    private fun networkCountry(networkKey: String): String? =
-        Regex(";cc=([a-z]{2})(?:$|;)").find(networkKey)?.groupValues?.get(1)
 
     private fun isMskLike(endpoint: Endpoint): Boolean {
         val title = endpoint.title.lowercase()
