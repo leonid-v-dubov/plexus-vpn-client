@@ -219,12 +219,17 @@ object XrayConfigCompiler {
         }
         if (proxiedProcessUids.isNotEmpty()) {
             val securityRuleCount = 1 + if (blockedProcessUids.isEmpty()) 0 else 1
-            val dnsFilterRuleIndex = rules.indexOfFirst { rule ->
+            val dnsRuleIndex = rules.indexOfFirst { rule ->
                 val obj = rule as? JsonObject
-                (obj?.get("outboundTag") as? JsonPrimitive)?.content == "dns-filter" &&
+                val tag = (obj?.get("outboundTag") as? JsonPrimitive)?.content
+                (tag == "dns-filter" || tag == "proxy") &&
                     (obj["port"] as? JsonPrimitive)?.content == "53"
             }
-            val insertIndex = if (dnsFilterRuleIndex >= 0) dnsFilterRuleIndex + 1 else securityRuleCount
+            // The LAN carve-out and DNS invariant are system rules, not user
+            // split-tunnel choices. App-owner capture starts after them; with
+            // filtering this is after dns-filter, otherwise after the explicit
+            // plaintext-DNS proxy rule.
+            val insertIndex = if (dnsRuleIndex >= 0) dnsRuleIndex + 1 else securityRuleCount
             rules.add(insertIndex, buildJsonObject {
                 put("type", "field")
                 putJsonArray("process") {
@@ -374,6 +379,18 @@ object XrayConfigCompiler {
                 put("network", "tcp,udp")
                 put("port", "53")
                 put("outboundTag", "dns-filter")
+            }
+        } else {
+            // Plain UDP/TCP DNS to public resolvers must never ride the
+            // terminal direct catch-all in inclusion mode. Exclusion mode
+            // already proxied it through the default outbound; making the rule
+            // explicit keeps the invariant independent of split-tunnel mode.
+            // Private-resolver DNS still matches the preceding LAN carve-out.
+            rules += buildJsonObject {
+                put("type", "field")
+                put("network", "tcp,udp")
+                put("port", "53")
+                put("outboundTag", "proxy")
             }
         }
         if (domains.isNotEmpty()) rules += buildJsonObject {

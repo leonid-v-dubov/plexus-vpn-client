@@ -77,6 +77,14 @@ storms, while REFUSED can encourage resolver failover. NXDOMAIN is false in a
 strict DNS-semantics sense, but it is the least surprising failure signal for
 client applications and is already widely used by DNS filtering products.
 
+When filtering is disabled, steps 2-7 are absent but plaintext application DNS
+still must not fall through inclusion mode's terminal direct rule. The compiler
+therefore emits a simpler system rule at the same position: `network: tcp,udp`
++ `port: 53 -> proxy`. That rule is redundant-but-harmless in the historical
+exclusion shape (the first outbound already proxies it) and essential in
+inclusion mode or under broad user bypass atoms. Private-resolver DNS still
+matches the local-network head rule first.
+
 ## Routing-order invariant
 
 `androidTunConfig` prepends the forced-TUN ownership rules before the base
@@ -86,8 +94,9 @@ client rules. The effective order must remain:
 2. night-saver blocked application UID blackhole, when active;
 3. `network: tcp,udp` + local-network destination CIDRs -> `direct` for all
    ports (the base-config head rule, compiled ahead of the interception pair);
-4. `inboundTag: dns-vpn -> proxy`;
-5. `network: tcp,udp` + `port: 53 -> dns-filter`;
+4. `inboundTag: dns-vpn -> proxy` when filtering is enabled;
+5. `network: tcp,udp` + `port: 53 -> dns-filter` when filtering is enabled,
+   or the same destination shape -> `proxy` when filtering is disabled;
 6. inclusion-mode proxied application UID rule, when present;
 7. split-tunnel domain/ip rules;
 8. inclusion-mode terminal `tcp,udp -> direct` catch-all, when present.

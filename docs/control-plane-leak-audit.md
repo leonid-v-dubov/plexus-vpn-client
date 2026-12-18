@@ -1,0 +1,133 @@
+# Control-plane and leak-hygiene audit
+
+Date: 2026-12-18. Scope: the Android client in this repository. This audit is
+part of the foreign-traffic metering response program, but it is not a promise
+of traffic invisibility: a VPN client necessarily creates some network evidence.
+The privacy boundary here is narrower — application traffic must not bypass the
+tunnel unintentionally, plaintext application DNS must not expose destinations,
+and every deliberate physical-network control-plane flow must be explicit.
+
+## Small fixes landed with this audit
+
+1. **Plaintext application DNS can no longer fall into the inclusion-mode
+   terminal direct rule.** When DNS filtering is enabled, port-53 traffic is
+   still intercepted by the xray DNS outbound. When filtering is disabled, an
+   explicit port-53 `proxy` rule now sits after the local-network carve-out and
+   before user domain/application inclusion rules. Exclusion mode already sent
+   that traffic to the first outbound; the explicit rule makes the invariant
+   independent of split-tunnel mode and broad user bypass atoms.
+2. **Application-owner inclusion rules now stay behind system network rules.**
+   The proxied-UID rule is inserted after the LAN carve-out and DNS rule, not
+   ahead of them. Included applications therefore keep local-network access
+   and cannot bypass DNS hygiene, while their Internet traffic still precedes
+   the terminal direct catch-all.
+3. **The soft kill switch treats `NoEndpoints` as a failure boundary.** A
+   reconnect that loses every usable endpoint no longer closes an existing
+   blackhole interface into direct physical routing when the soft kill switch
+   is enabled. Fail-open behavior without that setting is unchanged.
+4. **Interface reuse is address-family-shape-aware.** The kill-switch blackhole
+   may be reused only when its IPv6 mirror still matches the current underlying
+   network. This removes stale `::/0` reuse across reconnects, but it is not
+   the complete network-transition fix: see issue #181.
+
+## First-party and control-plane traffic inventory
+
+Visibility classes used below:
+
+- **physical-direct**: the operator sees the connection on the physical network;
+- **tunneled**: the operator sees only tunnel transport, while the destination
+  sees the VPN exit;
+- **mixed/contour-dependent**: routing depends on the app's split-tunnel
+  contours or on whether a verified tunnel already exists;
+- **local-only**: no automatic network upload exists.
+
+| Flow | Current path and visibility | Assessment / cost of changing it |
+| --- | --- | --- |
+| Sign-in, bearer minting, provisioning, subscription fetch, account split-tunnel sync, feedback and availability upload | `VpnAuthClient` uses strict platform TLS, no redirects and the first-party `api.plexus.ing` / `ru.api.plexus.ing` host family over process-default connectivity. In the ordinary full-tunnel shape these requests ride the tunnel after it is up. In domain-inclusion mode the terminal direct rule can send them direct inside xray; in app-inclusion mode Android can keep the VPN app itself outside the tun because the user picker cannot include it. | **Mixed/contour-dependent, not acceptable as an accidental invariant.** TLS hides paths and tokens, but SNI/IP of the machine API family strongly correlate with Plexus use. Making it tunnel-internal is not a tiny routing patch: recovery must not depend circularly on a dead tunnel, and the right failure semantics are a product/trust decision. Tracked as issue #182. |
+| Update metadata | Full-flavor service-loop checks use the same first-party host family, strict platform TLS and no redirects. Checks are rate-limited, paused by night saver and fire-and-forget so they do not delay tunnel health probing. The Play flavor does not use this updater. | Same inclusion-contour exposure as the rest of the machine API. The current comment that machine hosts are reachable "exactly while the tunnel is up" is an aspiration, not a guaranteed routing invariant in inclusion contours. Covered by issue #182. |
+| Update artifact download | The full flavor hands the first-party artifact URL to Android `DownloadManager`. That is a separate system process. It is captured by an ordinary full tunnel, but app-inclusion capture and domain-inclusion terminal direct routing can make the download physical-direct. | **Structural.** Owner-UID pinning of the VPN app cannot cover another process. A correct fix needs either an explicit downloader contour/policy or in-process artifact transport with the same resumability/semantics. Covered by issue #182. |
+| Push | No FCM or other client push channel exists in this app. Night saver merely avoids blocking other applications' push infrastructure packages. | Nothing to tunnel. |
+| Crash reporting and diagnostics | There is no automatic Crashlytics/analytics upload. `DiagnosticLog` is local, verbose networking diagnostics are opt-in, and feedback/diagnostic export is user-initiated. Availability reporting is separately opt-in, default off, coarse-cohort only and queued locally when disabled. | **Local-only / consented.** No unexpected leak found. Preserve the rule that diagnostics never gain destination, endpoint-address or network-name telemetry by default. |
+| Endpoint RTT rows and relay ping-pool coverage | Foreground-only direct TCP connects to endpoint entry host:port. Sockets are `protect()`ed outside an active tunnel because these probes measure the direct entry path by definition. Relay coverage is capped to stale groups, roughly a few handshakes per hour per relay. | **Deliberate physical-direct measurement.** It carries no credentials or user payload, but entry IP correlation is inherent. It cannot be tunnel-internal without measuring the tunnel loop instead of the direct path. Possible reduction is a product decision, not an accidental leak. |
+| Provider baseline speedtest | Runs only while the tunnel is down, foreground-bound and non-roaming, against the first-party payload host. | **Deliberate physical-direct measurement.** Its purpose is direct-path comparison. It is not a reconnect-window application leak. |
+| Tunnel traffic verification | Cloudflare trace and Google `generate_204` probes ride the tunnel; all targets must fail before failure is counted and response bodies are not read into diagnostics. | **Tunneled third-party connectivity probes.** They do not expose the physical operator to those destinations, but they remain third-party probes from the VPN exit. |
+| Reserve recovery probes | While a reserve transport is active, credential-free TLS GETs are opened directly to candidate entry host:port with the decoy SNI/host. They require real byte movement (at least 20 KiB) to detect middlebox freezing, then a pinned full connect validates the actual transport. | **Deliberate physical-direct recovery evidence.** The probe cannot ride the reserve it is trying to escape. The credential-free shape is correct for tcp-reality/tls, but xhttp-reality is currently outside the probe matrix: a naive outer-TLS probe would not prove xhttp framing and can false-negative on small cover responses. Issue #185 tracks that recovery gap. The Java TLS fingerprint and in-TLS client User-Agent are not fully cover-consistent either; issue #184 tracks that structural probe hardening. |
+| vkturn direct-RU whitelist evidence | While vkturn is active, jittered credential-free TLS probes to constant high-whitelist-probability RU hosts (`vk.com`, `ya.ru`, `www.gosuslugi.ru`) are protected outside the tunnel. | **Deliberate physical-direct environment probe.** The destinations are domestic mass-market constants, not user data, and the cadence is jittered; suppressing the probes would blind whitelist-mode detection. They inherit the same Java TLS/client-identity cover-consistency limitation tracked as issue #184. |
+| vkturn peer mint and credential harvest | vkturn control-plane traffic is deliberately bound to the underlying physical network rather than the tunnel. Minting uses the token-keyed first-party subscription API; harvesting uses the VK TURN/API chain implemented in the private artifact. | **Necessary bootstrap/fallback traffic, but visibility is structural.** Routing it through the tunnel it is meant to replace can be circular, especially when ordinary transports are dead. The first-party mint half inherits issue #182; longer-term cover consistency belongs with the vkturn/selfsteal deployment design. |
+| Bootstrap DNS resolver selection | Before engine start, plaintext UDP/TCP 53 probes race public anycast resolvers (`1.1.1.1`, `8.8.8.8`, `9.9.9.9`) on protected sockets. The probe name is the constant `cloudflare.com`; the result is cached per network key. xray can then use the selected physical resolver for endpoint hostnames before the tunnel exists. | **Unavoidable pre-tunnel plaintext DNS today, but visible.** It leaks no browsing destination in the probe itself, yet simultaneous use of several public resolvers is distinguishable and endpoint hostname lookups can correlate with VPN infrastructure. The tradeoff is real: operator DNS may be filtered, lying or captive, while public resolvers are visible. Issue #183 tracks reducing this without losing censorship resistance. |
+
+## Plaintext application DNS verdict
+
+There are two separate DNS classes:
+
+1. **Post-tunnel application DNS.** This must never leave plaintext to a public
+   resolver in any split-tunnel mode. The audit found the inclusion-mode hole:
+   unmatched UDP/TCP port-53 traffic fell through to the terminal direct rule
+   when DNS filtering was disabled. The compiler fix above closes it. The
+   local-network carve-out remains deliberate: DNS sent to a home router,
+   carrier-private resolver or loopback stub cannot be usefully proxied through
+   a consumer VPN exit and stays on the LAN/physical access network.
+2. **Pre-tunnel bootstrap DNS.** This cannot be tunnel-internal because the
+   tunnel does not exist yet. It is limited to resolver selection and endpoint
+   resolution, but it is still visible physical-network evidence. The correct
+   stage-2 question is not "why is bootstrap DNS direct" but how to reduce the
+   amount and distinctiveness of that traffic without accepting operator-DNS
+   failure. That is issue #183.
+
+## Kill-switch and failover verdict
+
+Positive evidence:
+
+- Ownerless `INVALID_UID` flows are fail-closed blackholed before user rules,
+  mitigating explicit binds into the visible tun interface by excluded apps or
+  other Android users.
+- Night traffic restriction is enforced inside xray owner routing, not Android
+  exclusion, and split exclusions are deliberately suspended while that
+  restriction is active so excluded apps cannot evade the block.
+- Ordinary failover with the soft kill switch enabled reuses the live
+  blackhole interface rather than closing it, so application traffic does not
+  fall back to physical routing during endpoint-to-endpoint reconnects.
+- Total connect failure preserves that blackhole; this audit extends the same
+  treatment to the `NoEndpoints` boundary.
+- Hard lockdown state is re-read in the monitor loop rather than cached forever.
+
+Residual gaps:
+
+- **Network-transition-triggered address-family repair is incomplete.** The
+  interface shape is now part of reuse validation, but there is still no
+  service-owned network callback that forces re-evaluation when cellular-v6
+  becomes wifi-v4 or vice versa. Because IPv4 tunnel verification can remain
+  healthy, the stale-shape blackhole class can persist until unrelated
+  reconnect pressure occurs. Issue #181 is the structural fix.
+- **Forced interface rebuilds are still fail-open windows.** Split-tunnel or
+  night-capture rebuilds explicitly close the old interface before building
+  the replacement, and the retry after an engine-start failure on a reused
+  blackhole does the same. Making this atomic or fail-closed is part of the
+  issue #181 design rather than a safe local tweak.
+- **Soft kill switch is not hard lockdown.** If the user revokes VPN consent,
+  or if no interface was ever established, Android gives the application no
+  way to keep filtering traffic. The UI must keep steering users who need that
+  guarantee to the system always-on/lockdown setting.
+
+## Follow-up tickets
+
+- #181 — rebuild tun on network IPv6 capability transitions, including
+  fail-closed/atomic rebuild design.
+- #182 — make first-party control-plane routing explicit in inclusion
+  contours, including the separate DownloadManager artifact path.
+- #183 — reduce bootstrap DNS visibility without losing censorship resistance.
+- #184 — make credential-free recovery/whitelist probes cover-consistent at
+  the TLS/HTTP fingerprint layer.
+- #185 — design xhttp-reality reserve recovery probing without small-cover
+  false negatives or unauthenticated transport misuse.
+
+## Non-goals and accepted evidence
+
+Direct entry RTT probes, reserve recovery probes, vkturn whitelist probes and
+provider baseline measurement are intentional physical-network measurements.
+They produce network evidence, but removing or tunneling them would destroy
+the measurement or create a bootstrap loop. The correct controls are cadence,
+credential-free payloads, no user destinations, jitter where behavioral rhythm
+matters, and explicit documentation — all present at the time of this audit.
+Full TLS/HTTP cover consistency is not yet present and is tracked as issue
+#184 rather than being silently claimed here.
