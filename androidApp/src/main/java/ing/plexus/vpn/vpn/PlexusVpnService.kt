@@ -176,6 +176,10 @@ class PlexusVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        // Execution-proof breadcrumb: the platform logs service restarts on
+        // its own side even when the process never runs, so only lines written
+        // here distinguish a real restart from a phantom one (issue #197).
+        DiagnosticLog(applicationContext).basic("service.create")
         runCatching { VpnService.prepare(this) }
         socketProtector = { socket -> protect(socket) }
         settingsStore = VpnSettingsStore(applicationContext)
@@ -223,6 +227,19 @@ class PlexusVpnService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // A null action is the platform's sticky restart after process death;
+        // explicit actions come from the UI or the watchdog. This line is the
+        // execution proof the platform-side restart records cannot provide.
+        DiagnosticLog(applicationContext).basic(
+            "service.startcommand",
+            "action" to when (intent?.action) {
+                null -> if (intent == null) "null-intent" else "no-action"
+                ActionStart -> "start"
+                ActionStop -> "stop"
+                else -> "other"
+            },
+            "startId" to startId,
+        )
         when (intent?.action) {
             ActionStop -> {
                 if (intent.getBooleanExtra(ExtraMarkDesiredOff, true)) {

@@ -47,6 +47,40 @@ class DiagnosticLogTest {
     }
 
     @Test
+    fun `export embeds the process death journal when present`() {
+        val filesDir = temporaryFolder.newFolder()
+        val context = FakeAndroidContext(filesDir)
+        val log = DiagnosticLog(context)
+        val journalRow = "{\"timestampEpochMs\":1700000000000,\"reason\":13,\"subreason\":11}"
+        File(filesDir, "vpn-process-deaths.jsonl").writeText(journalRow + "\n")
+
+        log.basic("before.journal")
+        val export = File(temporaryFolder.newFolder(), "export.txt")
+        assertTrue(log.exportTo(export))
+        val text = export.readText()
+        assertTrue(text.contains("# process death journal"))
+        assertTrue(text.contains(journalRow))
+
+        // The in-memory feedback export carries the journal too.
+        val bytes = log.exportBytes()
+        assertTrue(bytes != null)
+        assertTrue(bytes!!.decodeToString().contains(journalRow))
+    }
+
+    @Test
+    fun `export works without a process death journal`() {
+        val context = FakeAndroidContext(temporaryFolder.newFolder())
+        val log = DiagnosticLog(context)
+
+        log.basic("no.journal")
+        val export = File(temporaryFolder.newFolder(), "export.txt")
+        assertTrue(log.exportTo(export))
+        val text = export.readText()
+        assertTrue(text.contains("no.journal"))
+        assertFalse(text.contains("# process death journal"))
+    }
+
+    @Test
     fun `ring buffer rotation bounds local storage`() {
         val context = FakeAndroidContext(temporaryFolder.newFolder())
         val log = DiagnosticLog(context)
