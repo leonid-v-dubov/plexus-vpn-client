@@ -15,7 +15,6 @@ import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.PowerManager
-import android.telephony.TelephonyManager
 import android.os.Bundle
 import android.os.SystemClock
 import android.os.Handler
@@ -88,6 +87,7 @@ import ing.plexus.vpn.core.subscription.SubscriptionError
 import ing.plexus.vpn.core.subscription.SubscriptionOperationResult
 import ing.plexus.vpn.diagnostics.DiagnosticLog
 import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
+import ing.plexus.vpn.net.DataSubscriptionTelephony
 import ing.plexus.vpn.net.EndpointPingProber
 import ing.plexus.vpn.net.ProviderBaselineController
 import ing.plexus.vpn.net.TunnelSpeedTester
@@ -2664,15 +2664,15 @@ class MainActivity : ComponentActivity() {
      * country is empty on Wi-Fi-only devices, tablets and emulators, and the
      * preset boxes are part of the contour composition — they must not vanish
      * just because the first source is missing. The chain falls back to the
-     * SIM's home country and then to the device locale: for the anti-blocking
+     * data SIM's home country and then to the device locale: for the anti-blocking
      * catalog use-case the locale is a closer approximation of the services
      * the user actually needs direct than no preset at all. */
     private fun refreshNetworkCountryIso() {
         networkCountryIso = runCatching {
-            val telephony = getSystemService(TelephonyManager::class.java)
+            val identity = DataSubscriptionTelephony.forContext(applicationContext).currentIdentity()
             fun normalize(raw: String?): String? = raw?.trim()?.lowercase()?.takeIf { it.length == 2 }
-            normalize(telephony?.networkCountryIso)
-                ?: normalize(telephony?.simCountryIso)
+            identity.networkCountryIso
+                ?: identity.simCountryIso
                 ?: normalize(java.util.Locale.getDefault().country)
         }.getOrNull()
     }

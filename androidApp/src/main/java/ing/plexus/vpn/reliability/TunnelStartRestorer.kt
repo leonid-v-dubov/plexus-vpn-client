@@ -1,10 +1,10 @@
 package ing.plexus.vpn.reliability
 
 import android.content.Context
-import android.telephony.TelephonyManager
 import ing.plexus.vpn.core.control.TransportFailoverPolicy
 import ing.plexus.vpn.core.domain.SplitTunnelMode
 import ing.plexus.vpn.core.domain.TransportProtocol
+import ing.plexus.vpn.net.DataSubscriptionTelephony
 import ing.plexus.vpn.settings.VpnSettingsStore
 import ing.plexus.vpn.storage.EncryptedSubscriptionStore
 import ing.plexus.vpn.ui.CountryBypassPresets
@@ -26,10 +26,7 @@ object TunnelStartRestorer {
         )
         val preferredEndpointId = plan.preferredEndpointId ?: plan.endpoints.firstOrNull()?.id ?: return null
         val settingsStore = VpnSettingsStore(context)
-        val countryIso = runCatching {
-            context.getSystemService(TelephonyManager::class.java)?.networkCountryIso
-                ?.trim()?.lowercase()?.takeIf { it.length == 2 }
-        }.getOrNull()
+        val countryIso = DataSubscriptionTelephony.forContext(context).currentIdentity().networkCountryIso
         val splitTunnelMode = settingsStore.splitTunnelMode()
         val splitTunnelDomains = when (splitTunnelMode) {
             SplitTunnelMode.Include -> settingsStore.splitTunnelIncludeDomainAtoms().orEmpty()
