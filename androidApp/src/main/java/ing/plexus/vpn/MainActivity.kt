@@ -92,6 +92,7 @@ import ing.plexus.vpn.net.EndpointPingProber
 import ing.plexus.vpn.net.ProviderBaselineController
 import ing.plexus.vpn.net.TunnelSpeedTester
 import ing.plexus.vpn.platform.AndroidCapabilityMatrix
+import ing.plexus.vpn.reliability.AlwaysOnHintPlanner
 import ing.plexus.vpn.reliability.VpnReliabilityController
 import ing.plexus.vpn.telemetry.AvailabilityPromptPolicy
 import ing.plexus.vpn.telemetry.AvailabilityReporter
@@ -220,6 +221,7 @@ class MainActivity : ComponentActivity() {
     private var settingsPage by mutableStateOf(SettingsPage.Home)
     private var settingsState by mutableStateOf(VpnSettingsUiState())
     private var batteryOptimizationExempt by mutableStateOf<Boolean?>(null)
+    private var alwaysOnHintVisible by mutableStateOf(false)
     private var feedbackState by mutableStateOf(FeedbackUiState())
     private var domainBypassSaveError by mutableStateOf(false)
     private var dnsFilterAllowlistSaving by mutableStateOf(false)
@@ -453,8 +455,10 @@ class MainActivity : ComponentActivity() {
                 settingsState = settingsState.copy(
                     tunnelActive = serviceSnapshot.phase.isTunnelActive(),
                     hardLockdownEnabled = currentHardLockdownState(),
+                    alwaysOnEnabled = currentAlwaysOnState(),
                     batteryOptimizationExempt = batteryOptimizationExempt,
                 )
+                refreshAlwaysOnHint()
                 when (serviceSnapshot.phase) {
                     ConnectionPhase.Connected -> {
                         errorMessage = null
@@ -634,6 +638,10 @@ class MainActivity : ComponentActivity() {
                 reliabilityTitle = stringResource(R.string.reliability_title),
                 reliabilityBannerOk = stringResource(R.string.reliability_banner_ok),
                 reliabilityBannerLimited = stringResource(R.string.reliability_banner_limited),
+                alwaysOnHintTitle = stringResource(R.string.alwayson_hint_title),
+                alwaysOnHintBody = stringResource(R.string.alwayson_hint_body),
+                alwaysOnHintAction = stringResource(R.string.alwayson_hint_action),
+                alwaysOnHintDismiss = stringResource(R.string.alwayson_hint_dismiss),
             )
             val appUpdateStrings = AppUpdateStrings(
                 availableTitle = stringResource(R.string.update_available_title),
@@ -830,6 +838,11 @@ class MainActivity : ComponentActivity() {
                 batteryOptimizationAction = stringResource(R.string.battery_optimization_action),
                 reliabilityAlwaysOnTitle = stringResource(R.string.reliability_always_on_title),
                 reliabilityAlwaysOnDescription = stringResource(R.string.reliability_always_on_description),
+                reliabilityAlwaysOnSteps = stringResource(R.string.reliability_always_on_steps),
+                reliabilityAlwaysOnStateProtected = stringResource(R.string.reliability_always_on_state_protected),
+                reliabilityAlwaysOnStateRestart = stringResource(R.string.reliability_always_on_state_restart),
+                reliabilityAlwaysOnStateOff = stringResource(R.string.reliability_always_on_state_off),
+                reliabilityAlwaysOnStateUnknown = stringResource(R.string.reliability_always_on_state_unknown),
                 nightSaverTitle = stringResource(R.string.night_saver_title),
                 nightSaverHomeSummary = nightSaverHomeSummary,
                 enableNightSaver = stringResource(R.string.enable_night_saver),
@@ -1086,6 +1099,7 @@ class MainActivity : ComponentActivity() {
                         state = settingsState.copy(
                             tunnelActive = snapshot.phase.isTunnelActive(),
                             hardLockdownEnabled = currentHardLockdownState(),
+                            alwaysOnEnabled = currentAlwaysOnState(),
                             batteryOptimizationExempt = batteryOptimizationExempt,
                             splitTunnelSyncBusy = splitTunnelSyncBusy,
                             splitTunnelSyncError = splitTunnelSyncError,
@@ -1219,11 +1233,25 @@ class MainActivity : ComponentActivity() {
                             settingsState = settingsState.copy(
                                 tunnelActive = snapshot.phase.isTunnelActive(),
                                 hardLockdownEnabled = currentHardLockdownState(),
+                                alwaysOnEnabled = currentAlwaysOnState(),
                                 batteryOptimizationExempt = batteryOptimizationExempt,
                             )
                             settingsPage = SettingsPage.Reliability
                             settingsVisible = true
                         },
+                        alwaysOnHintVisible = alwaysOnHintVisible,
+                        onAlwaysOnHintClick = {
+                            noteAlwaysOnHintInteraction()
+                            settingsState = settingsState.copy(
+                                tunnelActive = snapshot.phase.isTunnelActive(),
+                                hardLockdownEnabled = currentHardLockdownState(),
+                                alwaysOnEnabled = currentAlwaysOnState(),
+                                batteryOptimizationExempt = batteryOptimizationExempt,
+                            )
+                            settingsPage = SettingsPage.Reliability
+                            settingsVisible = true
+                        },
+                        onAlwaysOnHintDismiss = ::noteAlwaysOnHintInteraction,
                         onAppUpdatePrimaryClick = ::onAppUpdatePrimaryClick,
                         onAppUpdateCancelClick = ::cancelAppUpdateDownload,
                         speedTestStates = displayEndpoints.associate { row ->
@@ -1260,6 +1288,7 @@ class MainActivity : ComponentActivity() {
                             settingsState = settingsState.copy(
                                 tunnelActive = snapshot.phase.isTunnelActive(),
                                 hardLockdownEnabled = currentHardLockdownState(),
+                                alwaysOnEnabled = currentAlwaysOnState(),
                                 batteryOptimizationExempt = batteryOptimizationExempt,
                             )
                             settingsPage = SettingsPage.Home
@@ -1525,6 +1554,17 @@ class MainActivity : ComponentActivity() {
         refreshSubscriptionIfDue()
         ensureAuthBearer()
         refreshBatteryOptimizationState()
+        // Returning from the system VPN settings is the enrollment round trip:
+        // the reliability page is usually still open underneath and must not
+        // keep rendering the pre-departure enrollment state while the service
+        // monitor has not sampled the toggle yet.
+        settingsState = settingsState.copy(
+            tunnelActive = snapshot.phase.isTunnelActive(),
+            hardLockdownEnabled = currentHardLockdownState(),
+            alwaysOnEnabled = currentAlwaysOnState(),
+            batteryOptimizationExempt = batteryOptimizationExempt,
+        )
+        refreshAlwaysOnHint()
         flushAvailabilityReports()
     }
 
@@ -3038,9 +3078,37 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Live lockdown state is only answerable while the VPN service runs; between
-     *  sessions the UI falls back to the last value the service observed. */
+     *  sessions the UI falls back to the last value the service observed. The
+     *  secure-settings enrollment record would stay correct even with the
+     *  service dead, but the platform marks always_on_vpn_app as not readable
+     *  for regular apps, so the live-service sample plus its persisted copy is
+     *  the ceiling the platform allows here. */
     private fun currentHardLockdownState(): Boolean? =
         TunnelStateBus.hardLockdownEnabled ?: settingsStore.lastKnownHardLockdown()
+
+    /** Same live-or-cached shape as the lockdown state: the system only answers
+     *  isAlwaysOn() on a running service, so between sessions the UI falls back
+     *  to the last value the service persisted. */
+    private fun currentAlwaysOnState(): Boolean? =
+        TunnelStateBus.alwaysOnEnabled ?: settingsStore.lastKnownAlwaysOn()
+
+    private fun refreshAlwaysOnHint() {
+        alwaysOnHintVisible = AlwaysOnHintPlanner.shouldShow(
+            alwaysOnEnabled = currentAlwaysOnState(),
+            sessionWasConnected = settingsStore.vpnSessionWasConnected(),
+            dismissCount = settingsStore.alwaysOnHintDismissCount(),
+            lastDismissAtEpochMs = settingsStore.alwaysOnHintLastDismissAt(),
+            nowEpochMs = System.currentTimeMillis(),
+        )
+    }
+
+    /** Both paths that remove the hint — the explicit close and the click-through
+     *  into the enrollment page — count as the bounded interactions the planner
+     *  allows; actually enabling always-on retires the hint regardless. */
+    private fun noteAlwaysOnHintInteraction() {
+        settingsStore.noteAlwaysOnHintDismissed(System.currentTimeMillis())
+        refreshAlwaysOnHint()
+    }
 
     private fun refreshBatteryOptimizationState() {
         batteryOptimizationExempt = runCatching {

@@ -1889,6 +1889,46 @@ private fun ReliabilitySettingsScreen(
         }
         SettingsSection(title = strings.reliabilityAlwaysOnTitle) {
             SettingsCaption(text = strings.reliabilityAlwaysOnDescription)
+            // Always-on and lockdown are sampled together on the live service,
+            // so the combined row can speak about leak protection rather than
+            // mere enrollment. Restart-only still leaves a direct-traffic gap —
+            // it is honest to show it with the same caution color as off.
+            val alwaysOnProtected = state.alwaysOnEnabled == true && state.hardLockdownEnabled == true
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = if (state.alwaysOnEnabled == false) Icons.Default.Warning else Icons.Default.Lock,
+                    contentDescription = null,
+                    tint = when {
+                        alwaysOnProtected -> colors.success
+                        state.alwaysOnEnabled == null -> colors.textMuted
+                        else -> colors.warning
+                    },
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = when {
+                        alwaysOnProtected -> strings.reliabilityAlwaysOnStateProtected
+                        state.alwaysOnEnabled == true -> strings.reliabilityAlwaysOnStateRestart
+                        state.alwaysOnEnabled == false -> strings.reliabilityAlwaysOnStateOff
+                        else -> strings.reliabilityAlwaysOnStateUnknown
+                    },
+                    color = when {
+                        alwaysOnProtected -> colors.success
+                        state.alwaysOnEnabled == null -> colors.textMuted
+                        else -> colors.warning
+                    },
+                    fontSize = PlexusTypography.Caption.fontSize,
+                    lineHeight = PlexusTypography.Caption.lineHeight,
+                    fontWeight = if (state.alwaysOnEnabled != null) FontWeight.SemiBold else FontWeight.Normal,
+                )
+            }
+            if (state.alwaysOnEnabled != true) {
+                SettingsCaption(text = strings.reliabilityAlwaysOnSteps)
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,

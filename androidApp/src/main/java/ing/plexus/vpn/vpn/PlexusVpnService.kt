@@ -290,6 +290,7 @@ class PlexusVpnService : VpnService() {
         publishStoppedIfTunnelInFlight()
         TunnelStateBus.publishSessionStatsBaseline(null)
         TunnelStateBus.hardLockdownEnabled = null
+        TunnelStateBus.alwaysOnEnabled = null
         socketProtector = null
         super.onDestroy()
     }
@@ -798,18 +799,13 @@ class PlexusVpnService : VpnService() {
             val boundaryMs = nightSaverController.millisUntilScheduleBoundary()
             delay(if (boundaryMs == null) intervalMs else minOf(intervalMs, boundaryMs))
             if (startGeneration != generation) return
-            // The system lockdown flag can flip in either direction while the
-            // tunnel stays up (the user toggles it in the system settings), and
-            // establish() only samples it once per interface. Re-reading it
-            // here costs one local binder call per monitor tick and keeps the
-            // kill-switch UI from advertising a stale protection state.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val lockdownNow = isLockdownEnabled
-                if (lockdownNow != TunnelStateBus.hardLockdownEnabled) {
-                    TunnelStateBus.hardLockdownEnabled = lockdownNow
-                    settingsStore.setLastKnownHardLockdown(lockdownNow)
-                }
-            }
+            // The system lockdown/always-on flags can flip in either direction
+            // while the tunnel stays up (the user toggles them in the system
+            // settings), and establish() only samples them once per interface.
+            // Re-reading them here costs one local binder call per monitor tick
+            // and keeps the kill-switch and enrollment UI from advertising a
+            // stale protection state.
+            sampleSystemTunnelSwitches()
             // Traffic accounting rides the monitor loop because it is the one
             // reliably alive context on long-running tunnels. Sampling is a
             // loopback-only HTTP read plus Android counters, so it costs no
@@ -1708,13 +1704,7 @@ class PlexusVpnService : VpnService() {
             if (superseded != null && superseded != established) {
                 runCatching { superseded.close() }
             }
-            val lockdownEnabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                isLockdownEnabled
-            } else {
-                null
-            }
-            TunnelStateBus.hardLockdownEnabled = lockdownEnabled
-            lockdownEnabled?.let(settingsStore::setLastKnownHardLockdown)
+            sampleSystemTunnelSwitches()
             established
         }
 
@@ -1754,6 +1744,46 @@ class PlexusVpnService : VpnService() {
     private fun batteryOptimizationExempt(): Boolean? = runCatching {
         getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName)
     }.getOrNull()
+
+    /** Samples the system-level VPN switches that only answer on a live service
+     *  instance. Both are published to the in-process bus for the running UI and
+     *  persisted so the settings pages can still show the last observed state
+     *  while the tunnel is down. Always-on transitions are journaled because
+     *  enrollment state decides whether Android itself restarts the tunnel after
+     *  an OEM process kill — the central evidence for restoration incidents. */
+    private fun sampleSystemTunnelSwitches() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        var transitioned = false
+        val lockdownNow = isLockdownEnabled
+        if (lockdownNow != TunnelStateBus.hardLockdownEnabled) {
+            TunnelStateBus.hardLockdownEnabled = lockdownNow
+            settingsStore.setLastKnownHardLockdown(lockdownNow)
+            transitioned = true
+        }
+        val alwaysOnNow = isAlwaysOn
+        if (alwaysOnNow != TunnelStateBus.alwaysOnEnabled) {
+            TunnelStateBus.alwaysOnEnabled = alwaysOnNow
+            val previouslyKnown = settingsStore.lastKnownAlwaysOn()
+            settingsStore.setLastKnownAlwaysOn(alwaysOnNow)
+            transitioned = true
+            if (previouslyKnown != alwaysOnNow) {
+                DiagnosticLog(applicationContext).basic(
+                    "reliability.alwayson.changed",
+                    "enabled" to alwaysOnNow,
+                    "lockdown" to lockdownNow,
+                )
+            }
+        }
+        if (transitioned) {
+            // The bus flags are plain volatile reads for the UI collector, so a
+            // silent write here would surface only whenever the next connection
+            // snapshot happens to be published — on a steady tunnel that lag
+            // outlives the whole enrollment round trip to the system settings.
+            // Re-emitting the current snapshot re-runs the collector, which
+            // re-reads the flags and refreshes the reliability rows in place.
+            TunnelStateBus.lastSnapshot?.let { TunnelStateBus.publish(it) }
+        }
+    }
 
     private fun underlyingHasGlobalIpv6(): Boolean =
         UnderlyingNetworkSelection.ipv6AvailableOnProtectedPath(underlyingNetworkCandidates())
