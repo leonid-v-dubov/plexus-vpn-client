@@ -85,5 +85,6 @@ object VpnProcessDeathRecorder {
                     ?.isIgnoringBatteryOptimizations(context.packageName)
             }.getOrNull(),
         )
+        VpnRestorationTracker.noteProcessDeath(context, info.timestamp, info.reason)
     }
 }
