@@ -16,7 +16,9 @@ import java.io.File
 object VpnProcessDeathRecorder {
     private const val PrefsName = "vpn_process_death_recorder"
     private const val KeyLatestTimestamp = "latest_timestamp"
-    private const val JournalFileName = "vpn-process-deaths.jsonl"
+    // Internal rather than private so the diagnostics export can embed the
+    // journal without duplicating the name; the writer stays the sole owner.
+    internal const val JournalFileName = "vpn-process-deaths.jsonl"
     private const val MaxJournalLines = 50
     private const val MaxDescriptionChars = 160
 

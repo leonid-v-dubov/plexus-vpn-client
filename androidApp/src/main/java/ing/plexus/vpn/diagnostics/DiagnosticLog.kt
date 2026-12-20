@@ -1,6 +1,7 @@
 package ing.plexus.vpn.diagnostics
 
 import android.content.Context
+import ing.plexus.vpn.reliability.VpnProcessDeathRecorder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.OutputStream
@@ -56,6 +57,16 @@ class DiagnosticLog(context: Context) {
         output.write(ExportHeader.toByteArray(Charsets.UTF_8))
         listOf(rotatedFile, currentFile).forEach { file ->
             if (file.isFile) file.inputStream().buffered().use { it.copyTo(output) }
+        }
+        // The process-death forensic journal is the decisive evidence for
+        // sticky-restart investigations (reason/subreason/importance per
+        // death). Without embedding it, the export is blind exactly where
+        // OEM kill patterns matter. The journal is small (<=50 lines) and
+        // already sanitized by its writer.
+        val journal = File(appContext.filesDir, VpnProcessDeathRecorder.JournalFileName)
+        if (journal.isFile) {
+            output.write(JournalHeader.toByteArray(Charsets.UTF_8))
+            journal.inputStream().buffered().use { it.copyTo(output) }
         }
     }
 
@@ -122,6 +133,7 @@ class DiagnosticLog(context: Context) {
         private const val MaxFieldChars = 96
         private const val ExportInitialBytes = 384 * 1024
         private const val ExportHeader = "# Plexus VPN diagnostic log\n# local-only sanitized operational events\n"
+        private const val JournalHeader = "# process death journal (platform exit reasons, jsonl)\n"
         private val WriteLock = Any()
     }
 }
