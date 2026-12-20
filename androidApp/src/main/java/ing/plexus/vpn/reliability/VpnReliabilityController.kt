@@ -33,6 +33,7 @@ object VpnReliabilityController {
         settingsStore.setVpnPauseUntil(null)
         settingsStore.setVpnDesiredConnected(false)
         settingsStore.setVpnSessionWasConnected(false)
+        VpnRestorationTracker.discardEpisode(context)
         // an explicit disconnect settles any pending reserve-channel consent
         // decision — prompting a user who switched the tunnel off would be noise
         settingsStore.clearVkturnConsentPending()
@@ -51,6 +52,7 @@ object VpnReliabilityController {
         val settingsStore = VpnSettingsStore(context)
         settingsStore.setVpnDesiredConnected(true)
         settingsStore.setVpnPauseUntil(pauseUntilEpochMs)
+        VpnRestorationTracker.discardEpisode(context)
         resetRetryState(context)
         VpnReliabilityScheduler.scheduleRestore(context, pauseUntilEpochMs - now)
         syncWatchdog(context)
@@ -67,6 +69,7 @@ object VpnReliabilityController {
         // ephemeral. Only the explicit user-connect path may set the desired bit.
         settingsStore.setVpnSessionWasConnected(true)
         settingsStore.setVpnPauseUntil(null)
+        VpnRestorationTracker.noteTunnelConnected(context)
         resetRetryState(context)
         VpnReliabilityScheduler.cancelRestore(context)
         syncWatchdog(context)
