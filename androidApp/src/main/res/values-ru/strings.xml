@@ -463,4 +463,13 @@
     <string name="split_tunnel_system_rules_body">Трафик локальной сети (LAN), включая DNS-запросы напрямую к роутеру или другому приватному резолверу, всегда идёт мимо VPN. Публичный DNS и интернет-трафик следуют правилам выше.\n\nДоменные правила действуют на все приложения, которые попадают в туннель, а не только на браузер. Если приложение выбрано в «Приложения → Только выбранные», оно использует VPN целиком. Чтобы через VPN шли только некоторые сайты этого приложения, не выбирайте его там — настройте домены здесь.</string>
     <string name="split_tunnel_apply_banner">Настройки изменены. Туннель ненадолго перезапустится.</string>
     <string name="split_tunnel_apply_action">Применить</string>
+    <string name="restoration_notification_channel_name">Восстановление соединения</string>
+    <string name="restoration_notification_title">Защита VPN восстановлена</string>
+    <string name="restoration_notification_text">Туннель не работал %1$s после того, как система остановила приложение. В это время трафик мог идти напрямую.</string>
+    <plurals name="restoration_downtime_minutes">
+        <item quantity="one">%d минуту</item>
+        <item quantity="few">%d минуты</item>
+        <item quantity="many">%d минут</item>
+        <item quantity="other">%d минуты</item>
+    </plurals>
 </resources>

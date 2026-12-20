@@ -455,4 +455,11 @@
     <string name="split_tunnel_system_rules_body">Local network traffic (LAN), including DNS sent directly to your router or another private resolver, always bypasses the VPN. Public DNS and internet traffic follow the rules above.\n\nDomain rules apply to every app that enters the tunnel, not just browsers. If an app is selected in Apps → Only selected, that app uses the VPN as a whole. To send only some of an app\'s sites through the VPN, do not select it there; configure the domains here.</string>
     <string name="split_tunnel_apply_banner">Settings changed. The tunnel will briefly restart.</string>
     <string name="split_tunnel_apply_action">Apply</string>
+    <string name="restoration_notification_channel_name">Connection recovery</string>
+    <string name="restoration_notification_title">VPN protection restored</string>
+    <string name="restoration_notification_text">The tunnel was down for %1$s after the system stopped the app. Traffic may have gone direct during that time.</string>
+    <plurals name="restoration_downtime_minutes">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
 </resources>
