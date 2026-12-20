@@ -606,7 +606,10 @@ do not erode those boundaries inside this repository.
   to a group server-side), country, network type, route class/protocol, outcome and
   failure class, minute-precision timestamps, client-side aggregated
   verified/degraded/outage seconds inside 15-minute buckets, and the coarse
-  direct-internet baseline state (global/ru-only/none/unknown). Never: account,
+  direct-internet baseline state (global/ru-only/none/unknown). Operator/country
+  telephony reads are pinned to `SubscriptionManager.getDefaultDataSubscriptionId()`;
+  when Android cannot name a usable data subscription they degrade to unknown rather
+  than borrowing the voice SIM's registration on dual-SIM devices. Never: account,
   device, endpoint addresses or ids, route ids, network names, baseline probe
   targets, traffic content.
 - `AvailabilityQueue` is the durable honest-delivery store: measurements taken while

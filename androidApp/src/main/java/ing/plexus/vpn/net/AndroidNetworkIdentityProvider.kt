@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
-import android.telephony.TelephonyManager
 import java.security.MessageDigest
 
 /** Coarse local network identity for per-network endpoint health. SSIDs are
@@ -12,16 +11,21 @@ import java.security.MessageDigest
  * digest is used. Without the SSID the key intentionally degrades to wifi/cellular. */
 class AndroidNetworkIdentityProvider(context: Context) {
     private val appContext = context.applicationContext
+    private val dataSubscriptionTelephony = DataSubscriptionTelephony.forContext(appContext)
 
     fun currentNetworkKey(): String {
         val connectivity = appContext.getSystemService(ConnectivityManager::class.java) ?: return "unknown"
         return when (val effective = effectivePhysicalCapabilities(connectivity)) {
             null -> "offline"
-            else -> when {
-                effective.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi:" + wifiSsidHash() + countrySuffix()
-                effective.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> cellularNetworkKey()
-                effective.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet" + countrySuffix()
-                else -> "other" + countrySuffix()
+            else -> {
+                val identity = dataSubscriptionTelephony.currentIdentity()
+                val country = countrySuffix(identity.networkCountryIso)
+                when {
+                    effective.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi:" + wifiSsidHash() + country
+                    effective.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> cellularNetworkKey(identity, country)
+                    effective.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet" + country
+                    else -> "other" + country
+                }
             }
         }
     }
@@ -65,27 +69,22 @@ class AndroidNetworkIdentityProvider(context: Context) {
      *  operator. A user who crosses a border gets a fresh direct-first attempt;
      *  stable direct failure in the previous country does not leak into the new
      *  one. Operator ids are hashed because they are only equality input. */
-    private fun cellularNetworkKey(): String {
-        val telephony = appContext.getSystemService(TelephonyManager::class.java)
-        val operator = telephony?.networkOperator
-            ?.takeIf { it.isNotBlank() }
+    private fun cellularNetworkKey(
+        identity: DataSubscriptionTelephony.NetworkIdentity,
+        country: String,
+    ): String {
+        val operator = identity.operatorMccMnc
             ?.let(::shortHash)
             ?: "unknown"
-        return "cellular:$operator" + countrySuffix()
+        return "cellular:$operator$country"
     }
 
     /** The registered network country is a coarse location hint. The SIM issuer
      * country is deliberately not a fallback: a Russian SIM remains Russian while
      * its owner roams, and using it would pin foreign travel to Russian failure
      * memory. Unknown is better than a wrong country. */
-    private fun countrySuffix(): String {
-        val country = appContext.getSystemService(TelephonyManager::class.java)
-            ?.networkCountryIso
-            ?.lowercase()
-            ?.takeIf { it.length == 2 }
-            ?: return ""
-        return ";cc=$country"
-    }
+    private fun countrySuffix(country: String?): String =
+        country?.let { ";cc=$it" } ?: ""
 
     /** Coarse network cohort for opted-in availability reports. The operator
      * PLMN is the only non-aggregated value and it is not sensitive — it names
@@ -103,38 +102,31 @@ class AndroidNetworkIdentityProvider(context: Context) {
     /** Current physical-network facts, readable while our own VPN is the active
      * network because transport/wifi/cellular capabilities live on the
      * underlying networks. No dangerous permission is required: the operator
-     * PLMN and network country ride the registered network, not the SIM. */
+     * PLMN and network country ride the data subscription's registered network,
+     * not the SIM issuer. */
     fun currentNetworkFacts(): NetworkFacts {
         val connectivity = appContext.getSystemService(ConnectivityManager::class.java)
             ?: return NetworkFacts("unknown", null, null, null, validated = false)
+        val identity = dataSubscriptionTelephony.currentIdentity()
         val effective = effectivePhysicalCapabilities(connectivity)
-            ?: return NetworkFacts("offline", networkCountry(), null, null, validated = false)
+            ?: return NetworkFacts("offline", identity.networkCountryIso, null, null, validated = false)
         val validated = effective.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         return when {
             effective.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ->
-                NetworkFacts("wifi", networkCountry(), null, roaming = false, validated = validated)
-            effective.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> {
-                val telephony = appContext.getSystemService(TelephonyManager::class.java)
-                val plmn = telephony?.networkOperator?.takeIf { it.length in 5..6 }
+                NetworkFacts("wifi", identity.networkCountryIso, null, roaming = false, validated = validated)
+            effective.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ->
                 NetworkFacts(
                     "cellular",
-                    networkCountry(),
-                    plmn,
+                    identity.networkCountryIso,
+                    identity.operatorMccMnc,
                     roaming = !effective.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING),
                     validated = validated,
                 )
-            }
             effective.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ->
-                NetworkFacts("ethernet", networkCountry(), null, roaming = false, validated = validated)
-            else -> NetworkFacts("other", networkCountry(), null, null, validated = validated)
+                NetworkFacts("ethernet", identity.networkCountryIso, null, roaming = false, validated = validated)
+            else -> NetworkFacts("other", identity.networkCountryIso, null, null, validated = validated)
         }
     }
-
-    private fun networkCountry(): String? =
-        appContext.getSystemService(TelephonyManager::class.java)
-            ?.networkCountryIso
-            ?.lowercase()
-            ?.takeIf { it.length == 2 }
 
     private fun shortHash(value: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(value.encodeToByteArray())
@@ -150,6 +142,9 @@ class AndroidNetworkIdentityProvider(context: Context) {
         val active = connectivity.activeNetwork?.let(connectivity::getNetworkCapabilities)
         return capabilities.firstOrNull {
             it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        } ?: capabilities.firstOrNull {
+            it.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         } ?: capabilities.firstOrNull {
             it.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
         } ?: active?.takeUnless { it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) }
