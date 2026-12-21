@@ -164,6 +164,29 @@ class ConnectOrchestratorTest {
     }
 
     @Test
+    fun pinnedV6EndpointDoesNotBypassTheV4OnlyCapabilityFilter() = runTest {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland", routeId = "reality")
+        val v6 = endpoint("direct-v6", EndpointRouteClass.Direct, "Finland", server = "v6.example", routeId = "reality-v6")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        val operations = FakeTunnelOperations()
+
+        val result = ConnectOrchestrator(health).connect(
+            plan = ConnectPlan(
+                endpoints = listOf(v6, direct),
+                preferredEndpointId = null,
+                networkKey = network,
+                pinnedEndpointId = v6.id,
+                ipv6Available = false,
+            ),
+            operations = operations,
+        )
+
+        assertIs<ConnectRunResult.Success>(result)
+        assertEquals("preflight:direct", operations.calls.first())
+        assertFalse(operations.calls.any { it.endsWith(":${v6.id}") })
+    }
+
+    @Test
     fun attemptsAreBoundedAcrossCandidates() = runTest {
         val endpoints = listOf(
             endpoint("msk", EndpointRouteClass.MskRelay, "Moscow"),
@@ -275,6 +298,34 @@ class ConnectOrchestratorTest {
         val success = assertIs<ConnectRunResult.Success>(result)
         assertEquals(reserve.id, success.endpoint.id)
         assertEquals(1, operations.calls.count { it == "preflight:primary" })
+    }
+
+
+    @Test
+    fun pinnedEndpointIsNotRetriedAfterFallbacksAreExhausted() = runTest {
+        val primary = endpoint("primary", EndpointRouteClass.Direct, "Finland")
+        val reserve = endpoint("reserve", EndpointRouteClass.XhttpFallback, "Finland")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        val operations = FakeTunnelOperations(
+            preflightFailures = mutableMapOf(
+                primary.id to mutableListOf(ConnectFailureClass.ConnectTimeout),
+                reserve.id to mutableListOf(ConnectFailureClass.ConnectTimeout, ConnectFailureClass.ConnectTimeout),
+            ),
+        )
+
+        val result = ConnectOrchestrator(health).connect(
+            plan = ConnectPlan(
+                endpoints = listOf(primary, reserve),
+                preferredEndpointId = reserve.id,
+                pinnedEndpointId = primary.id,
+                networkKey = network,
+            ),
+            operations = operations,
+        )
+
+        assertIs<ConnectRunResult.Failure>(result)
+        assertEquals(1, operations.calls.count { it == "preflight:primary" })
+        assertEquals(2, operations.calls.count { it == "preflight:reserve" })
     }
 
     @Test
@@ -590,6 +641,73 @@ class ConnectOrchestratorTest {
         assertEquals(relay.id, success.endpoint.id)
         assertEquals(
             ConnectFailureClass.TunnelVerification,
+            health.recordFor(direct.id, network)?.lastFailureClass,
+        )
+    }
+
+    @Test
+    fun totalConnectDeadlineDuringBackoffKeepsTheOriginalFailureOutcome() = runTest {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland")
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, "Finland", server = "relay.example")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        val operations = FakeTunnelOperations(
+            preflightFailures = mutableMapOf(
+                direct.id to mutableListOf(ConnectFailureClass.ConnectRefused),
+            ),
+        )
+        val events = mutableListOf<ConnectProgress>()
+
+        val result = ConnectOrchestrator(health).connect(
+            plan = ConnectPlan(
+                endpoints = listOf(direct, relay),
+                preferredEndpointId = null,
+                networkKey = network,
+                totalConnectTimeoutMs = 50,
+            ),
+            operations = operations,
+            emit = { events += it },
+        )
+
+        val failure = assertIs<ConnectRunResult.Failure>(result)
+        assertEquals(ConnectFailureClass.ConnectRefused, failure.failureClass)
+        assertEquals(direct.id, failure.endpoint?.id)
+        assertEquals(1, events.filterIsInstance<ConnectProgress.AttemptFailed>().size)
+        assertEquals(
+            ConnectFailureClass.ConnectRefused,
+            health.recordFor(direct.id, network)?.lastFailureClass,
+        )
+    }
+
+    @Test
+    fun totalConnectDeadlineTerminatesAHangingSweepAsConnectTimeout() = runTest {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland")
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, "Finland", server = "relay.example")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        val operations = FakeTunnelOperations(hangingVerify = mutableSetOf(direct.id))
+        val events = mutableListOf<ConnectProgress>()
+
+        val result = ConnectOrchestrator(health).connect(
+            plan = ConnectPlan(
+                endpoints = listOf(direct, relay),
+                preferredEndpointId = null,
+                networkKey = network,
+                verificationTimeoutMs = 10_000,
+                totalConnectTimeoutMs = 50,
+            ),
+            operations = operations,
+            emit = { events += it },
+        )
+
+        val failure = assertIs<ConnectRunResult.Failure>(result)
+        assertEquals(ConnectFailureClass.ConnectTimeout, failure.failureClass)
+        assertEquals(direct.id, failure.endpoint?.id)
+        assertEquals(1, failure.attempts)
+        assertEquals(0, operations.calls.count { it == "preflight:msk" })
+        val failures = events.filterIsInstance<ConnectProgress.AttemptFailed>()
+        assertEquals(1, failures.size)
+        assertFalse(failures.single().continuesConnecting)
+        assertEquals(
+            ConnectFailureClass.ConnectTimeout,
             health.recordFor(direct.id, network)?.lastFailureClass,
         )
     }

@@ -132,4 +132,10 @@ data class EngineStartRequest(
      * Selection never worsens connectivity: a null here means the network
      * filtered every candidate and the default is as good as anything. */
     val bootstrapDnsServer: String? = null,
+    /** Monotonic connect-owner generation. A wedged connect may finish its
+     * teardown only after a replacement connect has already started; engine
+     * adapters use this to keep that late teardown from stopping the newer
+     * engine. Zero is the unscoped default for tests/platform adapters that
+     * do not overlap generations. */
+    val ownerGeneration: Long = 0,
 )

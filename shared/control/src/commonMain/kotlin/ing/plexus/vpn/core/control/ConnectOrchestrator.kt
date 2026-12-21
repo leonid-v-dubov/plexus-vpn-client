@@ -3,7 +3,9 @@ package ing.plexus.vpn.core.control
 import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.core.domain.EndpointRouteClass
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 data class StageResult(
@@ -38,6 +40,11 @@ data class ConnectPlan(
     val preflightTimeoutMs: Long = 2_000,
     val tunnelStartTimeoutMs: Long = 7_000,
     val verificationTimeoutMs: Long = 9_000,
+    /** Hard budget for the whole candidate sweep. Per-stage ceilings prevent
+     * one operation from consuming the plan, but without this outer deadline a
+     * long inventory can still multiply them into minutes of user-visible
+     * outage. A non-positive value disables the sweep deadline for tests. */
+    val totalConnectTimeoutMs: Long = DefaultTotalConnectTimeoutMs,
     /** Whether the underlying network currently owns a global IPv6 address.
      * Null preserves legacy/subscription-only behavior for platforms that do
      * not report network-family capability; false removes v6-only routes
@@ -47,6 +54,7 @@ data class ConnectPlan(
     companion object {
         const val DefaultMaxTotalAttempts = 6
         const val DefaultMaxAttemptsPerEndpoint = 2
+        const val DefaultTotalConnectTimeoutMs = 90_000L
     }
 }
 
@@ -136,8 +144,9 @@ class ConnectOrchestrator(
         val candidates = if (plan.pinnedEndpointId == null) {
             ranked
         } else {
-            val pinned = ranked.firstOrNull { it.id == plan.pinnedEndpointId }
-                ?: plan.endpoints.firstOrNull { it.id == plan.pinnedEndpointId }
+            val pinned = (ranked.firstOrNull { it.id == plan.pinnedEndpointId }
+                ?: plan.endpoints.firstOrNull { it.id == plan.pinnedEndpointId })
+                ?.takeIf { pinnedEndpointCapabilityAllows(it, plan) }
             if (pinned == null) ranked else listOf(pinned) + ranked.filter { it.id != plan.pinnedEndpointId }
         }
         if (candidates.isEmpty()) return ConnectRunResult.NoEndpoints
@@ -151,63 +160,100 @@ class ConnectOrchestrator(
         val attemptedEndpointIds = mutableSetOf<String>()
 
         var candidateIndex = 0
+        var attemptInFlightEndpoint: Endpoint? = null
         val attemptCountByEndpoint = mutableMapOf<String, Int>()
-        while (candidateIndex < queue.size && attempts < plan.maxTotalAttempts) {
-            val endpoint = queue[candidateIndex]
-            attemptedEndpointIds += endpoint.id
-            val endpointAttempt = (attemptCountByEndpoint[endpoint.id] ?: 0) + 1
-            attemptCountByEndpoint[endpoint.id] = endpointAttempt
-            attempts++
-            emit(
-                ConnectProgress.AttemptStarted(
-                    endpoint = endpoint,
-                    attemptNumber = attempts,
-                    maxAttempts = plan.maxTotalAttempts,
-                    retryOfEndpoint = endpointAttempt > 1,
-                ),
-            )
-            val outcome = runAttempt(endpoint, plan, operations)
-            if (outcome.failureClass == null) {
-                emit(ConnectProgress.AttemptSucceeded(endpoint, outcome.latencyMs))
-                return ConnectRunResult.Success(endpoint, outcome.latencyMs, attempts)
-            }
-            val failure = outcome.failureClass
-            lastFailureClass = failure
-            lastFailureEndpoint = endpoint
-            health.recordConnectFailure(endpoint.id, plan.networkKey, failure)
-            val endpointAttemptLimit = if (endpoint.id == plan.pinnedEndpointId) 1 else plan.maxAttemptsPerEndpoint
-            val canRetryEndpointLater = failure.isRetryableConnectLevel() &&
-                endpointAttempt < endpointAttemptLimit &&
-                attempts < plan.maxTotalAttempts
-            if (canRetryEndpointLater &&
-                (candidateIndex + 1 until queue.size).none { queue[it].id == endpoint.id }
-            ) {
-                // Breadth-first retry: a transient connect failure earns one later
-                // retry, but sibling physical paths get their first attempt before
-                // the client burns a second timeout on the same outer address.
-                queue.add(endpoint)
-            }
-            if (!canRetryEndpointLater && failure in DECOY_RETRY_FAILURES) {
-                alternateDecoy(endpoint, plan.endpoints, attemptedEndpointIds, queue, candidateIndex)?.let { sibling ->
-                    val insertionIndex = alternateInsertionIndex(endpoint, queue, candidateIndex)
-                    if (reserveStaysWithinBudget(queue, insertionIndex, candidateIndex, attempts, plan.maxTotalAttempts)) {
-                        queue.add(insertionIndex, sibling)
+
+        suspend fun runConnectLoop(): ConnectRunResult {
+            while (candidateIndex < queue.size && attempts < plan.maxTotalAttempts) {
+                val endpoint = queue[candidateIndex]
+                attemptedEndpointIds += endpoint.id
+                val endpointAttempt = (attemptCountByEndpoint[endpoint.id] ?: 0) + 1
+                attemptCountByEndpoint[endpoint.id] = endpointAttempt
+                attempts++
+                emit(
+                    ConnectProgress.AttemptStarted(
+                        endpoint = endpoint,
+                        attemptNumber = attempts,
+                        maxAttempts = plan.maxTotalAttempts,
+                        retryOfEndpoint = endpointAttempt > 1,
+                    ),
+                )
+                attemptInFlightEndpoint = endpoint
+                val outcome = runAttempt(endpoint, plan, operations)
+                attemptInFlightEndpoint = null
+                if (outcome.failureClass == null) {
+                    emit(ConnectProgress.AttemptSucceeded(endpoint, outcome.latencyMs))
+                    return ConnectRunResult.Success(endpoint, outcome.latencyMs, attempts)
+                }
+                val failure = outcome.failureClass
+                lastFailureClass = failure
+                lastFailureEndpoint = endpoint
+                health.recordConnectFailure(endpoint.id, plan.networkKey, failure)
+                val endpointAttemptLimit = if (endpoint.id == plan.pinnedEndpointId) 1 else plan.maxAttemptsPerEndpoint
+                val canRetryEndpointLater = failure.isRetryableConnectLevel() &&
+                    endpointAttempt < endpointAttemptLimit &&
+                    attempts < plan.maxTotalAttempts
+                if (canRetryEndpointLater &&
+                    (candidateIndex + 1 until queue.size).none { queue[it].id == endpoint.id }
+                ) {
+                    // Breadth-first retry: a transient connect failure earns one later
+                    // retry, but sibling physical paths get their first attempt before
+                    // the client burns a second timeout on the same outer address.
+                    queue.add(endpoint)
+                }
+                if (!canRetryEndpointLater && failure in DECOY_RETRY_FAILURES) {
+                    alternateDecoy(endpoint, plan.endpoints, attemptedEndpointIds, queue, candidateIndex)?.let { sibling ->
+                        val insertionIndex = alternateInsertionIndex(endpoint, queue, candidateIndex)
+                        if (reserveStaysWithinBudget(queue, insertionIndex, candidateIndex, attempts, plan.maxTotalAttempts)) {
+                            queue.add(insertionIndex, sibling)
+                        }
                     }
                 }
+                val nextEndpoint = queue.getOrNull(candidateIndex + 1)
+                val continuesConnecting = nextEndpoint != null && attempts < plan.maxTotalAttempts
+                emit(ConnectProgress.AttemptFailed(endpoint, failure, nextEndpoint, continuesConnecting))
+                if (continuesConnecting) {
+                    backoffIndex++
+                    val delayMs = backoffPolicy.delayMs(backoffIndex)
+                    emit(ConnectProgress.Backoff(delayMs, nextEndpoint))
+                    if (delayMs > 0) delay(delayMs)
+                }
+                candidateIndex++
             }
-            val nextEndpoint = queue.getOrNull(candidateIndex + 1)
-            val continuesConnecting = nextEndpoint != null && attempts < plan.maxTotalAttempts
-            emit(ConnectProgress.AttemptFailed(endpoint, failure, nextEndpoint, continuesConnecting))
-            if (continuesConnecting) {
-                backoffIndex++
-                val delayMs = backoffPolicy.delayMs(backoffIndex)
-                emit(ConnectProgress.Backoff(delayMs, nextEndpoint))
-                if (delayMs > 0) delay(delayMs)
-            }
-            candidateIndex++
+            return ConnectRunResult.Failure(lastFailureClass, lastFailureEndpoint, attempts)
         }
-        return ConnectRunResult.Failure(lastFailureClass, lastFailureEndpoint, attempts)
+
+        val loopResult: ConnectRunResult? = if (plan.totalConnectTimeoutMs > 0) {
+            withTimeoutOrNull(plan.totalConnectTimeoutMs) { runConnectLoop() }
+        } else {
+            runConnectLoop()
+        }
+        if (loopResult != null) return loopResult
+
+        // The total deadline is itself a terminal connect outcome while a
+        // candidate is in flight: without a final progress event the service
+        // would leave the outage segment and user-visible connecting state open
+        // even though this run is over. A deadline that merely expired during
+        // backoff instead keeps the already reported failure — emitting a
+        // synthetic second failure there would double-count the same attempt.
+        val inFlightTimeoutEndpoint = attemptInFlightEndpoint
+        if (inFlightTimeoutEndpoint == null) {
+            return ConnectRunResult.Failure(lastFailureClass, lastFailureEndpoint, attempts)
+        }
+        health.recordConnectFailure(inFlightTimeoutEndpoint.id, plan.networkKey, ConnectFailureClass.ConnectTimeout)
+        emit(
+            ConnectProgress.AttemptFailed(
+                endpoint = inFlightTimeoutEndpoint,
+                failureClass = ConnectFailureClass.ConnectTimeout,
+                nextEndpoint = null,
+                continuesConnecting = false,
+            ),
+        )
+        return ConnectRunResult.Failure(ConnectFailureClass.ConnectTimeout, inFlightTimeoutEndpoint, attempts)
     }
+
+    private fun pinnedEndpointCapabilityAllows(endpoint: Endpoint, plan: ConnectPlan): Boolean =
+        plan.ipv6Available != false || endpoint.routeId != EndpointSelectionPolicy.DIRECT_IPV6_ROUTE_ID
 
     private companion object {
         /** Grace interval beyond a stage's own timeout after which the
@@ -326,7 +372,7 @@ class ConnectOrchestrator(
             health.recordConnectSuccess(endpoint.id, plan.networkKey, verified.latencyMs)
             return AttemptOutcome(null, verified.latencyMs)
         } catch (cancelled: CancellationException) {
-            operations.teardownTunnel()
+            withContext(NonCancellable) { operations.teardownTunnel() }
             throw cancelled
         } catch (_: Throwable) {
             operations.teardownTunnel()

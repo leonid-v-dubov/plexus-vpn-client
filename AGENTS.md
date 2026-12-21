@@ -182,13 +182,19 @@ do not erode those boundaries inside this repository.
   opens a direct-routing window (one close-and-retry fallback exists for
   platforms that refuse the atomic replace).
 - A service-owned debounced connectivity callback repairs address-family
-  shape drift proactively: when the mirrored network's IPv6 capability stops
-  matching the live interface, the tunnel restarts through the normal
-  debounced restart machinery (`network.shape.mismatch` in diagnostics).
-  Network selection is the validated-first ethernet > wifi > cellular
-  heuristic in `net/UnderlyingNetworkSelection.kt` - if a dogfood ever shows
-  the system routing differently than the heuristic assumes, that file is
-  the place to fix it.
+  shape drift proactively, but never on one instantaneous sample: the raw
+  comparison feeds `net/NetworkShapeRebuildPolicy.kt`, which requires the same
+  mismatch direction to persist across repeated evaluations (the dangerous
+  over-advertised-IPv6 direction much faster than the conservative missing-IPv6
+  upgrade) and applies post-rebuild holddown before a flip-back may trigger
+  another restart. Only then does the tunnel restart through the normal
+  debounced restart machinery (`network.shape.mismatch` in diagnostics), with
+  the currently connected endpoint pinned as the first candidate because the
+  expensive part of a pure shape rebuild is reselection, not interface
+  replacement. Network selection is the validated-first ethernet > wifi >
+  cellular heuristic in `net/UnderlyingNetworkSelection.kt` - if a dogfood
+  ever shows the system routing differently than the heuristic assumes, that
+  file is the place to fix it.
 
 ## Transport failover
 
@@ -257,10 +263,20 @@ do not erode those boundaries inside this repository.
   address.
 - Tunnel stage implementations receive per-stage timeouts and must honor them;
   the orchestrator additionally backstops every stage one grace interval beyond
-  its own deadline, so a wedged blocking engine call is classified and failed
-  over instead of stalling the connect loop forever. The backstop is the
-  contract enforcement point — implementations still own timely cancellation
-  of their own blocking work.
+  its own deadline and applies a hard total sweep budget. These coroutine
+  budgets cannot physically interrupt a blocking native call, so the service
+  also runs a connect-progress watchdog: when a connect produces no progress
+  or terminal outcome beyond the expected budget, it is classified as a
+  connect timeout, published as an error instead of looking `already-active`
+  to reliability restore, and its generation is cancelled. That emergency path
+  deliberately avoids taking `tunnelLock` or blocking in engine/native stop on
+  the main thread; the cancelled operation still owns teardown if the blocking
+  call ever returns, and the next serialized engine start performs the normal
+  stop-before-start. Read-only traffic verification additionally runs on a
+  sacrificial hard-budget worker because platform DNS resolution inside
+  HttpURLConnection can outlive all socket timeouts; abandoning that probe is
+  safe, unlike abandoning engine start/stop. Implementations still own timely
+  cancellation of their own blocking work.
 - The subscription exchange reads are bounded: the response body is capped
   (2 MiB, far above real documents) and fails a wall-clock deadline, because
   per-read socket timeouts alone cannot bound a slow-drip response and an
