@@ -152,6 +152,11 @@ do not erode those boundaries inside this repository.
   canary because long-lived traffic does not prove that new names still
   resolve. DNS failures use the same two-consecutive-failure reconnect
   hysteresis as other tunnel verification failures.
+- Monitor probes (HTTPS verify, DNS canary and the quality reference) ride
+  the same sacrificial hard-budget worker as connect verification, because
+  platform DNS resolution inside them can outlive every socket timeout;
+  abandonment logs `monitor.probe.abandoned` and degrades to an ordinary
+  failed or no-reference result through the existing failure paths.
 - The canary is a raw UDP DNS wire query to the interface DNS server with a
   random `<8-hex>.probe.plexus.ing` qname. It must never be protected outside
   the tunnel; doing so would measure the physical network instead of the user
