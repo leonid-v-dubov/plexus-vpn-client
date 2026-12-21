@@ -24,6 +24,8 @@ object EndpointSelectionPolicy {
         val currentStickinessBonus: Int = 18,
         val hysteresisMargin: Int = 24,
         val throughputDemotionPenalty: Int = 72,
+        val qualityDemotionPenalty: Int = 72,
+        val qualityEvidenceTtlSeconds: Long = TunnelQualityPolicy.SelectionEvidenceTtlSeconds,
         val throughputEvidence: ThroughputEvidenceConfig = ThroughputEvidenceConfig(),
         val pingEvidence: PingEvidenceConfig = PingEvidenceConfig(),
     )
@@ -65,7 +67,13 @@ object EndpointSelectionPolicy {
             return Assessment(0, 0.0, 0, 0.0, hardDown = false, degraded = false)
         }
         val (connectAttempts, connectRate) = record.connectFailureRate(config.windowSize)
-        val (recentAttempts, recentRate) = record.recentFailureRate(config.windowSize)
+        val (recentAttempts, recentRate) = record.recentFailureRate(
+            config.windowSize,
+            // TunnelQuality has its own time-bounded penalty. Letting it also
+            // behave like an ageless hard-verification failure would make the
+            // documented six-hour quality penalty effectively permanent.
+            excludedFailureClasses = setOf(ConnectFailureClass.TunnelQuality),
+        )
         val rateApplies = connectAttempts >= config.minimumAttemptsForRate
         return Assessment(
             connectAttempts = connectAttempts,
@@ -112,6 +120,11 @@ object EndpointSelectionPolicy {
             } ?: state
             return effective.demoted
         }
+        fun qualityDemoted(endpointId: String): Boolean =
+            healthById[endpointId]?.qualityDegradationActive(
+                nowEpochSeconds = nowEpochSeconds,
+                ttlSeconds = config.qualityEvidenceTtlSeconds,
+            ) == true
         val costUniverse = TrafficCostPolicy.candidateUniverse(
             endpoints = endpoints,
             costProfile = costProfile,
@@ -123,6 +136,13 @@ object EndpointSelectionPolicy {
         val selectionEndpoints = costUniverse.endpoints
         val demotedDirectPathKeys = selectionEndpoints
             .filter { it.routeClass == EndpointRouteClass.Direct && throughputDemoted(it.id) }
+            .map(::transportPathKey)
+            .toSet()
+        val qualityDemotedPathKeys = selectionEndpoints
+            .filter {
+                (it.routeClass == EndpointRouteClass.Direct || it.routeClass == EndpointRouteClass.MskRelay) &&
+                    qualityDemoted(it.id)
+            }
             .map(::transportPathKey)
             .toSet()
         val pingPool = nowEpochSeconds?.let { now ->
@@ -208,12 +228,19 @@ object EndpointSelectionPolicy {
                 // and outer transport are identical. tcp-reality and xhttp-reality
                 // deliberately do not share this key: their traffic shapes and
                 // throughput characteristics differ even on one outer endpoint.
-                val directPathKey = transportPathKey(endpoint)
+                val pathKey = transportPathKey(endpoint)
                 val throughputDemoted = throughputDemoted(endpoint.id) ||
-                    (endpoint.routeClass == EndpointRouteClass.Direct && directPathKey in demotedDirectPathKeys)
+                    (endpoint.routeClass == EndpointRouteClass.Direct && pathKey in demotedDirectPathKeys)
                 if (throughputDemoted) {
                     score -= config.throughputDemotionPenalty
                     reasons += "throughput:-${config.throughputDemotionPenalty}"
+                }
+                val qualityDemoted = qualityDemoted(endpoint.id) ||
+                    ((endpoint.routeClass == EndpointRouteClass.Direct || endpoint.routeClass == EndpointRouteClass.MskRelay) &&
+                        pathKey in qualityDemotedPathKeys)
+                if (qualityDemoted) {
+                    score -= config.qualityDemotionPenalty
+                    reasons += "quality:-${config.qualityDemotionPenalty}"
                 }
                 ScoredEndpoint(
                     endpoint = endpoint,
@@ -387,11 +414,11 @@ object EndpointSelectionPolicy {
     private fun relayGroupKey(endpoint: Endpoint): String =
         endpoint.server.lowercase() + ":" + endpoint.port
 
-    /** Throughput path identity. Decoy variants differ only in TLS/SNI
+    /** Throughput/quality path identity. Decoy variants differ only in TLS/SNI
      * camouflage and therefore share this key, while tcp-reality and
      * xhttp-reality may share a relay or edge host:port without being the same
-     * traffic shape. Transport belongs in throughput evidence even though the
-     * physical candidate slot itself remains host:port keyed. */
+     * traffic shape. Transport belongs in quality/throughput evidence even
+     * though the physical candidate slot itself remains host:port keyed. */
     private fun transportPathKey(endpoint: Endpoint): String =
         relayGroupKey(endpoint) + "|" + endpoint.transport.lowercase() + "|" + endpoint.security.lowercase()
 

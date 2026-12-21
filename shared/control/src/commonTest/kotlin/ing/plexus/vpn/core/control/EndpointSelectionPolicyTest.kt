@@ -1280,6 +1280,117 @@ class EndpointSelectionPolicyTest {
         }
     }
 
+    @Test
+    fun tunnelQualityFailureDemotesTheDegradedRoute() {
+        val store = MemoryHealthStore()
+        var now = 1_000L
+        val health = EndpointHealthRepository(store, nowEpochSeconds = { now })
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland", routeId = "reality")
+        val relay = endpoint("relay", EndpointRouteClass.MskRelay, title = "Finland", server = "relay.example")
+        health.recordPassiveFailure(direct.id, network, ConnectFailureClass.TunnelQuality)
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(direct, relay),
+            records = health.all(),
+            preferredEndpointId = null,
+            networkKey = network,
+            currentEndpointId = direct.id,
+            nowEpochSeconds = health.currentEpochSeconds(),
+        )
+
+        assertEquals(relay.id, ranked.first().endpoint.id)
+        assertTrue(
+            ranked.first { it.endpoint.id == direct.id }.reasons.any { it.startsWith("quality:") },
+            "the degradation evidence must be visible as an explicit quality penalty",
+        )
+    }
+
+    @Test
+    fun tunnelQualityPenaltySurvivesRoutinePassiveSuccessEviction() {
+        val store = MemoryHealthStore()
+        var now = 1_000L
+        val health = EndpointHealthRepository(store, nowEpochSeconds = { now })
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland", routeId = "reality")
+        val relay = endpoint("relay", EndpointRouteClass.MskRelay, title = "Finland", server = "relay.example")
+        health.recordPassiveFailure(direct.id, network, ConnectFailureClass.TunnelQuality)
+        repeat(20) {
+            now += 60
+            health.recordPassiveSuccess(direct.id, network, latencyMs = 100)
+        }
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(direct, relay),
+            records = health.all(),
+            preferredEndpointId = null,
+            networkKey = network,
+            nowEpochSeconds = now,
+        )
+
+        assertEquals(relay.id, ranked.first().endpoint.id)
+        assertTrue(
+            ranked.first { it.endpoint.id == direct.id }.reasons.any { it.startsWith("quality:") },
+            "ordinary passive successes must not evict the six-hour anti-reselection memory",
+        )
+    }
+
+    @Test
+    fun tunnelQualityPenaltySharesTheSameOuterTransportPathAcrossDirectDecoys() {
+        val store = MemoryHealthStore()
+        var now = 1_000L
+        val health = EndpointHealthRepository(store, nowEpochSeconds = { now })
+        val measured = endpoint("direct-a", EndpointRouteClass.Direct, title = "Finland", routeId = "reality")
+        val sibling = endpoint("direct-b", EndpointRouteClass.Direct, title = "Finland")
+        val relay = endpoint("relay", EndpointRouteClass.MskRelay, title = "Finland", server = "relay.example")
+        health.recordPassiveFailure(measured.id, network, ConnectFailureClass.TunnelQuality)
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(measured, sibling, relay),
+            records = health.all(),
+            preferredEndpointId = null,
+            networkKey = network,
+            nowEpochSeconds = health.currentEpochSeconds(),
+        )
+
+        assertEquals(relay.id, ranked.first().endpoint.id)
+        val direct = ranked.first { it.endpoint.routeClass == EndpointRouteClass.Direct }
+        assertEquals(sibling.id, direct.endpoint.id)
+        assertTrue(
+            direct.reasons.any { it.startsWith("quality:") },
+            "a decoy of the same outer path must not evade the degradation penalty",
+        )
+    }
+
+    @Test
+    fun tunnelQualityPenaltyExpiryDoesNotLeaveAGenericVerificationPenalty() {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland", routeId = "reality")
+        val relay = endpoint("relay", EndpointRouteClass.MskRelay, title = "Finland", server = "relay.example")
+        val failedAt = 1_000L
+        val records = listOf(
+            EndpointHealthRecord(
+                endpointId = direct.id,
+                networkKey = network,
+                events = listOf(
+                    EndpointHealthEvent(
+                        atEpochSeconds = failedAt,
+                        kind = HealthEventKind.PassiveVerification,
+                        success = false,
+                        failureClass = ConnectFailureClass.TunnelQuality,
+                    ),
+                ),
+            ),
+        )
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(direct, relay),
+            records = records,
+            preferredEndpointId = null,
+            networkKey = network,
+            nowEpochSeconds = failedAt + TunnelQualityPolicy.SelectionEvidenceTtlSeconds + 1,
+        )
+
+        assertEquals(direct.id, ranked.first().endpoint.id)
+    }
+
     private fun throughputRecord(endpointId: String, networkKey: String, demotedAt: Long) = EndpointHealthRecord(
         endpointId = endpointId,
         networkKey = networkKey,

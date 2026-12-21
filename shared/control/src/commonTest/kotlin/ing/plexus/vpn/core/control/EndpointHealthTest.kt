@@ -2,6 +2,8 @@ package ing.plexus.vpn.core.control
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.test.assertNotNull
 
 class EndpointHealthTest {
@@ -144,6 +146,71 @@ class EndpointHealthTest {
         val record = replayed.single()
         assertEquals(20, record.events.size)
         assertEquals(30L, record.events.last().atEpochSeconds)
+    }
+
+    @Test
+    fun qualityDegradationStaysActiveUntilItsTtl() {
+        val record = EndpointHealthRecord(
+            endpointId = "endpoint",
+            networkKey = "wifi:test",
+            events = listOf(
+                EndpointHealthEvent(
+                    atEpochSeconds = 1_000,
+                    kind = HealthEventKind.PassiveVerification,
+                    success = false,
+                    failureClass = ConnectFailureClass.TunnelQuality,
+                ),
+            ),
+        )
+
+        assertTrue(record.qualityDegradationActive(nowEpochSeconds = 1_000 + 6L * 60L * 60L))
+        assertFalse(record.qualityDegradationActive(nowEpochSeconds = 1_000 + 6L * 60L * 60L + 1L))
+    }
+
+    @Test
+    fun laterBinarySuccessDoesNotClearQualityDegradation() {
+        val record = EndpointHealthRecord(
+            endpointId = "endpoint",
+            networkKey = "wifi:test",
+            events = listOf(
+                EndpointHealthEvent(
+                    atEpochSeconds = 1_000,
+                    kind = HealthEventKind.PassiveVerification,
+                    success = false,
+                    failureClass = ConnectFailureClass.TunnelQuality,
+                ),
+                EndpointHealthEvent(
+                    atEpochSeconds = 1_100,
+                    kind = HealthEventKind.PassiveVerification,
+                    success = true,
+                ),
+            ),
+        )
+
+        assertTrue(record.qualityDegradationActive(nowEpochSeconds = 1_200))
+    }
+
+    @Test
+    fun qualityDegradationSurvivesPassiveEvidenceWindowEviction() {
+        val store = MemoryHealthStore(windowSize = 2)
+        var now = 1_000L
+        val health = EndpointHealthRepository(store, nowEpochSeconds = { now }, windowSize = 2)
+        health.recordPassiveFailure("endpoint", "wifi:test", ConnectFailureClass.TunnelQuality)
+        repeat(2) {
+            now++
+            health.recordPassiveSuccess("endpoint", "wifi:test", latencyMs = 100)
+        }
+
+        val current = health.recordFor("endpoint", "wifi:test")
+        val replayed = store.load().single()
+
+        assertNotNull(current)
+        assertTrue(current.events.none { it.failureClass == ConnectFailureClass.TunnelQuality })
+        assertTrue(current.qualityDegradationActive(nowEpochSeconds = now))
+        assertTrue(replayed.qualityDegradationActive(nowEpochSeconds = now))
+        val compactedSnapshot = EndpointHealthCodec.decode(EndpointHealthCodec.encode(replayed))
+        assertNotNull(compactedSnapshot)
+        assertTrue(compactedSnapshot.qualityDegradationActive(nowEpochSeconds = now))
     }
 }
 

@@ -386,6 +386,14 @@ class AvailabilityReporter(
         }
     }
 
+    /** Reuses a baseline round already performed by the service for quality
+     *  attribution. This is cache population only — no measurement shape or
+     *  wire payload changes — and prevents an opted-in failure report from
+     *  immediately repeating the same physical-network control probes. */
+    fun seedBaselineState(state: InternetBaselineState, networkKey: String) {
+        baselineCache = BaselineCache(networkKey, state, nowMs())
+    }
+
     private fun cachedBaselineState(): InternetBaselineState? =
         cachedBaseline(networkIdentityProvider.currentNetworkKey(), nowMs())
 

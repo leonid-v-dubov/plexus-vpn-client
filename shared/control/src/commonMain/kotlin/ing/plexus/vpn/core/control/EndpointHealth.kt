@@ -14,6 +14,7 @@ enum class ConnectFailureClass {
     NetworkUnreachable,
     TlsHandshake,
     TunnelVerification,
+    TunnelQuality,
     EngineCrash,
     ConfigInvalid,
     VpnInterface,
@@ -68,6 +69,7 @@ data class EndpointHealthRecord(
     val lastFailureClass: ConnectFailureClass? = null,
     val lastSuccessAtEpochSeconds: Long? = null,
     val lastLatencyMs: Long? = null,
+    val lastTunnelQualityFailureAtEpochSeconds: Long? = null,
     val throughputSamples: List<EndpointThroughputSample> = emptyList(),
     val throughputState: EndpointThroughputState = EndpointThroughputState(),
     val pingSamples: List<EndpointPingSample> = emptyList(),
@@ -85,6 +87,14 @@ data class EndpointHealthRecord(
             lastFailureClass = if (event.success) lastFailureClass else event.failureClass,
             lastSuccessAtEpochSeconds = if (event.success) event.atEpochSeconds else lastSuccessAtEpochSeconds,
             lastLatencyMs = event.latencyMs ?: lastLatencyMs,
+            lastTunnelQualityFailureAtEpochSeconds = if (!event.success &&
+                event.kind == HealthEventKind.PassiveVerification &&
+                event.failureClass == ConnectFailureClass.TunnelQuality
+            ) {
+                event.atEpochSeconds
+            } else {
+                lastTunnelQualityFailureAtEpochSeconds
+            },
         )
     }
 
@@ -116,8 +126,13 @@ data class EndpointHealthRecord(
         return attempts.size to failures.toDouble() / attempts.size.toDouble()
     }
 
-    fun recentFailureRate(windowSize: Int): Pair<Int, Double> {
-        val recent = events.takeLast(windowSize)
+    fun recentFailureRate(
+        windowSize: Int,
+        excludedFailureClasses: Set<ConnectFailureClass> = emptySet(),
+    ): Pair<Int, Double> {
+        val recent = events
+            .filter { it.success || it.failureClass !in excludedFailureClasses }
+            .takeLast(windowSize)
         if (recent.isEmpty()) return 0 to 0.0
         val failures = recent.count { !it.success }
         return recent.size to failures.toDouble() / recent.size.toDouble()
@@ -133,6 +148,27 @@ data class EndpointHealthRecord(
             recentRate >= 0.5 -> EndpointHealth.Degraded
             else -> EndpointHealth.Good
         }
+    }
+
+    /** Time-bounded route-quality demotion evidence. Binary success is
+     * deliberately NOT a restore signal here: a fresh connect or one fast probe
+     * is exactly the evidence shape that misses slow degradation, so the
+     * penalty expires by time instead of being erased by the next passing probe.
+     * The timestamp is explicit record state rather than windowed event memory:
+     * ordinary passive successes would otherwise evict the journal event long
+     * before the six-hour anti-reselection horizon. */
+    fun qualityDegradationActive(
+        nowEpochSeconds: Long?,
+        ttlSeconds: Long = TunnelQualityPolicy.SelectionEvidenceTtlSeconds,
+    ): Boolean {
+        val failedAt = lastTunnelQualityFailureAtEpochSeconds
+            ?: events.lastOrNull {
+                it.kind == HealthEventKind.PassiveVerification &&
+                    it.failureClass == ConnectFailureClass.TunnelQuality
+            }?.atEpochSeconds
+            ?: return false
+        val now = nowEpochSeconds ?: return true
+        return now - failedAt <= ttlSeconds
     }
 }
 
