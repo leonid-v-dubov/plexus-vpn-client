@@ -438,6 +438,8 @@ fun TrafficMiniCard(
     quotaProgress: Float? = null,
     quotaExpiresText: String? = null,
     axisLabels: List<String> = listOf("-24 h", "-18 h", "-12 h", "-6 h", "0"),
+    coverVisible: Boolean = false,
+    coverContent: @Composable () -> Unit = {},
 ) {
     val colors = plexusSemanticColors()
     val empty = bars.all { it.proxyBytes + it.bypassBytes == 0L }
@@ -449,7 +451,13 @@ fun TrafficMiniCard(
         color = colors.surfaceRaised,
         border = BorderStroke(1.dp, colors.borderStrong.copy(alpha = 0.45f)),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Column {
+            // The coverable region (header, quota expiry, chart or empty text) is
+            // padded inside this box, while the box itself spans the card edge to
+            // edge — so a cover overlay filling the box exactly replaces the chart
+            // window down to the tick row without disturbing the layout underneath.
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp).padding(top = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = if (empty) "" else scaleText,
@@ -513,6 +521,21 @@ fun TrafficMiniCard(
                     )
                 }
             }
+                }
+                Box(modifier = Modifier.matchParentSize()) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = coverVisible,
+                        modifier = Modifier.fillMaxSize(),
+                        enter = androidx.compose.animation.slideInVertically(initialOffsetY = { it }) +
+                            androidx.compose.animation.fadeIn(),
+                        exit = androidx.compose.animation.slideOutVertically(targetOffsetY = { it }) +
+                            androidx.compose.animation.fadeOut(),
+                    ) {
+                        coverContent()
+                    }
+                }
+            }
+            Column(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 10.dp)) {
             if (!empty) {
                 Row(
                     modifier = Modifier
@@ -601,6 +624,7 @@ fun TrafficMiniCard(
                         )
                     }
                 }
+            }
             }
         }
     }
