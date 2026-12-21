@@ -7,11 +7,13 @@ package ing.plexus.vpn.net
  * re-samples before a rebuild is allowed. The directions are asymmetric:
  * an interface that over-advertises IPv6 can blackhole dual-stack traffic and
  * is repaired quickly, while a conservatively IPv4-only interface on a
- * v6-capable network merely postpones a capability upgrade and can wait much
- * longer. */
+ * v6-capable network is benign and never rebuilds: Android answers its IPv6
+ * lookups with `unreachable default` in the VPN table, so applications fall
+ * back to IPv4 instantly and the next natural reconnect mirrors the regained
+ * capability. The missing direction is still classified and tracked so the
+ * caller can log the transition, it just never escalates. */
 class NetworkShapeRebuildPolicy(
     private val overadvertisedPersistMs: Long = DefaultOveradvertisedPersistMs,
-    private val missingIpv6PersistMs: Long = DefaultMissingIpv6PersistMs,
     private val postRebuildHolddownMs: Long = DefaultPostRebuildHolddownMs,
     private val minimumEvaluations: Int = DefaultMinimumEvaluations,
 ) {
@@ -22,7 +24,9 @@ class NetworkShapeRebuildPolicy(
         OveradvertisedIpv6,
 
         /** Live interface is IPv4-only while the selected physical network has
-         * global IPv6. This is a conservative capability loss, not an outage. */
+         * global IPv6. Benign: the VPN table's `unreachable default` fails
+         * IPv6 instantly, so this is reported for observability but never
+         * escalates to a rebuild. */
         MissingIpv6,
     }
 
@@ -76,12 +80,11 @@ class NetworkShapeRebuildPolicy(
         } else {
             pendingEvaluations += 1
         }
-        val requiredPersistMs = when (mismatchKind) {
-            MismatchKind.OveradvertisedIpv6 -> overadvertisedPersistMs
-            MismatchKind.MissingIpv6 -> missingIpv6PersistMs
+        val persisted = when (mismatchKind) {
+            MismatchKind.MissingIpv6 -> false
+            MismatchKind.OveradvertisedIpv6 -> pendingEvaluations >= minimumEvaluations &&
+                nowMs - pendingSinceMs >= overadvertisedPersistMs
         }
-        val persisted = pendingEvaluations >= minimumEvaluations &&
-            nowMs - pendingSinceMs >= requiredPersistMs
         val holddownRemainingMs = if (lastRebuildAtMs >= 0L) {
             (postRebuildHolddownMs - (nowMs - lastRebuildAtMs)).coerceAtLeast(0L)
         } else {
@@ -118,7 +121,6 @@ class NetworkShapeRebuildPolicy(
 
     companion object {
         const val DefaultOveradvertisedPersistMs = 10_000L
-        const val DefaultMissingIpv6PersistMs = 60_000L
         const val DefaultPostRebuildHolddownMs = 30_000L
         const val DefaultMinimumEvaluations = 3
     }
