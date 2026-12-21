@@ -69,7 +69,10 @@ object VpnReliabilityController {
         // ephemeral. Only the explicit user-connect path may set the desired bit.
         settingsStore.setVpnSessionWasConnected(true)
         settingsStore.setVpnPauseUntil(null)
-        VpnRestorationTracker.noteTunnelConnected(context)
+        val episode = VpnRestorationTracker.noteTunnelConnected(context)
+        if (episode != null && RestorationNotifyPolicy.shouldNotify(episode.durationMs, episode.evidence)) {
+            runCatching { RestorationNotifier(context).notifyRestored(episode.durationMs) }
+        }
         resetRetryState(context)
         VpnReliabilityScheduler.cancelRestore(context)
         syncWatchdog(context)

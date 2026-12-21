@@ -35,6 +35,13 @@ object VpnRestorationTracker {
         val openEpisodeOpenedAt: Long,
     )
 
+    /** The closed episode returned to callers so user-visible recovery
+     *  transparency can key off the same measurement without re-reading prefs. */
+    data class ClosedEpisode(
+        val durationMs: Long,
+        val evidence: String,
+    )
+
     /** Opens a restoration episode for a freshly journaled process death. The
      * first open wins: later deaths belong to processes that were already trying
      * to restore, while the user's unprotected window started with the first one. */
@@ -47,10 +54,10 @@ object VpnRestorationTracker {
         openEpisodeIfEligible(context, deathTimestampEpochMs, EvidenceProcessDeath)
     }
 
-    fun noteTunnelConnected(context: Context, restoredAtEpochMs: Long = System.currentTimeMillis()) {
+    fun noteTunnelConnected(context: Context, restoredAtEpochMs: Long = System.currentTimeMillis()): ClosedEpisode? {
         val preferences = preferences(context)
         val openedAt = preferences.getLong(KeyEpisodeOpenedAt, 0L)
-        if (openedAt <= 0L) return
+        if (openedAt <= 0L) return null
         val evidence = preferences.getString(KeyEpisodeEvidence, EvidenceProcessDeath) ?: EvidenceProcessDeath
         // Wall-clock skew can make the interval negative; the outage was real,
         // so clamp instead of dropping the only measurement the incident has.
@@ -80,6 +87,7 @@ object VpnRestorationTracker {
                 powerManager?.isIgnoringBatteryOptimizations(context.packageName)
             }.getOrNull(),
         )
+        return ClosedEpisode(durationMs = durationMs, evidence = evidence)
     }
 
     /** User intent changed in a way that makes any open episode meaningless:

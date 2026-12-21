@@ -455,4 +455,11 @@
     <string name="split_tunnel_system_rules_body">Lokaler Netzwerkverkehr (LAN), einschließlich DNS-Anfragen direkt an deinen Router oder einen anderen privaten Resolver, geht immer am VPN vorbei. Öffentliches DNS und Internetverkehr folgen den Regeln oben.\n\nDomain-Regeln gelten für alle Apps, die den Tunnel erreichen, nicht nur für Browser. Wenn eine App unter „Apps → Nur ausgewählte“ ausgewählt ist, nutzt sie das VPN als Ganzes. Damit nur einzelne Websites dieser App durch das VPN gehen, wähle sie dort nicht aus, sondern konfiguriere die Domains hier.</string>
     <string name="split_tunnel_apply_banner">Einstellungen geändert. Der Tunnel startet kurz neu.</string>
     <string name="split_tunnel_apply_action">Anwenden</string>
+    <string name="restoration_notification_channel_name">Verbindungswiederherstellung</string>
+    <string name="restoration_notification_title">VPN-Schutz wiederhergestellt</string>
+    <string name="restoration_notification_text">Der Tunnel war %1$s aus, nachdem das System die App beendet hatte. In dieser Zeit konnte Verkehr direkt gehen.</string>
+    <plurals name="restoration_downtime_minutes">
+        <item quantity="one">%d Minute</item>
+        <item quantity="other">%d Minuten</item>
+    </plurals>
 </resources>
