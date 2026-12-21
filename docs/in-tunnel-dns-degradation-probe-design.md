@@ -190,11 +190,37 @@ two-failure reconnect hysteresis as tunnel verification.
   is OEM/version-dependent, so this cannot be named as the proven #204 cause;
   it is a residual upstream hazard to watch if canary failures survive the
   TCP/53 hardening.
-- No live reproduction has yet been performed on this branch. The controlled
-  validation protocol is: connect the instrumented build, verify cached and
-  hard-coded resolver behavior, block UDP/53 upstream at the tunnel exit or
-  test proxy while leaving TCP/53 and HTTPS open, confirm ordinary resolution
-  continues, then break TCP/53 selectively and confirm `monitor.dnsprobe.outcome`
-  reaches two consecutive failures and the service reconnects without manual
-  intervention. The emulator result must be recorded here before treating the
-  incident reproduction acceptance as fully satisfied.
+
+### Live validation and remaining reproduction boundary
+
+Validated on a rooted Android 16 x86_64 emulator with the instrumented vc42
+build on 2026-12-21 (UTC):
+
+- Baseline: `reality-msk` connected in 3365 ms; the in-app update manifest
+  fetch returned HTTP 200; four consecutive monitor canaries succeeded with
+  1372–1909 ms latencies. The tun interface was up with `10.0.0.2/32`.
+- Controlled DNS-plane fault injection: an OUTPUT filter dropped UDP/53 only
+  when routed into the active tun (`-o tun0`). The rule counter collected two
+  probe packets (142 bytes); the first monitor tick logged
+  `monitor.dnsprobe.outcome outcome=ioerror ... consecutiveFailures=1` and the
+  next tick `consecutiveFailures=2` with `failureLayer=dns` and
+  `engineRunning=true`.
+- Recovery required no manual intervention: the service selected
+  `reality-msk-gg`, connected in 1455 ms and logged
+  `monitor.reconnect reason=verify-failure outcome=success`. Post-recovery
+  canaries succeeded again with 1116–1452 ms latencies. The injected rule was
+  removed and verified absent.
+
+This validates the end-to-end client behavior required here: same-path DNS
+failure evidence, two-failure hysteresis and automatic reconnect while the
+engine remains up. It is still not a byte-for-byte reproduction of the owner
+incident. The injection was at the tunnel entry path, not at the exit's
+upstream resolver egress; after the TCP rewrite, upstream DNS is encapsulated
+inside the proxy connection and cannot be selectively blocked from inside the
+guest without also blocking the whole tunnel. No production exit firewall was
+mutated. Consequently the exact original xray component remains unproven, and
+the claim that exit-side UDP/53 loss no longer affects resolution rests on the
+stock xray `rewriteNetwork: tcp` configuration, pinned xray source inspection
+and positive emulator resolution — not on a production packet capture or an
+isolated exit-side negative test. The original Motorola/carrier/wi-fi-flap
+sequence was also not reproduced.
