@@ -5,14 +5,16 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -109,8 +111,20 @@ internal class ParallelArtifactDownloader(
             .header("User-Agent", "plexus-vpn-android/0.3")
             .build()
         val call = client.newCall(request)
-        val cancellationRegistration = currentCoroutineContext().job.invokeOnCompletion { cause ->
-            if (cause is CancellationException) call.cancel()
+        // The stable coroutine API offers no cancellation-onset hook, and a plain
+        // completion handler fires too late to matter: this coroutine's job can only
+        // reach its terminal state after the blocking socket read below returns,
+        // which is exactly what cancellation is supposed to interrupt. A child
+        // watcher suspended at a cancellable point instead resumes the moment
+        // cancellation is requested and aborts the call, unblocking the read.
+        // call.cancel() is idempotent, so the watcher's normal-completion path
+        // needs no filtering.
+        val cancelWatcher = CoroutineScope(currentCoroutineContext()).launch(Dispatchers.IO) {
+            try {
+                awaitCancellation()
+            } finally {
+                call.cancel()
+            }
         }
         try {
             call.execute().use { response ->
@@ -144,7 +158,7 @@ internal class ParallelArtifactDownloader(
             currentCoroutineContext().ensureActive()
             throw failure
         } finally {
-            cancellationRegistration.dispose()
+            cancelWatcher.cancel()
         }
         return true
     }
