@@ -1,5 +1,10 @@
 package ing.plexus.vpn.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -409,60 +414,6 @@ fun MainConnectScreen(
             }
             Spacer(modifier = Modifier.weight(1f))
 
-            if (alwaysOnHintVisible) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp)
-                        .clip(RoundedCornerShape(PlexusRadius.Control))
-                        .clickable(onClick = onAlwaysOnHintClick),
-                    shape = RoundedCornerShape(PlexusRadius.Control),
-                    color = colors.surface,
-                    border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.7f)),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = strings.alwaysOnHintTitle,
-                                color = colors.warning,
-                                fontSize = PlexusTypography.Caption.fontSize,
-                                lineHeight = PlexusTypography.Caption.lineHeight,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = strings.alwaysOnHintBody,
-                                modifier = Modifier.padding(top = 2.dp),
-                                color = colors.textMuted,
-                                fontSize = PlexusTypography.Caption.fontSize,
-                                lineHeight = PlexusTypography.Caption.lineHeight,
-                            )
-                            Text(
-                                text = strings.alwaysOnHintAction,
-                                modifier = Modifier.padding(top = 4.dp),
-                                color = colors.accentBrand,
-                                fontSize = PlexusTypography.Caption.fontSize,
-                                lineHeight = PlexusTypography.Caption.lineHeight,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                        IconButton(
-                            onClick = onAlwaysOnHintDismiss,
-                            modifier = Modifier.size(32.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = strings.alwaysOnHintDismiss,
-                                tint = colors.textMuted,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -535,6 +486,20 @@ fun MainConnectScreen(
                     axisLabels = trafficAxisLabels ?: listOf("-24 h", "-18 h", "-12 h", "-6 h", "0"),
                     quotaProgress = quotaProgress.takeIf { hasSubscription },
                     quotaExpiresText = quotaExpiresText.takeIf { hasSubscription },
+                    coverVisible = alwaysOnHintVisible,
+                    coverContent = {
+                        AlwaysOnHintSurface(
+                            strings = strings,
+                            colors = colors,
+                            shape = RoundedCornerShape(
+                                topStart = PlexusRadius.Card,
+                                topEnd = PlexusRadius.Card,
+                            ),
+                            onClick = onAlwaysOnHintClick,
+                            onDismiss = onAlwaysOnHintDismiss,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    },
                 )
             }
             if (!errorMessage.isNullOrBlank()) {
@@ -553,6 +518,29 @@ fun MainConnectScreen(
                         lineHeight = PlexusTypography.BodySmall.lineHeight,
                     )
                 }
+            }
+        }
+        // Fallback placement only for the no-traffic-data case, where the mini
+        // card (the hint's regular host) is absent from the screen.
+        if (trafficMini == null) {
+            AnimatedVisibility(
+                visible = alwaysOnHintVisible,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .safeDrawingPadding()
+                    .widthIn(max = 480.dp)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+            ) {
+                AlwaysOnHintSurface(
+                    strings = strings,
+                    colors = colors,
+                    shape = RoundedCornerShape(PlexusRadius.Control),
+                    onClick = onAlwaysOnHintClick,
+                    onDismiss = onAlwaysOnHintDismiss,
+                )
             }
         }
     }
@@ -578,6 +566,67 @@ fun MainConnectScreen(
                 },
                 onDismiss = { speedTestTarget = null },
             )
+        }
+    }
+}
+
+@Composable
+private fun AlwaysOnHintSurface(
+    strings: ConnectScreenStrings,
+    colors: PlexusSemanticColors,
+    shape: androidx.compose.ui.graphics.Shape,
+    onClick: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .clickable(onClick = onClick),
+        shape = shape,
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.7f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = strings.alwaysOnHintTitle,
+                    color = colors.warning,
+                    fontSize = PlexusTypography.Caption.fontSize,
+                    lineHeight = PlexusTypography.Caption.lineHeight,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = strings.alwaysOnHintBody,
+                    modifier = Modifier.padding(top = 2.dp),
+                    color = colors.textMuted,
+                    fontSize = PlexusTypography.Caption.fontSize,
+                    lineHeight = PlexusTypography.Caption.lineHeight,
+                )
+                Text(
+                    text = strings.alwaysOnHintAction,
+                    modifier = Modifier.padding(top = 4.dp),
+                    color = colors.accentBrand,
+                    fontSize = PlexusTypography.Caption.fontSize,
+                    lineHeight = PlexusTypography.Caption.lineHeight,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = strings.alwaysOnHintDismiss,
+                    tint = colors.textMuted,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
         }
     }
 }
