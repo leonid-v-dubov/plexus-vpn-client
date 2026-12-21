@@ -754,6 +754,30 @@ class PlexusVpnService : VpnService() {
             ).demoted
         }
 
+        /** Monitor probes hit the same unbounded platform DNS resolution as
+         *  connect verification, so they ride the same sacrificial hard-budget
+         *  worker; an abandoned probe degrades to an ordinary failed result. */
+        fun <T> monitorProbeWithHardBudget(
+            timeoutMs: Long,
+            threadName: String,
+            probeKind: String,
+            fallback: T,
+            block: () -> T,
+        ): T = ProbeHardBudget.run(
+            timeoutMs = timeoutMs,
+            graceMs = ProbeHardBudgetGraceMs,
+            threadName = threadName,
+            fallback = fallback,
+            onAbandoned = {
+                recoveryDiagnosticLog.basic(
+                    "monitor.probe.abandoned",
+                    "probe" to probeKind,
+                    "timeoutMs" to timeoutMs,
+                )
+            },
+            block = block,
+        )
+
         connectedEndpoint?.let { noteQualityBaseline(it, initialConnectLatencyMs) }
 
         suspend fun recoveryTarget(endpoint: Endpoint): Endpoint? {
@@ -1282,9 +1306,34 @@ class PlexusVpnService : VpnService() {
             val probe = if (!engineRunning) {
                 TunnelTrafficVerifier.Result(false)
             } else if (activeProbeNeeded) {
-                withContext(Dispatchers.IO) { verifier.verifyOnce(MonitorProbeTimeoutMs, dnsServer) }
+                withContext(Dispatchers.IO) {
+                    monitorProbeWithHardBudget(
+                        timeoutMs = MonitorProbeTimeoutMs,
+                        threadName = "tunnel-monitor-verify-hard-budget",
+                        probeKind = "verify",
+                        fallback = TunnelTrafficVerifier.Result(
+                            success = false,
+                            failureLayer = TunnelTrafficVerifier.FailureLayer.Tcp,
+                        ),
+                    ) {
+                        verifier.verifyOnce(MonitorProbeTimeoutMs, dnsServer)
+                    }
+                }
             } else if (passiveProven && dnsServer != null) {
-                withContext(Dispatchers.IO) { verifier.verifyDnsOnly(dnsServer, MonitorProbeTimeoutMs) }
+                withContext(Dispatchers.IO) {
+                    monitorProbeWithHardBudget(
+                        timeoutMs = MonitorProbeTimeoutMs,
+                        threadName = "tunnel-monitor-dns-hard-budget",
+                        probeKind = "dns",
+                        fallback = TunnelTrafficVerifier.Result(
+                            success = false,
+                            dnsOutcome = InTunnelDnsCanary.Outcome.Timeout,
+                            failureLayer = TunnelTrafficVerifier.FailureLayer.Dns,
+                        ),
+                    ) {
+                        verifier.verifyDnsOnly(dnsServer, MonitorProbeTimeoutMs)
+                    }
+                }
             } else {
                 TunnelTrafficVerifier.Result(true)
             }
@@ -1318,14 +1367,21 @@ class PlexusVpnService : VpnService() {
                                 networkKey = activeNetworkKey,
                                 result = withContext(Dispatchers.IO) {
                                     runCatching {
-                                        internetBaselineProber.probeDetailed(
-                                            QualityReferenceProbeTimeoutMs,
-                                            // The dominant healthy tunnel probe is Cloudflare's trace endpoint;
-                                            // comparing against the same global reference avoids mistaking a
-                                            // target-specific slowdown for route degradation.
-                                            preferredGlobalTarget = InternetBaselineProber.CloudflareGlobalTarget,
-                                        ) { socket ->
-                                            protect(socket)
+                                        monitorProbeWithHardBudget(
+                                            timeoutMs = QualityReferenceProbeTimeoutMs,
+                                            threadName = "tunnel-monitor-reference-hard-budget",
+                                            probeKind = "reference",
+                                            fallback = null,
+                                        ) {
+                                            internetBaselineProber.probeDetailed(
+                                                QualityReferenceProbeTimeoutMs,
+                                                // The dominant healthy tunnel probe is Cloudflare's trace endpoint;
+                                                // comparing against the same global reference avoids mistaking a
+                                                // target-specific slowdown for route degradation.
+                                                preferredGlobalTarget = InternetBaselineProber.CloudflareGlobalTarget,
+                                            ) { socket ->
+                                                protect(socket)
+                                            }
                                         }
                                     }.getOrNull()
                                 },
@@ -2150,35 +2206,21 @@ class PlexusVpnService : VpnService() {
             fallback: T,
             onTimeout: () -> Unit = {},
             block: () -> T,
-        ): T {
-            val outcome = AtomicReference<T>()
-            val worker = Thread(
-                {
-                    runCatching { outcome.set(block()) }
-                },
-                threadName,
-            )
-            worker.isDaemon = true
-            worker.start()
-            try {
-                worker.join(timeoutMs + ProbeHardBudgetGraceMs)
-            } catch (_: InterruptedException) {
-                runCatching { onTimeout() }
-                worker.interrupt()
-                return fallback
-            }
-            if (worker.isAlive) {
+        ): T = ProbeHardBudget.run(
+            timeoutMs = timeoutMs,
+            graceMs = ProbeHardBudgetGraceMs,
+            threadName = threadName,
+            fallback = fallback,
+            onTimeout = onTimeout,
+            onAbandoned = {
                 DiagnosticLog(applicationContext).basic(
                     "connect.probe.abandoned",
                     "probe" to probeKind,
                     "timeoutMs" to timeoutMs,
                 )
-                runCatching { onTimeout() }
-                worker.interrupt()
-                return fallback
-            }
-            return outcome.get() ?: fallback
-        }
+            },
+            block = block,
+        )
 
         override suspend fun teardownTunnel() {
             val flushPort = synchronized(trafficMetricsLock) {
