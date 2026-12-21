@@ -48,7 +48,10 @@ import ing.plexus.vpn.core.control.PassiveThroughputWindowCounter
 import ing.plexus.vpn.core.control.ReconnectPolicy
 import ing.plexus.vpn.core.control.RelayRebalancePolicy
 import ing.plexus.vpn.core.control.StageResult
+import ing.plexus.vpn.core.control.ThroughputEvidenceConfig
+import ing.plexus.vpn.core.control.ThroughputEvidenceEvaluator
 import ing.plexus.vpn.core.control.ThroughputSampleSource
+import ing.plexus.vpn.core.control.TunnelQualityPolicy
 import ing.plexus.vpn.core.config.VkturnShimConfig
 import ing.plexus.vpn.core.control.TransportFailoverPolicy
 import ing.plexus.vpn.core.control.TunnelOperations
@@ -378,7 +381,7 @@ class PlexusVpnService : VpnService() {
                     )
                     publishSessionStats()
                     publishState()
-                    monitorLoop(request, startGeneration)
+                    monitorLoop(request, startGeneration, result.latencyMs)
                 }
                 is ConnectRunResult.Failure -> finishConnectFailure(result, startGeneration)
                 ConnectRunResult.NoEndpoints -> finishNoEndpoints(startGeneration)
@@ -526,7 +529,11 @@ class PlexusVpnService : VpnService() {
         }
     }
 
-    private suspend fun monitorLoop(request: PendingTunnelStart, startGeneration: Int) {
+    private suspend fun monitorLoop(
+        request: PendingTunnelStart,
+        startGeneration: Int,
+        initialConnectLatencyMs: Long?,
+    ) {
         val sampler = TrafficSampler(
             applicationContext,
             trafficStatsStore,
@@ -555,7 +562,15 @@ class PlexusVpnService : VpnService() {
         var rebalanceDueAtMs: Long? = null
         val recoverySuccesses = mutableMapOf<String, Int>()
         val throughputWindowCounter = PassiveThroughputWindowCounter()
+        val throughputEvidenceConfig = ThroughputEvidenceConfig()
         var throughputAttributionKey: String? = null
+        var throughputDemotionSeen = false
+        var throughputQualityTriggerPending = false
+        var qualityEvidence = TunnelQualityPolicy.EvidenceState()
+        var qualityAttributionKey: String? = null
+        var lastQualityProbeAtMs = SystemClock.elapsedRealtime()
+        var qualityReferenceCache: QualityReferenceMeasurement? = null
+        val qualityBaselineLatenciesMs = mutableMapOf<String, Long>()
         var lastLoggedNetworkKey: String? = null
         var lastVerifySuccessLogAtMs = 0L
         val recoveryDiagnosticLog = DiagnosticLog(applicationContext)
@@ -565,6 +580,33 @@ class PlexusVpnService : VpnService() {
             "primaryEndpoints" to request.endpoints.count { TransportFailoverPolicy.isPrimaryTransport(it) },
             "reserveEndpoints" to request.endpoints.count { TransportFailoverPolicy.isReserveTransport(it) },
         )
+
+        fun qualityKey(endpoint: Endpoint, networkKey: String): String = endpoint.id + "|" + networkKey
+
+        /** Best awake-time latency this route already demonstrated on this
+         *  network. Keeping the minimum of fresh-connect and healthy monitor
+         *  verification makes degradation relative to the route's own proven
+         *  capability instead of a fleet-wide latency target. */
+        fun noteQualityBaseline(endpoint: Endpoint, latencyMs: Long?, networkKey: String? = null) {
+            if (latencyMs == null || latencyMs <= 0L) return
+            val key = qualityKey(endpoint, networkKey ?: networkIdentityProvider.currentNetworkKey())
+            val current = qualityBaselineLatenciesMs[key]
+            if (current == null && qualityBaselineLatenciesMs.size >= QualityBaselineMaxEntries) {
+                qualityBaselineLatenciesMs.remove(qualityBaselineLatenciesMs.keys.first())
+            }
+            if (current == null || latencyMs < current) qualityBaselineLatenciesMs[key] = latencyMs
+        }
+
+        fun throughputDemotedNow(endpoint: Endpoint): Boolean {
+            val state = healthRepository.recordFor(endpoint.id, activeNetworkKey)?.throughputState ?: return false
+            return ThroughputEvidenceEvaluator.effectiveState(
+                state,
+                healthRepository.currentEpochSeconds(),
+                throughputEvidenceConfig,
+            ).demoted
+        }
+
+        connectedEndpoint?.let { noteQualityBaseline(it, initialConnectLatencyMs) }
 
         suspend fun recoveryTarget(endpoint: Endpoint): Endpoint? {
             if (!TransportFailoverPolicy.isReserveTransport(endpoint)) return null
@@ -710,6 +752,10 @@ class PlexusVpnService : VpnService() {
                     connectedEndpoint = reconnectResult.endpoint
                     endpointId = reconnectResult.endpoint.id
                     consecutiveSuccesses = 0
+                    qualityEvidence = TunnelQualityPolicy.EvidenceState()
+                    throughputQualityTriggerPending = false
+                    lastQualityProbeAtMs = now
+                    noteQualityBaseline(reconnectResult.endpoint, reconnectResult.latencyMs)
                     if (TransportFailoverPolicy.isReserveTransport(reconnectResult.endpoint)) {
                         if (reserveSinceMs == null) reserveSinceMs = now
                         if (pinnedEndpointId != null && reconnectResult.endpoint.id != pinnedEndpointId) {
@@ -995,10 +1041,22 @@ class PlexusVpnService : VpnService() {
             // The threshold filters the previous iteration's own probe bytes
             // and xray's idle chatter out of the evidence.
             val trafficNow = trafficBytes()
-            val throughputKey = endpoint.id + "|" + activeNetworkKey
+            val throughputKey = qualityKey(endpoint, activeNetworkKey)
             if (throughputAttributionKey != throughputKey) {
                 throughputWindowCounter.reset()
                 throughputAttributionKey = throughputKey
+            }
+            if (qualityAttributionKey != throughputKey) {
+                qualityAttributionKey = throughputKey
+                qualityEvidence = TunnelQualityPolicy.EvidenceState()
+                throughputQualityTriggerPending = false
+                throughputDemotionSeen = throughputDemotedNow(endpoint)
+            }
+            // Episode expiry is time-based even when passive bytes suppress the
+            // next probe for a few minutes; otherwise availability would keep
+            // counting degraded time after the evidence window has closed.
+            if (TunnelQualityPolicy.evidenceExpired(nowMs, qualityEvidence.lastDegradedAtMs)) {
+                qualityEvidence = TunnelQualityPolicy.EvidenceState()
             }
             if (nightSaverNow || TunnelStateBus.explicitThroughputMeasurementActive) {
                 // Explicit measurements are recorded once as speedtest evidence.
@@ -1038,6 +1096,9 @@ class PlexusVpnService : VpnService() {
                     )
                 }
             }
+            val throughputDemoted = throughputDemotedNow(endpoint)
+            if (throughputDemoted && !throughputDemotionSeen) throughputQualityTriggerPending = true
+            throughputDemotionSeen = throughputDemoted
             val proxyDownlinkNow = withContext(Dispatchers.IO) {
                 val metricsPortNow = trafficMetricsPort
                 if (engineRunning && metricsPortNow > 0) {
@@ -1052,29 +1113,108 @@ class PlexusVpnService : VpnService() {
                 thresholdBytes = PassiveTrafficThresholdBytes,
             )
             if (proxyDownlinkNow != null) lastMonitorProxyDownlinkBytes = proxyDownlinkNow
+            // Passive byte delivery proves liveness, not quality: trickling
+            // traffic is exactly how a shaped route can look healthy for hours.
+            // While passive evidence suppresses the ordinary probe cadence, a
+            // low-rate quality probe still samples real tunnel latency. A first
+            // degraded sample and a contradictory hard failure both accelerate
+            // one confirmation probe instead of waiting for the passive cadence.
+            // DNS stays plane-specific evidence: passive bytes prove the TCP
+            // path, so only the full latency probe carries quality evidence.
             val dnsServer = activeTunDnsServer.takeIf { dnsCanaryFollowsTunnelPath() }
+            val qualityProbeIntervalMs = if (nightSaverNow) NightQualityProbeIntervalMs else QualityProbeIntervalMs
+            val qualityProbeDue = nowMs - lastQualityProbeAtMs >= qualityProbeIntervalMs
+            val activeProbeNeeded = !passiveProven ||
+                consecutiveFailures > 0 ||
+                qualityEvidence.confirmationProbePending ||
+                qualityProbeDue
+            val activeProbeRan = engineRunning && activeProbeNeeded
+            val passiveEvidenceOnly = passiveProven && !activeProbeNeeded
             val probe = if (!engineRunning) {
                 TunnelTrafficVerifier.Result(false)
-            } else if (passiveProven) {
-                if (dnsServer == null) {
-                    TunnelTrafficVerifier.Result(true)
-                } else {
-                    withContext(Dispatchers.IO) { verifier.verifyDnsOnly(dnsServer, MonitorProbeTimeoutMs) }
-                }
-            } else {
+            } else if (activeProbeNeeded) {
                 withContext(Dispatchers.IO) { verifier.verifyOnce(MonitorProbeTimeoutMs, dnsServer) }
+            } else if (passiveProven && dnsServer != null) {
+                withContext(Dispatchers.IO) { verifier.verifyDnsOnly(dnsServer, MonitorProbeTimeoutMs) }
+            } else {
+                TunnelTrafficVerifier.Result(true)
             }
+            if (activeProbeRan) {
+                lastQualityProbeAtMs = SystemClock.elapsedRealtime()
+            }
+            var qualityTriggerSource = if (throughputQualityTriggerPending) "throughput" else null
+            var qualityProbeLatencyMs: Long? = null
+            var qualityBaselineMs: Long? = null
+            var qualityReferenceLatencyMs: Long? = null
             if (engineRunning && probe.success) {
-                healthRepository.recordPassiveSuccess(endpoint.id, activeNetworkKey, probe.latencyMs)
-                if (!ephemeralTunnel) {
-                    availabilityReporter.recordPassiveVerification(
-                        endpoint,
-                        if (passiveProven) {
-                            AvailabilityReporter.PassiveOutcome.TrafficProven
-                        } else {
-                            AvailabilityReporter.PassiveOutcome.ProbeSucceeded
-                        },
-                    )
+                if (activeProbeRan) {
+                    val latencyMs = probe.latencyMs
+                    if (latencyMs != null) {
+                        qualityProbeLatencyMs = latencyMs
+                        val qualityNowMs = SystemClock.elapsedRealtime()
+                        val key = qualityKey(endpoint, activeNetworkKey)
+                        val baselineMs = qualityBaselineLatenciesMs[key]
+                        qualityBaselineMs = baselineMs
+                        if (latencyMs >= TunnelQualityPolicy.degradedThresholdMs(baselineMs)) {
+                            // The physical-network reference runs only after the
+                            // tunnel sample is already a degradation candidate.
+                            // It is the false-positive veto for genuinely slow or
+                            // whitelist-limited upstreams; when it cannot prove a
+                            // fast global reference, the route is not blamed.
+                            val cachedReference = qualityReferenceCache?.takeIf {
+                                it.networkKey == activeNetworkKey &&
+                                    qualityNowMs - it.measuredAtMs <= QualityReferenceCacheMs
+                            }
+                            val referenceMeasurement = cachedReference ?: QualityReferenceMeasurement(
+                                networkKey = activeNetworkKey,
+                                result = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        internetBaselineProber.probeDetailed(
+                                            QualityReferenceProbeTimeoutMs,
+                                            // The dominant healthy tunnel probe is Cloudflare's trace endpoint;
+                                            // comparing against the same global reference avoids mistaking a
+                                            // target-specific slowdown for route degradation.
+                                            preferredGlobalTarget = InternetBaselineProber.CloudflareGlobalTarget,
+                                        ) { socket ->
+                                            protect(socket)
+                                        }
+                                    }.getOrNull()
+                                },
+                                measuredAtMs = qualityNowMs,
+                            ).also { qualityReferenceCache = it }
+                            qualityReferenceLatencyMs = referenceMeasurement.result?.globalLatencyMs
+                            if (cachedReference == null) {
+                                referenceMeasurement.result?.let {
+                                    availabilityReporter.seedBaselineState(it.state, activeNetworkKey)
+                                }
+                            }
+                        }
+                        val verdict = TunnelQualityPolicy.evaluate(
+                            probeLatencyMs = latencyMs,
+                            connectBaselineLatencyMs = baselineMs,
+                            directReferenceLatencyMs = qualityReferenceLatencyMs,
+                        )
+                        qualityEvidence = TunnelQualityPolicy.nextEvidence(qualityEvidence, verdict, qualityNowMs)
+                        if (verdict == TunnelQualityPolicy.Verdict.Healthy) {
+                            noteQualityBaseline(endpoint, latencyMs, activeNetworkKey)
+                        }
+                        if (verdict != TunnelQualityPolicy.Verdict.Healthy) {
+                            recoveryDiagnosticLog.verbose(
+                                "monitor.quality.evidence",
+                                "routeId" to endpoint.routeId,
+                                "routeClass" to endpoint.routeClass,
+                                "protocol" to endpoint.protocol,
+                                "verdict" to verdict,
+                                "latencyMs" to latencyMs,
+                                "baselineMs" to baselineMs,
+                                "directReferenceMs" to qualityReferenceLatencyMs,
+                                "degradedEvidence" to qualityEvidence.degradedCount,
+                            )
+                        }
+                        if (qualityEvidence.degradedCount >= TunnelQualityPolicy.RequiredDegradedEvidence && qualityTriggerSource == null) {
+                            qualityTriggerSource = "probe"
+                        }
+                    }
                 }
                 if (probe.dnsOutcome != null) {
                     recoveryDiagnosticLog.verbose(
@@ -1084,12 +1224,74 @@ class PlexusVpnService : VpnService() {
                         "consecutiveFailures" to consecutiveFailures,
                     )
                 }
+
+                healthRepository.recordPassiveSuccess(endpoint.id, activeNetworkKey, probe.latencyMs)
+                val qualityTrigger = qualityTriggerSource
+                if (!ephemeralTunnel) {
+                    val qualityEpisodeActive = qualityEvidence.degradedCount > 0
+                    if (qualityTrigger == null && !qualityEpisodeActive) {
+                        availabilityReporter.recordPassiveVerification(
+                            endpoint,
+                            if (passiveEvidenceOnly) {
+                                AvailabilityReporter.PassiveOutcome.TrafficProven
+                            } else {
+                                AvailabilityReporter.PassiveOutcome.ProbeSucceeded
+                            },
+                        )
+                    } else {
+                        // A direct-attributed quality episode is negative evidence
+                        // from its first confirmed sample until healthy/network-
+                        // limited evidence closes it, not only at the failover tick.
+                        // That is exactly the degradedSeconds cohort distinction
+                        // the availability clock already owns; binary byte movement
+                        // must not flip the clock back to verified in between.
+                        availabilityReporter.recordPassiveVerification(endpoint, AvailabilityReporter.PassiveOutcome.Failed)
+                    }
+                }
+                if (qualityTrigger != null) {
+                    throughputQualityTriggerPending = false
+                    if (qualityTrigger == "probe") {
+                        // Success is written first so one event cannot be read as
+                        // a hard tunnel failure; the quality failure immediately
+                        // after it is the time-bounded anti-reselection memory.
+                        healthRepository.recordPassiveFailure(endpoint.id, activeNetworkKey, ConnectFailureClass.TunnelQuality)
+                    }
+                    consecutiveFailures = 0
+                    stateMachine.degraded(
+                        endpoint.id,
+                        localizedEndpointTitle(endpoint),
+                        text(R.string.status_connection_degraded),
+                    )
+                    publishState()
+                    recoveryDiagnosticLog.basic(
+                        "monitor.quality.degraded",
+                        "routeId" to endpoint.routeId,
+                        "routeClass" to endpoint.routeClass,
+                        "protocol" to endpoint.protocol,
+                        "source" to qualityTrigger,
+                        "latencyMs" to qualityProbeLatencyMs,
+                        "baselineMs" to qualityBaselineMs,
+                        "directReferenceMs" to qualityReferenceLatencyMs,
+                        "degradedEvidence" to qualityEvidence.degradedCount,
+                    )
+                    if (!reconnect(
+                            endpoint,
+                            text(R.string.status_reconnecting),
+                            reason = "quality-degraded",
+                            ignoreCurrentStickiness = true,
+                        )
+                    ) {
+                        return
+                    }
+                    continue
+                }
+
                 val verifySuccessNow = SystemClock.elapsedRealtime()
                 if (verifySuccessNow - lastVerifySuccessLogAtMs >= VerifySuccessLogIntervalMs) {
                     lastVerifySuccessLogAtMs = verifySuccessNow
                     recoveryDiagnosticLog.verbose(
                         "monitor.verify.success",
-                        "source" to if (passiveProven) "passive" else "probe",
+                        "source" to if (passiveEvidenceOnly) "passive" else "probe",
                         "latencyMs" to probe.latencyMs,
                         "dnsLatencyMs" to probe.dnsLatencyMs,
                     )
@@ -1303,6 +1505,7 @@ class PlexusVpnService : VpnService() {
             ConnectFailureClass.NetworkUnreachable -> R.string.failure_network_unreachable
             ConnectFailureClass.TlsHandshake -> R.string.failure_tls_handshake
             ConnectFailureClass.TunnelVerification -> R.string.failure_tunnel_verification
+            ConnectFailureClass.TunnelQuality -> R.string.failure_tunnel_verification
             ConnectFailureClass.EngineCrash -> R.string.failure_engine_crash
             ConnectFailureClass.ConfigInvalid -> R.string.failure_config_invalid
             ConnectFailureClass.VpnInterface -> R.string.failure_vpn_interface
@@ -2026,6 +2229,12 @@ class PlexusVpnService : VpnService() {
         }
     }
 
+    private data class QualityReferenceMeasurement(
+        val networkKey: String,
+        val result: InternetBaselineProber.DetailedResult?,
+        val measuredAtMs: Long,
+    )
+
     companion object {
         /** Total deadline for the bootstrap resolver race; each candidate gets
          * at most a fraction of it, so slow-but-alive networks still resolve
@@ -2059,6 +2268,24 @@ class PlexusVpnService : VpnService() {
         private const val NightMonitorSteadyIntervalMs = 300_000L
         private const val MonitorSteadyAfterSuccesses = 4
         private const val MonitorProbeTimeoutMs = 5_000L
+        /** Passive traffic suppresses liveness probes but not quality evidence.
+         *  The quality cadence is deliberately low: every sample is tunnel-metered,
+         *  while two samples inside the policy evidence window still bound a
+         *  shaped-route failover to minutes rather than the former never. */
+        private const val QualityProbeIntervalMs = 5 * 60 * 1000L
+        private const val NightQualityProbeIntervalMs = 15 * 60 * 1000L
+        /** Per-reference-group budget for the rare direct physical-network
+         *  latency veto probe. The existing classifier gives global and RU
+         *  groups independent budgets, so the worst case is twice this value. */
+        private const val QualityReferenceProbeTimeoutMs = 3_000L
+        /** Suspect samples during one episode reuse the direct reference instead
+         *  of turning every accelerated confirmation probe into a new physical
+         *  network visibility round. The value intentionally matches the
+         *  availability baseline cache horizon. */
+        private const val QualityReferenceCacheMs = 2 * 60 * 1000L
+        /** Endpoint+network baselines are process-local hints, not a durable
+         *  network history. Keep the map bounded across roaming attachments. */
+        private const val QualityBaselineMaxEntries = 32
         /** Verbose success evidence is throttled hard: it exists to answer
          *  "was the tunnel verified alive around time T", not to mirror the
          *  probe cadence into the ring. */

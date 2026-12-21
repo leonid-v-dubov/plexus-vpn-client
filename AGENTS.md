@@ -147,8 +147,9 @@ do not erode those boundaries inside this repository.
 
 - Monitor verification must cover both independent user-facing planes: the
   existing HTTPS/TCP probe and the cache-busting in-tunnel DNS canary. Passive
-  proxy-downlink evidence may suppress the HTTPS probe, but it never suppresses
-  the DNS canary because long-lived traffic does not prove that new names still
+  proxy-downlink evidence may suppress the ordinary HTTPS liveness probe (apart
+  from the connected-session quality samples), but it never suppresses the DNS
+  canary because long-lived traffic does not prove that new names still
   resolve. DNS failures use the same two-consecutive-failure reconnect
   hysteresis as other tunnel verification failures.
 - The canary is a raw UDP DNS wire query to the interface DNS server with a
@@ -321,6 +322,40 @@ do not erode those boundaries inside this repository.
   path even though they remain separate connect-level candidates. The local
   demotion is a score penalty applied before `plexus-prio` and the stable
   fleet hash, but it does not erase hard connectivity failure evidence.
+- Connected-session quality failover is separate from binary liveness. Passive
+  user traffic still proves liveness and suppresses the ordinary probe, but it
+  no longer proves quality: while passive evidence exists a real HTTPS/TCP
+  tunnel latency probe runs no more often than every 5 minutes (15 minutes in
+  night saver), with one accelerated confirmation after suspect evidence or a
+  contradictory hard failure. Probe latencies use the monotonic uptime clock
+  (`System.nanoTime` maps to it on Android), excluding deep sleep, so doze
+  cannot manufacture degradation. A sample is degradation-suspect only above
+  max(2.5s, 4x the best latency the same endpoint+network demonstrated at
+  connect/healthy verification); below max(1.2s, 2x baseline) it is healthy
+  and the middle band is inconclusive hysteresis. Suspect samples trigger a bounded
+  credential-free direct global-reference probe outside the tunnel, cached
+  for two minutes per network so accelerated confirmations cannot become a
+  probe burst; a missing reference leaves the sample inconclusive without
+  blaming the route, while a measured direct reference within max(1s, 2x
+  direct) of the tunnel is positive network-limited evidence and resets the
+  episode. Two degraded samples inside a 10-minute evidence window, or a
+  newly formed passive throughput demotion (already hysteresis-filtered),
+  cause one immediate same-exit reconnect with current stickiness disabled.
+  Probe-triggered degradation is journaled as `TunnelQuality` and applies a
+  72-point selection penalty for 6h, shared across decoys of the same
+  host:port+transport+security path; ordinary fast connects/probes do not
+  clear it early because that is exactly the blind evidence shape.
+  `TunnelQuality` is excluded from the generic ageless verification-failure
+  score so the penalty really expires. This is transport failover inside the
+  pinned exit, never latency-based exit switching. For a continuously passive
+  tunnel, reference-attributable degradation has a worst-case detection budget
+  of roughly six minutes in normal mode (5-minute quality cadence plus one
+  steady monitor tick) and twenty minutes in night saver; idle tunnels already
+  probe faster for liveness.
+  The availability wire shape does not change: a direct-attributed quality
+  episode uses the existing passive-failure/degradedSeconds path from its
+  first confirmed sample until healthy/network-limited evidence or episode
+  expiry closes it.
 - A fresh network tries the direct exit path first. Relay and reserve transports
   take over from connect-level health evidence; Wi-Fi health is scoped by hashed
   SSID plus the registered network country when Android exposes one; cellular
