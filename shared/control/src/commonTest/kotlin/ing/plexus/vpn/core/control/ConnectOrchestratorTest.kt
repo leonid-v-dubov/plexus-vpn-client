@@ -4,11 +4,13 @@ import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.core.domain.EndpointRouteClass
 import ing.plexus.vpn.core.domain.TransportProtocol
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ConnectOrchestratorTest {
@@ -33,7 +35,10 @@ class ConnectOrchestratorTest {
 
         val success = assertIs<ConnectRunResult.Success>(result)
         assertEquals(relay.id, success.endpoint.id)
-        assertEquals(listOf("preflight:relay", "start:relay", "verify:relay"), operations.calls)
+        assertEquals(
+            listOf("preflight:relay", "start:relay", "verify:relay"),
+            operations.calls,
+        )
     }
 
     @Test
@@ -357,7 +362,9 @@ class ConnectOrchestratorTest {
 
     @Test
     fun verificationFailureOnDirectTriesTheAlternateDecoyBeforeTheRelay() = runTest {
-        val relay = endpoint("msk", EndpointRouteClass.MskRelay, "Finland", server = "relay.example")
+        // Same outer address as the direct decoys so the preflight race keeps
+        // the original attempt order under test.
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, "Finland", server = "vpn.example")
         val directRu = endpoint("direct-ru", EndpointRouteClass.Direct, "Finland", routeId = "reality-ru")
         val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland", routeId = "reality")
         val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
@@ -402,7 +409,9 @@ class ConnectOrchestratorTest {
             transport = "xhttp",
             security = "reality",
         )
-        val relay = endpoint("msk", EndpointRouteClass.MskRelay, "Finland", server = "relay.example")
+        // Same outer address as the direct entries so the preflight race keeps
+        // the original attempt order under test.
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, "Finland", server = "vpn.example")
         val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
         val operations = FakeTunnelOperations(verifyFailures = mutableSetOf(tcp.id))
 
@@ -448,8 +457,9 @@ class ConnectOrchestratorTest {
         assertEquals(2, success.attempts)
         assertEquals(
             listOf(
-                "preflight:relay-a", "start:relay-a", "verify:relay-a",
-                "preflight:relay-b", "start:relay-b", "verify:relay-b",
+                "preflight:relay-a", "preflight:relay-b",
+                "start:relay-a", "verify:relay-a",
+                "start:relay-b", "verify:relay-b",
             ),
             operations.calls.filter { it != "teardown" },
         )
@@ -477,8 +487,9 @@ class ConnectOrchestratorTest {
         assertEquals(3, success.attempts)
         assertEquals(
             listOf(
-                "preflight:relay-a", "start:relay-a", "verify:relay-a",
-                "preflight:relay-b", "start:relay-b", "verify:relay-b",
+                "preflight:relay-a", "preflight:relay-b",
+                "start:relay-a", "verify:relay-a",
+                "start:relay-b", "verify:relay-b",
                 "preflight:relay-a-alt", "start:relay-a-alt", "verify:relay-a-alt",
             ),
             operations.calls.filter { it != "teardown" },
@@ -513,8 +524,8 @@ class ConnectOrchestratorTest {
         assertEquals(ConnectPlan.DefaultMaxTotalAttempts, success.attempts)
         assertEquals(
             listOf(
-                "preflight:direct-ru", "preflight:direct", "preflight:relay-a",
-                "preflight:relay-b", "preflight:relay-a-alt", "preflight:xhttp",
+                "preflight:direct-ru", "preflight:relay-a", "preflight:relay-b",
+                "preflight:direct", "preflight:relay-a-alt", "preflight:xhttp",
             ),
             operations.calls.filter { it.startsWith("preflight:") },
         )
@@ -606,7 +617,7 @@ class ConnectOrchestratorTest {
     }
 
     @Test
-    fun wedgedPreflightIsBoundedAndClassifiedAsConnectTimeout() = runTest {
+    fun wedgedPreflightIsAbandonedByTheRaceAndFailsOver() = runTest {
         val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland")
         val relay = endpoint("msk", EndpointRouteClass.MskRelay, "Finland", server = "relay.example")
         val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
@@ -617,12 +628,16 @@ class ConnectOrchestratorTest {
             operations = operations,
         )
 
+        // The wedged path loses the race timebox and drops behind the relay;
+        // it stays queued but is never reached once the relay connects.
         val success = assertIs<ConnectRunResult.Success>(result)
         assertEquals(relay.id, success.endpoint.id)
+        assertEquals(1, success.attempts)
         assertEquals(
-            ConnectFailureClass.ConnectTimeout,
-            health.recordFor(direct.id, network)?.lastFailureClass,
+            listOf("preflight:direct", "preflight:msk", "start:msk", "verify:msk"),
+            operations.calls.filter { it != "teardown" },
         )
+        assertNull(health.recordFor(direct.id, network)?.lastFailureClass)
     }
 
     @Test
@@ -648,7 +663,9 @@ class ConnectOrchestratorTest {
     @Test
     fun totalConnectDeadlineDuringBackoffKeepsTheOriginalFailureOutcome() = runTest {
         val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland")
-        val relay = endpoint("msk", EndpointRouteClass.MskRelay, "Finland", server = "relay.example")
+        // Same outer address: a different physical candidate would skip the
+        // backoff window this test exercises.
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, "Finland", server = "vpn.example")
         val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
         val operations = FakeTunnelOperations(
             preflightFailures = mutableMapOf(
@@ -702,13 +719,200 @@ class ConnectOrchestratorTest {
         assertEquals(ConnectFailureClass.ConnectTimeout, failure.failureClass)
         assertEquals(direct.id, failure.endpoint?.id)
         assertEquals(1, failure.attempts)
-        assertEquals(0, operations.calls.count { it == "preflight:msk" })
+        // The race may probe the relay upfront, but it must never be attempted.
+        assertTrue(operations.calls.none { it == "start:msk" || it == "verify:msk" })
         val failures = events.filterIsInstance<ConnectProgress.AttemptFailed>()
         assertEquals(1, failures.size)
         assertFalse(failures.single().continuesConnecting)
         assertEquals(
             ConnectFailureClass.ConnectTimeout,
             health.recordFor(direct.id, network)?.lastFailureClass,
+        )
+    }
+
+    @Test
+    fun preflightRaceReordersCandidatesByAnswerLatency() = runTest {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland")
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, "Finland", server = "relay.example")
+        val reserve = endpoint("xhttp", EndpointRouteClass.XhttpFallback, "Finland", server = "cdn.example")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        val operations = FakeTunnelOperations(
+            preflightDelaysMs = mapOf(
+                direct.id to 1_500,
+                relay.id to 100,
+                reserve.id to 200,
+            ),
+        )
+        val events = mutableListOf<ConnectProgress>()
+
+        val result = ConnectOrchestrator(health).connect(
+            plan = ConnectPlan(
+                endpoints = listOf(direct, relay, reserve),
+                preferredEndpointId = null,
+                networkKey = network,
+            ),
+            operations = operations,
+            emit = { events += it },
+        )
+
+        val success = assertIs<ConnectRunResult.Success>(result)
+        assertEquals(relay.id, success.endpoint.id)
+        assertEquals(1, success.attempts)
+        val ordered = events.filterIsInstance<ConnectProgress.CandidatesOrdered>().single()
+        assertEquals(listOf(relay.id, reserve.id, direct.id), ordered.endpoints.map { it.id })
+        listOf(direct, relay, reserve).forEach { candidate ->
+            assertEquals(
+                1,
+                operations.calls.count { it == "preflight:${candidate.id}" },
+                "a raced preflight is consumed by the attempt, not repeated",
+            )
+        }
+    }
+
+    @Test
+    fun raceFailureKeepsTheCandidateQueuedForARealAttempt() = runTest {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland")
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, "Finland", server = "relay.example")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        val operations = FakeTunnelOperations(
+            preflightFailures = mutableMapOf(
+                direct.id to mutableListOf(ConnectFailureClass.ConnectTimeout),
+            ),
+            verifyFailures = mutableSetOf(relay.id),
+        )
+
+        val result = ConnectOrchestrator(health).connect(
+            plan = ConnectPlan(endpoints = listOf(direct, relay), preferredEndpointId = null, networkKey = network),
+            operations = operations,
+        )
+
+        val success = assertIs<ConnectRunResult.Success>(result)
+        assertEquals(direct.id, success.endpoint.id)
+        assertEquals(3, success.attempts)
+        assertEquals(
+            listOf(
+                "preflight:direct", "preflight:msk",
+                "start:msk", "verify:msk",
+                "preflight:direct", "start:direct", "verify:direct",
+            ),
+            operations.calls.filter { it != "teardown" },
+        )
+        assertEquals(ConnectFailureClass.ConnectTimeout, health.recordFor(direct.id, network)?.lastFailureClass)
+    }
+
+    @Test
+    fun preflightRaceSpendsFromTheTotalConnectBudget() = runTest {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland")
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, "Finland", server = "relay.example")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        val operations = FakeTunnelOperations(hangingPreflight = mutableSetOf(direct.id, relay.id))
+        val events = mutableListOf<ConnectProgress>()
+
+        val result = ConnectOrchestrator(health).connect(
+            plan = ConnectPlan(
+                endpoints = listOf(direct, relay),
+                preferredEndpointId = null,
+                networkKey = network,
+                totalConnectTimeoutMs = 50,
+            ),
+            operations = operations,
+            emit = { events += it },
+        )
+
+        val failure = assertIs<ConnectRunResult.Failure>(result)
+        assertEquals(0, failure.attempts)
+        assertTrue(events.none { it is ConnectProgress.AttemptStarted })
+    }
+
+    @Test
+    fun backoffIsSkippedForAPhysicallyDifferentNextCandidate() = runTest {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland")
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, "Finland", server = "relay.example")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        val operations = FakeTunnelOperations(verifyFailures = mutableSetOf(direct.id))
+        val events = mutableListOf<ConnectProgress>()
+
+        val result = ConnectOrchestrator(health).connect(
+            plan = ConnectPlan(endpoints = listOf(direct, relay), preferredEndpointId = null, networkKey = network),
+            operations = operations,
+            emit = { events += it },
+        )
+
+        assertIs<ConnectRunResult.Success>(result)
+        val backoffs = events.filterIsInstance<ConnectProgress.Backoff>()
+        assertEquals(1, backoffs.size)
+        assertEquals(0, backoffs.single().delayMs)
+    }
+
+    @Test
+    fun backoffStillPacesASamePhysicalEndpointRetry() = runTest {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        val operations = FakeTunnelOperations(
+            preflightFailures = mutableMapOf(
+                direct.id to mutableListOf(ConnectFailureClass.ConnectTimeout),
+            ),
+        )
+        val events = mutableListOf<ConnectProgress>()
+
+        val result = ConnectOrchestrator(health).connect(
+            plan = ConnectPlan(endpoints = listOf(direct), preferredEndpointId = null, networkKey = network),
+            operations = operations,
+            emit = { events += it },
+        )
+
+        val success = assertIs<ConnectRunResult.Success>(result)
+        assertEquals(2, success.attempts)
+        val backoffs = events.filterIsInstance<ConnectProgress.Backoff>()
+        assertEquals(1, backoffs.size)
+        assertEquals(450, backoffs.single().delayMs)
+    }
+
+    @Test
+    fun sameAddressDecoyFailoverKeepsTheBackoff() = runTest {
+        val directRu = endpoint("direct-ru", EndpointRouteClass.Direct, "Finland", routeId = "reality-ru")
+        val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland", routeId = "reality")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        val operations = FakeTunnelOperations(verifyFailures = mutableSetOf(directRu.id))
+        val events = mutableListOf<ConnectProgress>()
+
+        val result = ConnectOrchestrator(health).connect(
+            plan = ConnectPlan(endpoints = listOf(direct, directRu), preferredEndpointId = null, networkKey = network),
+            operations = operations,
+            emit = { events += it },
+        )
+
+        assertIs<ConnectRunResult.Success>(result)
+        val backoffs = events.filterIsInstance<ConnectProgress.Backoff>()
+        assertEquals(1, backoffs.size)
+        assertEquals(450, backoffs.single().delayMs)
+        assertEquals(direct.id, backoffs.single().nextEndpoint?.id)
+    }
+
+    @Test
+    fun nonProbeableCandidatesStayOutOfThePreflightRace() = runTest {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland")
+        val vkturn = endpoint(
+            "exit:vkturn@turn",
+            EndpointRouteClass.Unknown,
+            "Finland",
+            server = "",
+            protocol = TransportProtocol.AmneziaWg,
+            port = 0,
+        )
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        val operations = FakeTunnelOperations()
+
+        val result = ConnectOrchestrator(health).connect(
+            plan = ConnectPlan(endpoints = listOf(vkturn, direct), preferredEndpointId = null, networkKey = network),
+            operations = operations,
+        )
+
+        val success = assertIs<ConnectRunResult.Success>(result)
+        assertEquals(direct.id, success.endpoint.id)
+        assertFalse(
+            operations.calls.any { it.endsWith(":${vkturn.id}") },
+            "an AmneziaWg candidate has no TCP preflight and stays out of the race",
         )
     }
 
@@ -742,12 +946,13 @@ class ConnectOrchestratorTest {
         protocol: TransportProtocol = TransportProtocol.VlessReality,
         transport: String = if (protocol == TransportProtocol.VlessXhttp) "xhttp" else "tcp",
         security: String = if (protocol == TransportProtocol.VlessXhttp) "tls" else "reality",
+        port: Int = 443,
     ) = Endpoint(
         id = id,
         title = title,
         protocol = protocol,
         server = server,
-        port = 443,
+        port = port,
         uuid = "11111111-2222-3333-4444-555555555555",
         security = security,
         transport = transport,
@@ -762,12 +967,14 @@ private class FakeTunnelOperations(
     private val hangingPreflight: MutableSet<String> = mutableSetOf(),
     private val hangingStart: MutableSet<String> = mutableSetOf(),
     private val hangingVerify: MutableSet<String> = mutableSetOf(),
+    private val preflightDelaysMs: Map<String, Long> = emptyMap(),
 ) : TunnelOperations {
     val calls = mutableListOf<String>()
 
     override suspend fun preflightConnect(endpoint: Endpoint, timeoutMs: Long): StageResult {
         calls += "preflight:${endpoint.id}"
         if (endpoint.id in hangingPreflight) awaitCancellation()
+        preflightDelaysMs[endpoint.id]?.let { delay(it) }
         val failures = preflightFailures[endpoint.id]
         val failure = failures?.removeFirstOrNull()
         return if (failure == null) StageResult(true) else StageResult(false, failure)

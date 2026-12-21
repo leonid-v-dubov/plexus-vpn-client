@@ -2,7 +2,9 @@ package ing.plexus.vpn.vpn
 
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /** Real verification through the established tunnel. Only status, outcome
  * classes and latency are exposed; response bodies and endpoints are never
@@ -48,27 +50,31 @@ class TunnelTrafficVerifier(
      * probing would tear down healthy tunnels during a target-side incident
      * and make the whole fleet failover in lockstep. In the healthy case only
      * the first target is probed, so steady-state probe traffic is unchanged.
-     * DNS is checked first because it is the cheaper plane-specific signal;
-     * its budget is capped so a dead resolver path cannot starve the TCP
-     * evidence inside the same total deadline. */
+     * The DNS canary and the HTTPS targets are independent planes and run
+     * concurrently on a sacrificial daemon worker, so success costs
+     * max(dns, tcp) instead of dns + tcp; both still draw from the same
+     * deadline and both must pass. A DNS failure keeps priority over the TCP
+     * layer in the verdict exactly as when the planes ran sequentially —
+     * including a canary that never answered inside the shared budget. */
     fun verifyOnce(timeoutMs: Long, dnsServer: String? = null): Result {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-        var dnsLatencyMs: Long? = null
-        var dnsOutcome: InTunnelDnsCanary.Outcome? = null
-        if (!dnsServer.isNullOrBlank()) {
-            val dns = dnsProbe(dnsServer, dnsProbeBudgetMs(timeoutMs))
-            dnsLatencyMs = dns.latencyMs
-            dnsOutcome = dns.outcome
-            if (!dns.success) {
-                return Result(
-                    success = false,
-                    dnsLatencyMs = dnsLatencyMs,
-                    dnsOutcome = dnsOutcome,
-                    failureLayer = FailureLayer.Dns,
-                )
-            }
+        val dnsEnabled = !dnsServer.isNullOrBlank()
+        val dnsResult = AtomicReference<InTunnelDnsCanary.Result>()
+        val dnsFinished = CountDownLatch(1)
+        if (dnsEnabled) {
+            Thread(
+                {
+                    try {
+                        dnsResult.set(dnsProbe(dnsServer, dnsProbeBudgetMs(timeoutMs)))
+                    } finally {
+                        dnsFinished.countDown()
+                    }
+                },
+                "tunnel-verify-dns",
+            ).apply { isDaemon = true }.start()
         }
 
+        var tcpSuccess: Result? = null
         for ((index, url) in probeUrls.withIndex()) {
             val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
             if (remainingMs <= 0) break
@@ -79,15 +85,34 @@ class TunnelTrafficVerifier(
             val shareMs = remainingMs / (probeUrls.size - index)
             val result = probeOnce(url, shareMs)
             if (result.success) {
-                return result.copy(dnsLatencyMs = dnsLatencyMs, dnsOutcome = dnsOutcome)
+                tcpSuccess = result
+                break
             }
         }
-        return Result(
-            success = false,
-            dnsLatencyMs = dnsLatencyMs,
-            dnsOutcome = dnsOutcome,
-            failureLayer = FailureLayer.Tcp,
-        )
+
+        if (!dnsEnabled) {
+            return tcpSuccess ?: Result(success = false, failureLayer = FailureLayer.Tcp)
+        }
+        val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+        if (remainingMs > 0) {
+            runCatching { dnsFinished.await(remainingMs, TimeUnit.MILLISECONDS) }
+        }
+        val dns = dnsResult.get()
+        if (dns == null || !dns.success) {
+            return Result(
+                success = false,
+                dnsLatencyMs = dns?.latencyMs,
+                dnsOutcome = dns?.outcome,
+                failureLayer = FailureLayer.Dns,
+            )
+        }
+        return tcpSuccess?.copy(dnsLatencyMs = dns.latencyMs, dnsOutcome = dns.outcome)
+            ?: Result(
+                success = false,
+                dnsLatencyMs = dns.latencyMs,
+                dnsOutcome = dns.outcome,
+                failureLayer = FailureLayer.Tcp,
+            )
     }
 
     /** Passive user traffic already proves the TCP/data plane, but it does not
