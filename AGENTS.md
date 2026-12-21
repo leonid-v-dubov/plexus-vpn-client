@@ -130,13 +130,35 @@ do not erode those boundaries inside this repository.
   rules stay first; then the local-network system carve-out goes `direct`.
   With filtering enabled, `dns-vpn` internal resolver traffic goes to `proxy`
   and port-53 TUN traffic goes to `dns-filter`; with filtering disabled the
-  explicit port-53 rule goes to `proxy`. Only then come the inclusion-mode
-  proxied-UID rule, domain rules and terminal direct catch-all. The inclusion
-  UID rule must not precede the LAN/DNS system rules because non-blocked DNS
-  still exits through `proxy` and LAN reachability must survive inclusion.
+  explicit port-53 rule goes to the filtering-independent `dns-forward`
+  outbound. Both DNS outbounds chain through `proxy` and carry upstream DNS as
+  TCP/53, so resolution does not depend on the independently fragile
+  UDP-over-tunnel plane. `dns-forward` preserves the application-chosen
+  resolver address; `dns-filter` keeps the documented 1.1.1.1 rewrite. Only
+  then come the inclusion-mode proxied-UID rule, domain rules and terminal
+  direct catch-all. The inclusion UID rule must not precede the LAN/DNS system
+  rules because non-blocked DNS still exits through `proxy` and LAN
+  reachability must survive inclusion.
 - There are no per-domain logs or blocked-query counters. Any future artifact
   update channel must preserve the zero-telemetry boundary and use signed or
   otherwise strongly authenticated first-party metadata.
+
+## Tunnel verification
+
+- Monitor verification must cover both independent user-facing planes: the
+  existing HTTPS/TCP probe and the cache-busting in-tunnel DNS canary. Passive
+  proxy-downlink evidence may suppress the HTTPS probe, but it never suppresses
+  the DNS canary because long-lived traffic does not prove that new names still
+  resolve. DNS failures use the same two-consecutive-failure reconnect
+  hysteresis as other tunnel verification failures.
+- The canary is a raw UDP DNS wire query to the interface DNS server with a
+  random `<8-hex>.probe.plexus.ing` qname. It must never be protected outside
+  the tunnel; doing so would measure the physical network instead of the user
+  DNS path. NXDOMAIN is success because it proves the wire path. Query names
+  and resolver addresses never enter diagnostics - only outcome class, latency
+  and consecutive failure count. App-inclusion mode can leave the VPN app itself
+  outside the tun (issue #182); in that contour the canary is skipped rather
+  than measuring the wrong path.
 
 ## Leak hygiene and kill-switch boundaries
 

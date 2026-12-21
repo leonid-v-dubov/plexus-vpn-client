@@ -119,8 +119,8 @@ object XrayConfigCompiler {
                     put("tag", "dns-vpn")
                     put("queryStrategy", "UseIP")
                     putJsonArray("servers") {
-                        add(JsonPrimitive("1.1.1.1"))
-                        add(JsonPrimitive("1.0.0.1"))
+                        add(JsonPrimitive("tcp://1.1.1.1"))
+                        add(JsonPrimitive("tcp://1.0.0.1"))
                     }
                 })
             }
@@ -141,7 +141,7 @@ object XrayConfigCompiler {
             }
             putJsonArray("outbounds") {
                 add(proxy)
-                if (dnsFilter.enabled) add(dnsFilterOutbound(dnsFilter))
+                if (dnsFilter.enabled) add(dnsFilterOutbound(dnsFilter)) else add(dnsForwardOutbound())
                 add(buildJsonObject {
                     put("protocol", "freedom")
                     put("tag", "direct")
@@ -222,13 +222,13 @@ object XrayConfigCompiler {
             val dnsRuleIndex = rules.indexOfFirst { rule ->
                 val obj = rule as? JsonObject
                 val tag = (obj?.get("outboundTag") as? JsonPrimitive)?.content
-                (tag == "dns-filter" || tag == "proxy") &&
+                (tag == "dns-filter" || tag == "dns-forward" || tag == "proxy") &&
                     (obj["port"] as? JsonPrimitive)?.content == "53"
             }
             // The LAN carve-out and DNS invariant are system rules, not user
             // split-tunnel choices. App-owner capture starts after them; with
             // filtering this is after dns-filter, otherwise after the explicit
-            // plaintext-DNS proxy rule.
+            // plaintext-DNS forwarding rule.
             val insertIndex = if (dnsRuleIndex >= 0) dnsRuleIndex + 1 else securityRuleCount
             rules.add(insertIndex, buildJsonObject {
                 put("type", "field")
@@ -291,6 +291,7 @@ object XrayConfigCompiler {
             put("protocol", "dns")
             put("tag", "dns-filter")
             put("settings", buildJsonObject {
+                put("rewriteNetwork", "tcp")
                 put("rewriteAddress", "1.1.1.1")
                 put("rewritePort", 53)
                 put("rules", JsonArray(rules))
@@ -301,6 +302,29 @@ object XrayConfigCompiler {
                 })
             })
         }
+    }
+
+    /** Filtering-independent DNS forwarding used when the filter artifact is
+     * absent or disabled. It deliberately preserves the application's chosen
+     * resolver address while changing only the upstream transport: plaintext
+     * UDP DNS entering the tun is carried onward as DNS-over-TCP through the
+     * already selected proxy. That keeps resolution on the same transport
+     * plane the tunnel verifier proves and avoids the independent UDP-over-
+     * tunnel blackhole class without overriding hard-coded resolver choices. */
+    private fun dnsForwardOutbound(): JsonObject = buildJsonObject {
+        put("protocol", "dns")
+        put("tag", "dns-forward")
+        put("settings", buildJsonObject {
+            put("rewriteNetwork", "tcp")
+            put("rules", JsonArray(listOf(buildJsonObject {
+                put("action", "direct")
+            })))
+        })
+        put("streamSettings", buildJsonObject {
+            put("sockopt", buildJsonObject {
+                put("dialerProxy", "proxy")
+            })
+        })
     }
 
     private fun isAsciiLetterOrDigit(character: Char): Boolean =
@@ -384,13 +408,14 @@ object XrayConfigCompiler {
             // Plain UDP/TCP DNS to public resolvers must never ride the
             // terminal direct catch-all in inclusion mode. Exclusion mode
             // already proxied it through the default outbound; making the rule
-            // explicit keeps the invariant independent of split-tunnel mode.
+            // explicit keeps the invariant independent of split-tunnel mode and
+            // lets the dedicated outbound convert upstream DNS to TCP.
             // Private-resolver DNS still matches the preceding LAN carve-out.
             rules += buildJsonObject {
                 put("type", "field")
                 put("network", "tcp,udp")
                 put("port", "53")
-                put("outboundTag", "proxy")
+                put("outboundTag", "dns-forward")
             }
         }
         if (domains.isNotEmpty()) rules += buildJsonObject {
