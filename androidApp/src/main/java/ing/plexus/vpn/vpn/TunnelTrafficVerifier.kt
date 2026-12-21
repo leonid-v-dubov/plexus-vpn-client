@@ -4,21 +4,36 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.TimeUnit
 
-/** Real HTTPS verification through the established tunnel. Only status and
- * latency are exposed; response bodies and endpoints are never logged. */
-class TunnelTrafficVerifier {
+/** Real verification through the established tunnel. Only status, outcome
+ * classes and latency are exposed; response bodies and endpoints are never
+ * logged. HTTPS proves the TCP plane while the DNS canary proves the separate
+ * resolution plane applications depend on. */
+class TunnelTrafficVerifier(
+    private val dnsProbe: (String, Long) -> InTunnelDnsCanary.Result = { server, timeoutMs ->
+        InTunnelDnsCanary().probe(server, timeoutMs)
+    },
+    private val probeUrls: List<String> = ProbeUrls,
+) {
+    enum class FailureLayer {
+        Dns,
+        Tcp,
+    }
+
     data class Result(
         val success: Boolean,
         val latencyMs: Long? = null,
         val httpStatus: Int? = null,
+        val dnsLatencyMs: Long? = null,
+        val dnsOutcome: InTunnelDnsCanary.Outcome? = null,
+        val failureLayer: FailureLayer? = null,
     )
 
-    fun verify(totalTimeoutMs: Long, attempts: Int = 2): Result {
+    fun verify(totalTimeoutMs: Long, attempts: Int = 2, dnsServer: String? = null): Result {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(totalTimeoutMs)
         repeat(attempts.coerceAtLeast(1)) { index ->
             val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
             if (remainingMs <= 0) return Result(false)
-            val result = verifyOnce(remainingMs)
+            val result = verifyOnce(remainingMs, dnsServer)
             if (result.success) return result
             if (index + 1 < attempts) {
                 val pause = minOf(700L, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()).coerceAtLeast(0L))
@@ -32,22 +47,65 @@ class TunnelTrafficVerifier {
      * reconnect cannot fix an unreachable destination, so single-target
      * probing would tear down healthy tunnels during a target-side incident
      * and make the whole fleet failover in lockstep. In the healthy case only
-     * the first target is probed, so steady-state probe traffic is unchanged. */
-    fun verifyOnce(timeoutMs: Long): Result {
+     * the first target is probed, so steady-state probe traffic is unchanged.
+     * DNS is checked first because it is the cheaper plane-specific signal;
+     * its budget is capped so a dead resolver path cannot starve the TCP
+     * evidence inside the same total deadline. */
+    fun verifyOnce(timeoutMs: Long, dnsServer: String? = null): Result {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
-        for ((index, url) in ProbeUrls.withIndex()) {
+        var dnsLatencyMs: Long? = null
+        var dnsOutcome: InTunnelDnsCanary.Outcome? = null
+        if (!dnsServer.isNullOrBlank()) {
+            val dns = dnsProbe(dnsServer, dnsProbeBudgetMs(timeoutMs))
+            dnsLatencyMs = dns.latencyMs
+            dnsOutcome = dns.outcome
+            if (!dns.success) {
+                return Result(
+                    success = false,
+                    dnsLatencyMs = dnsLatencyMs,
+                    dnsOutcome = dnsOutcome,
+                    failureLayer = FailureLayer.Dns,
+                )
+            }
+        }
+
+        for ((index, url) in probeUrls.withIndex()) {
             val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
             if (remainingMs <= 0) break
             // Every target gets a guaranteed fair share of the budget: without
             // the cap a primary that accepts TCP and then stalls (middlebox-style
             // blackhole) could eat the whole budget and the failure would again
             // be counted on single-target evidence — exactly what this guards against.
-            val shareMs = remainingMs / (ProbeUrls.size - index)
+            val shareMs = remainingMs / (probeUrls.size - index)
             val result = probeOnce(url, shareMs)
-            if (result.success) return result
+            if (result.success) {
+                return result.copy(dnsLatencyMs = dnsLatencyMs, dnsOutcome = dnsOutcome)
+            }
         }
-        return Result(false)
+        return Result(
+            success = false,
+            dnsLatencyMs = dnsLatencyMs,
+            dnsOutcome = dnsOutcome,
+            failureLayer = FailureLayer.Tcp,
+        )
     }
+
+    /** Passive user traffic already proves the TCP/data plane, but it does not
+     * prove that new names can still resolve. The canary therefore remains
+     * independent of passive liveness instead of being suppressed by it. */
+    fun verifyDnsOnly(dnsServer: String, timeoutMs: Long): Result {
+        val dns = dnsProbe(dnsServer, timeoutMs.coerceIn(1L, InTunnelDnsCanary.MaxProbeTimeoutMs))
+        return Result(
+            success = dns.success,
+            latencyMs = dns.latencyMs,
+            dnsLatencyMs = dns.latencyMs,
+            dnsOutcome = dns.outcome,
+            failureLayer = if (dns.success) null else FailureLayer.Dns,
+        )
+    }
+
+    private fun dnsProbeBudgetMs(timeoutMs: Long): Long =
+        minOf(InTunnelDnsCanary.MaxProbeTimeoutMs, (timeoutMs / 2).coerceAtLeast(1L))
 
     private fun probeOnce(url: String, timeoutMs: Long): Result {
         val started = System.nanoTime()

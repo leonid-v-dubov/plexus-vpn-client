@@ -1,6 +1,5 @@
 package ing.plexus.vpn.net
 
-import java.io.ByteArrayOutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -119,36 +118,10 @@ class BootstrapDnsResolverSelector(
         }
     }
 
-    /** Minimal wire-format query: random id, RD flag, single A question for
-     * the constant probe name. Hand-rolled rather than a library because the
-     * client deliberately ships no DNS dependency. */
-    internal fun buildQuery(id: Int): ByteArray {
-        val out = ByteArrayOutputStream()
-        out.write(id shr 8); out.write(id and 0xff)
-        out.write(0x01); out.write(0x00) // RD
-        out.write(0x00); out.write(0x01) // QDCOUNT=1
-        out.write(0x00); out.write(0x00) // ANCOUNT
-        out.write(0x00); out.write(0x00) // NSCOUNT
-        out.write(0x00); out.write(0x00) // ARCOUNT
-        for (label in ProbeName.split('.')) {
-            out.write(label.length)
-            label.encodeToByteArray().forEach { out.write(it.toInt()) }
-        }
-        out.write(0x00) // root terminator
-        out.write(0x00); out.write(0x01) // QTYPE=A
-        out.write(0x00); out.write(0x01) // QCLASS=IN
-        return out.toByteArray()
-    }
+    internal fun buildQuery(id: Int): ByteArray = DnsWireCodec.buildQuery(id, ProbeName)
 
-    internal fun validateResponse(buffer: ByteArray, length: Int, id: Int): Boolean {
-        if (length < 12) return false
-        val responseId = ((buffer[0].toInt() and 0xff) shl 8) or (buffer[1].toInt() and 0xff)
-        if (responseId != id) return false
-        val flags = buffer[2].toInt() and 0xff
-        if (flags and 0x80 == 0) return false // QR must be set
-        val rcode = buffer[3].toInt() and 0x0f
-        return rcode == 0 || rcode == 3 // NOERROR or NXDOMAIN both prove a live resolver path
-    }
+    internal fun validateResponse(buffer: ByteArray, length: Int, id: Int): Boolean =
+        DnsWireCodec.validateResponse(buffer, length, id)
 
     companion object {
         private const val DnsPort = 53
