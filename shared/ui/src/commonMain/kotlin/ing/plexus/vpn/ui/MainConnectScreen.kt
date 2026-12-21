@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -84,6 +85,9 @@ fun MainConnectScreen(
     appUpdateStrings: AppUpdateStrings,
     batteryOptimizationExempt: Boolean?,
     onReliabilityClick: () -> Unit,
+    alwaysOnHintVisible: Boolean = false,
+    onAlwaysOnHintClick: () -> Unit = {},
+    onAlwaysOnHintDismiss: () -> Unit = {},
     onAppUpdatePrimaryClick: () -> Unit,
     onAppUpdateCancelClick: () -> Unit,
     speedTestStates: Map<String, SpeedTestRowState>,
@@ -404,6 +408,60 @@ fun MainConnectScreen(
                 }
             }
             Spacer(modifier = Modifier.weight(1f))
+
+            if (alwaysOnHintVisible) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                        .clip(RoundedCornerShape(PlexusRadius.Control))
+                        .clickable(onClick = onAlwaysOnHintClick),
+                    shape = RoundedCornerShape(PlexusRadius.Control),
+                    color = colors.surface,
+                    border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.7f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.alwaysOnHintTitle,
+                                color = colors.warning,
+                                fontSize = PlexusTypography.Caption.fontSize,
+                                lineHeight = PlexusTypography.Caption.lineHeight,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = strings.alwaysOnHintBody,
+                                modifier = Modifier.padding(top = 2.dp),
+                                color = colors.textMuted,
+                                fontSize = PlexusTypography.Caption.fontSize,
+                                lineHeight = PlexusTypography.Caption.lineHeight,
+                            )
+                            Text(
+                                text = strings.alwaysOnHintAction,
+                                modifier = Modifier.padding(top = 4.dp),
+                                color = colors.accentBrand,
+                                fontSize = PlexusTypography.Caption.fontSize,
+                                lineHeight = PlexusTypography.Caption.lineHeight,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        IconButton(
+                            onClick = onAlwaysOnHintDismiss,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = strings.alwaysOnHintDismiss,
+                                tint = colors.textMuted,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
+                }
+            }
 
             Box(
                 modifier = Modifier

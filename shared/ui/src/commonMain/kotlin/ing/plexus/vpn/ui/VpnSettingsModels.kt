@@ -119,6 +119,7 @@ data class VpnSettingsUiState(
     val batteryOptimizationExempt: Boolean? = null,
     val tunnelActive: Boolean = false,
     val hardLockdownEnabled: Boolean? = null,
+    val alwaysOnEnabled: Boolean? = null,
 )
 
 fun orderSplitTunnelApps(

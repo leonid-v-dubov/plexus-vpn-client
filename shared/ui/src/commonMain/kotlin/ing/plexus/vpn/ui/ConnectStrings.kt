@@ -47,4 +47,8 @@ data class ConnectScreenStrings(
     val reliabilityTitle: String,
     val reliabilityBannerOk: String,
     val reliabilityBannerLimited: String,
+    val alwaysOnHintTitle: String,
+    val alwaysOnHintBody: String,
+    val alwaysOnHintAction: String,
+    val alwaysOnHintDismiss: String,
 )

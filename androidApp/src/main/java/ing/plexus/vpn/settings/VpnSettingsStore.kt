@@ -421,6 +421,31 @@ class VpnSettingsStore(context: Context) {
         preferences.edit().putBoolean(KeyLastKnownHardLockdown, enabled).apply()
     }
 
+    /** Last always-on state observed by the running VPN service, cached for the
+     *  same reason as the lockdown copy: isAlwaysOn() only answers on a live
+     *  service instance. */
+    fun lastKnownAlwaysOn(): Boolean? =
+        if (preferences.contains(KeyLastKnownAlwaysOn)) {
+            preferences.getBoolean(KeyLastKnownAlwaysOn, false)
+        } else {
+            null
+        }
+
+    fun setLastKnownAlwaysOn(enabled: Boolean) {
+        preferences.edit().putBoolean(KeyLastKnownAlwaysOn, enabled).apply()
+    }
+
+    fun alwaysOnHintDismissCount(): Int = preferences.getInt(KeyAlwaysOnHintDismissCount, 0)
+
+    fun alwaysOnHintLastDismissAt(): Long = preferences.getLong(KeyAlwaysOnHintLastDismissAt, 0L)
+
+    fun noteAlwaysOnHintDismissed(nowEpochMs: Long) {
+        preferences.edit()
+            .putInt(KeyAlwaysOnHintDismissCount, alwaysOnHintDismissCount() + 1)
+            .putLong(KeyAlwaysOnHintLastDismissAt, nowEpochMs)
+            .apply()
+    }
+
     /** User intent for tunnel availability. Unlike transient UI state this is
      * written synchronously: a system kill can arrive immediately after the
      * toggle, and recovery must not guess the user's intent from a stale cache. */
@@ -611,6 +636,9 @@ class VpnSettingsStore(context: Context) {
         private const val KeyCountryPresetEnabled = "country_preset_enabled"
         private const val KeyKillSwitchEnabled = "kill_switch_enabled"
         private const val KeyLastKnownHardLockdown = "last_known_hard_lockdown"
+        private const val KeyLastKnownAlwaysOn = "last_known_always_on"
+        private const val KeyAlwaysOnHintDismissCount = "always_on_hint_dismiss_count"
+        private const val KeyAlwaysOnHintLastDismissAt = "always_on_hint_last_dismiss_at"
         private const val KeyDnsFilterEnabled = "dns_filter_enabled"
         private const val KeyDnsFilterAdsTrackersEnabled = "dns_filter_ads_trackers_enabled"
         private const val KeyDnsFilterThreatsEnabled = "dns_filter_threats_enabled"

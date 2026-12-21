@@ -36,6 +36,7 @@ object TunnelStateBus {
     @Volatile var lastSnapshot: ConnectionSnapshot? = null
     @Volatile var sessionStatsBaseline: TunnelSessionStatsBaseline? = null
     @Volatile var hardLockdownEnabled: Boolean? = null
+    @Volatile var alwaysOnEnabled: Boolean? = null
     @Volatile var explicitThroughputMeasurementActive: Boolean = false
     private val sessionStatsSequence = java.util.concurrent.atomic.AtomicLong()
 

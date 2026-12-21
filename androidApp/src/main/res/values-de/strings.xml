@@ -404,7 +404,16 @@
     <string name="battery_optimization_state_restricted">Die Akkuoptimierung ist für diese App aktiv.</string>
     <string name="battery_optimization_action">Zulassen</string>
     <string name="reliability_always_on_title">Immer aktiv</string>
-    <string name="reliability_always_on_description">Android kann den Tunnel automatisch neu starten, wenn der App-Prozess beendet wird. Aktivieren Sie „Immer aktiv“ für Plexus VPN in den System-VPN-Einstellungen; „Verbindungen ohne VPN blockieren“ verhindert zusätzlich Datenlecks.</string>
+    <string name="reliability_always_on_steps">Zum Aktivieren: VPN verbinden, die Android-VPN-Einstellungen öffnen, Plexus VPN antippen und „Immer aktiv“ einschalten. Blockieren ist optional.</string>
+    <string name="reliability_always_on_state_protected">Aktiv — Verbindungen ohne VPN werden blockiert</string>
+    <string name="reliability_always_on_state_restart">Always-on-VPN ist aktiviert, aber während des Neustarts der App kann Datenverkehr weiterhin außerhalb des VPN fließen</string>
+    <string name="reliability_always_on_state_off">Aus — Android startet den Tunnel nicht neu</string>
+    <string name="reliability_always_on_state_unknown">Unbekannt — einmal VPN verbinden zum Erkennen</string>
+    <string name="alwayson_hint_title">Android den VPN-Neustart erlauben</string>
+    <string name="alwayson_hint_body">Wenn das System die App beendet, bleibt der Tunnel aus und Verkehr geht direkt. „Immer aktiv“ behebt das — Blockieren ist optional.</string>
+    <string name="alwayson_hint_action">So aktivieren Sie es</string>
+    <string name="alwayson_hint_dismiss">Hinweis ausblenden</string>
+    <string name="reliability_always_on_description">„Immer aktiv“ lässt Android selbst den Tunnel neu starten, nachdem das System die App beendet hat — ohne ihn wartet die Wiederherstellung auf den eigenen Scheduler der App, den OEM-Idle-Modi stark verzögern können. „Verbindungen ohne VPN blockieren“ verhindert zusätzlich direkten Verkehr während der Neustart-Lücke, um den Preis einer kurzen Verbindungspause.</string>
     <string name="reliability_banner_ok">Hintergrundbetrieb uneingeschränkt</string>
     <string name="reliability_banner_limited">Hintergrundbetrieb eingeschränkt</string>
     <string name="settings_support_diagnostics">Support &amp; Diagnose</string>

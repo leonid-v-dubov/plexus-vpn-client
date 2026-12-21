@@ -404,7 +404,16 @@
     <string name="battery_optimization_state_restricted">Battery optimization is active for this app.</string>
     <string name="battery_optimization_action">Allow</string>
     <string name="reliability_always_on_title">Always-on VPN</string>
-    <string name="reliability_always_on_description">Android can restart the tunnel automatically if the app process is stopped. Enable "Always-on VPN" for Plexus VPN in the system VPN settings; "Block connections without VPN" additionally prevents traffic leaks.</string>
+    <string name="reliability_always_on_steps">To enable: connect the VPN, open the Android VPN settings, tap Plexus VPN and turn on "Always-on VPN". Blocking is optional.</string>
+    <string name="reliability_always_on_state_protected">Enabled — connections without VPN are blocked</string>
+    <string name="reliability_always_on_state_restart">Always-on VPN is on, but traffic can still go outside the VPN while the app restarts</string>
+    <string name="reliability_always_on_state_off">Off — Android will not restart the tunnel</string>
+    <string name="reliability_always_on_state_unknown">Unknown — connect the VPN once to detect</string>
+    <string name="alwayson_hint_title">Let Android restart the VPN</string>
+    <string name="alwayson_hint_body">When the system stops the app, the tunnel stays down and traffic goes direct. Always-on VPN fixes this — blocking is optional.</string>
+    <string name="alwayson_hint_action">How to enable</string>
+    <string name="alwayson_hint_dismiss">Dismiss hint</string>
+    <string name="reliability_always_on_description">Always-on VPN makes Android itself restart the tunnel after the system stops the app — without it, restoration waits for the app\'s own scheduler, which OEM idle modes can delay heavily. "Block connections without VPN" additionally stops traffic from going direct during the restart gap, at the cost of a short connectivity pause.</string>
     <string name="reliability_banner_ok">Background operation unrestricted</string>
     <string name="reliability_banner_limited">Background operation restricted</string>
     <string name="settings_support_diagnostics">Support &amp; diagnostics</string>
