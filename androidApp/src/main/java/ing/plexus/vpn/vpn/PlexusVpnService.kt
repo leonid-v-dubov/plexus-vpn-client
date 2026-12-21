@@ -1,7 +1,6 @@
 package ing.plexus.vpn.vpn
 
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -85,10 +84,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.ConnectException
 import java.net.InetSocketAddress
 import java.net.NoRouteToHostException
@@ -132,6 +134,11 @@ class PlexusVpnService : VpnService() {
     @Volatile private var cachedNightBlockedProcessUids: Set<Int>? = null
     private val nightSaverEnvironmentReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_ON -> screenInteractive = true
+                Intent.ACTION_SCREEN_OFF -> screenInteractive = false
+            }
+            notificationRefreshSignal.trySend(Unit)
             scheduleRestartIfNightSaverStateChanged()
         }
     }
@@ -173,6 +180,20 @@ class PlexusVpnService : VpnService() {
     private val debugLogging: Boolean by lazy {
         (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
     }
+    private val notificationFactory by lazy { VpnNotificationFactory(applicationContext) }
+    private var notificationJob: Job? = null
+    private var notificationSessionCounter = 0L
+    private val notificationStatsLock = Any()
+    private var activeNotificationSession: ActiveNotificationSession? = null
+    private var latestNotificationStats: VpnNotificationStats? = null
+    private val notificationRefreshSignal = Channel<Unit>(Channel.CONFLATED)
+    @Volatile private var screenInteractive = true
+
+    private data class ActiveNotificationSession(
+        val id: Long,
+        val startedAtElapsedMs: Long,
+        val metricsPort: Int?,
+    )
 
     override fun onCreate() {
         super.onCreate()
@@ -203,6 +224,7 @@ class PlexusVpnService : VpnService() {
             JsonDirectReachabilityStore(applicationContext),
             nowEpochSeconds = { System.currentTimeMillis() / 1000L },
         )
+        screenInteractive = getSystemService(PowerManager::class.java)?.isInteractive != false
         splitTunnelSettingsListener = settingsStore.registerSplitTunnelChangeListener(::scheduleSplitTunnelRestart)
         nightSaverSettingsListener = settingsStore.registerNightSaverChangeListener(::scheduleNightSaverSettingsRestart)
         dnsFilterSettingsListener = settingsStore.registerDnsFilterChangeListener(::scheduleSplitTunnelRestart)
@@ -268,7 +290,7 @@ class PlexusVpnService : VpnService() {
             connectedEndpoint = null
             closeTunnel()
             publishStoppedIfTunnelInFlight()
-            TunnelStateBus.publishSessionStatsBaseline(null)
+            clearSessionStats()
             stopForeground(STOP_FOREGROUND_REMOVE)
         }
         super.onRevoke()
@@ -288,7 +310,7 @@ class PlexusVpnService : VpnService() {
         serviceScope.cancel()
         closeTunnel()
         publishStoppedIfTunnelInFlight()
-        TunnelStateBus.publishSessionStatsBaseline(null)
+        clearSessionStats()
         TunnelStateBus.hardLockdownEnabled = null
         TunnelStateBus.alwaysOnEnabled = null
         socketProtector = null
@@ -1196,7 +1218,7 @@ class PlexusVpnService : VpnService() {
             text(R.string.status_endpoint_failed, title, failureDescription(result.failureClass))
         }
         stateMachine.failed(endpoint?.id, errorCode, title, result.failureClass, detail)
-        TunnelStateBus.publishSessionStatsBaseline(null)
+        clearSessionStats()
         maybePromptVkturnConsent()
         publishState()
         VpnReliabilityController.markConnectFailure(applicationContext)
@@ -1225,7 +1247,7 @@ class PlexusVpnService : VpnService() {
             closeTunnel()
         }
         stateMachine.failed(endpointId, TunnelErrorCodes.NoEndpoints)
-        TunnelStateBus.publishSessionStatsBaseline(null)
+        clearSessionStats()
         publishState()
         VpnReliabilityController.markConnectFailure(applicationContext)
         if (!preserveBlackhole) {
@@ -1370,7 +1392,7 @@ class PlexusVpnService : VpnService() {
         connectedEndpoint = null
         closeTunnel()
         stateMachine.stopped(endpointId, stateMachine.snapshot.endpointTitle)
-        TunnelStateBus.publishSessionStatsBaseline(null)
+        clearSessionStats()
         publishState()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -1388,12 +1410,77 @@ class PlexusVpnService : VpnService() {
     }
 
     private fun publishSessionStats() {
+        val nowElapsedMs = SystemClock.elapsedRealtime()
+        synchronized(notificationStatsLock) {
+            notificationSessionCounter += 1L
+            activeNotificationSession = ActiveNotificationSession(
+                id = notificationSessionCounter,
+                startedAtElapsedMs = nowElapsedMs,
+                metricsPort = trafficMetricsPort.takeIf { it > 0 },
+            )
+            latestNotificationStats = null
+        }
         TunnelStateBus.publishSessionStatsBaseline(
             TunnelSessionStatsBaseline(
-                startedAtElapsedRealtimeSeconds = SystemClock.elapsedRealtime() / 1000L,
+                startedAtElapsedRealtimeSeconds = nowElapsedMs / 1000L,
                 metricsPort = trafficMetricsPort.takeIf { it > 0 },
             ),
         )
+        startNotificationStatsLoop()
+        notificationRefreshSignal.trySend(Unit)
+    }
+
+    private fun clearSessionStats() {
+        synchronized(notificationStatsLock) {
+            activeNotificationSession = null
+            latestNotificationStats = null
+        }
+        TunnelStateBus.publishSessionStatsBaseline(null)
+        notificationRefreshSignal.trySend(Unit)
+    }
+
+    private fun startNotificationStatsLoop() {
+        if (notificationJob?.isActive == true) return
+        notificationJob = serviceScope.launch {
+            var trackerSessionId = -1L
+            var tracker: VpnNotificationStatsTracker? = null
+            while (isActive) {
+                val session = synchronized(notificationStatsLock) { activeNotificationSession }
+                if (session == null) {
+                    notificationRefreshSignal.receive()
+                    continue
+                }
+                val activeTracker = tracker?.takeIf { trackerSessionId == session.id }
+                    ?: VpnNotificationStatsTracker(session.startedAtElapsedMs).also {
+                        tracker = it
+                        trackerSessionId = session.id
+                    }
+                val counters = session.metricsPort?.let { port ->
+                    withContext(Dispatchers.IO) {
+                        runCatching { XrayOutboundMetrics.fetch(port) }.getOrNull()
+                    }
+                }
+                val sample = activeTracker.sample(counters, SystemClock.elapsedRealtime())
+                val sessionStillActive = synchronized(notificationStatsLock) {
+                    if (activeNotificationSession?.id == session.id) {
+                        latestNotificationStats = sample
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (!sessionStillActive) continue
+                refreshForegroundNotification()
+                val updateDelayMs = if (screenInteractive) {
+                    NotificationInteractiveUpdateMs
+                } else {
+                    NotificationBackgroundUpdateMs
+                }
+                withTimeoutOrNull(updateDelayMs) {
+                    notificationRefreshSignal.receive()
+                }
+            }
+        }
     }
 
     private fun stopVkturnSessionLocked() {
@@ -1457,6 +1544,20 @@ class PlexusVpnService : VpnService() {
 
     private fun publishState() {
         TunnelStateBus.publish(stateMachine.snapshot)
+        val activeTunnelPhase = when (stateMachine.snapshot.phase) {
+            ConnectionPhase.Selecting,
+            ConnectionPhase.Connecting,
+            ConnectionPhase.Connected,
+            ConnectionPhase.Degraded,
+            ConnectionPhase.Reconnecting,
+            ConnectionPhase.Error,
+            -> true
+            else -> false
+        }
+        val hasNotificationSession = synchronized(notificationStatsLock) { activeNotificationSession != null }
+        if (hasNotificationSession || blackholeActive || activeTunnelPhase) {
+            refreshForegroundNotification()
+        }
     }
 
     private data class PreparedDnsFilter(
@@ -1516,17 +1617,18 @@ class PlexusVpnService : VpnService() {
                     return@withContext startVkturnTunnel(endpoint)
                 }
                 val dnsFilter = prepareDnsFilter()
-                val clientConfig = runCatching {
+                val clientConfigResult = runCatching {
                     XrayConfigCompiler.clientConfig(
                         endpoint,
                         bypassDomains,
                         splitTunnelMode = splitTunnelMode,
                         dnsFilter = dnsFilter.config,
                     )
-                }.getOrElse {
+                }
+                if (clientConfigResult.isFailure) {
                     return@withContext StageResult(false, ConnectFailureClass.ConfigInvalid)
                 }
-                startEngineWithInterface(endpoint, clientConfig, dnsFilter.assetDirectory)
+                startEngineWithInterface(endpoint, clientConfigResult.getOrThrow(), dnsFilter.assetDirectory)
             }
 
         override suspend fun verifyTunnel(endpoint: Endpoint, timeoutMs: Long): StageResult =
@@ -1629,7 +1731,9 @@ class PlexusVpnService : VpnService() {
                 trafficMetricsPort = first.getOrNull() ?: 0
                 return StageResult(true)
             }
-            if (!reusedBlackhole) return StageResult(false, classifyEngineFailure(first.exceptionOrNull()))
+            if (!reusedBlackhole) {
+                return StageResult(false, classifyEngineFailure(first.exceptionOrNull()))
+            }
 
             closeTunnel()
             val second = runCatching {
@@ -1647,12 +1751,11 @@ class PlexusVpnService : VpnService() {
                 engine.start(EngineStartRequest(compiled, { fd -> protect(fd) }, bootstrapDnsServer()))
                 metricsPort
             }
-            if (second.isSuccess) trafficMetricsPort = second.getOrNull() ?: 0
-            return if (second.isSuccess) {
-                StageResult(true)
-            } else {
-                StageResult(false, classifyEngineFailure(second.exceptionOrNull()))
+            if (second.isSuccess) {
+                trafficMetricsPort = second.getOrNull() ?: 0
+                return StageResult(true)
             }
+            return StageResult(false, classifyEngineFailure(second.exceptionOrNull()))
         }
 
         private fun establishInterface(
@@ -1865,36 +1968,12 @@ class PlexusVpnService : VpnService() {
         }
     }
 
-    private fun notification(): Notification {
-        val manager = getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            manager.createNotificationChannel(
-                NotificationChannel(
-                    NotificationChannelId,
-                    text(R.string.notification_channel_name),
-                    NotificationManager.IMPORTANCE_LOW,
-                ),
-            )
-        }
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, NotificationChannelId)
-        } else {
-            Notification.Builder(this)
-        }
-        if (blackholeActive) {
-            builder
-                .setContentTitle(text(R.string.notification_blackhole_title))
-                .setContentText(text(R.string.notification_blackhole_text))
-        } else {
-            builder
-                .setContentTitle(text(R.string.app_name))
-                .setContentText(text(R.string.notification_text))
-        }
-        return builder
-            .setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setOngoing(true)
-            .build()
-    }
+    private fun notification(): Notification = notificationFactory.build(
+        channelId = NotificationChannelId,
+        blackholeActive = blackholeActive,
+        snapshot = stateMachine.snapshot,
+        stats = synchronized(notificationStatsLock) { latestNotificationStats },
+    )
 
     private fun refreshForegroundNotification() {
         runCatching {
@@ -1922,6 +2001,8 @@ class PlexusVpnService : VpnService() {
         const val ExtraEphemeralTunnel = "ing.plexus.vpn.extra.EPHEMERAL_TUNNEL"
         private const val NotificationId = 42
         private const val NotificationChannelId = "vpn-status"
+        private const val NotificationInteractiveUpdateMs = 1_000L
+        private const val NotificationBackgroundUpdateMs = 15_000L
         private const val ProofLogTag = "PlexusVpnProof"
         private const val SplitTunnelRestartDebounceMs = 750L
         private const val PostConnectFlushDelayMs = 8_000L

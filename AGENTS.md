@@ -475,6 +475,14 @@ do not erode those boundaries inside this repository.
   session counters. The full traffic statistics screen remains the place that
   shows the VPN/bypass split. These values are never persisted, logged or
   uploaded.
+- The foreground VPN notification exposes the same memory-only session state:
+  exit country/flag, short connection status, uptime, current proxy-outbound
+  download/upload rates and downloaded bytes. It reads only the loopback xray
+  metrics endpoint, refreshes once per second while the screen is interactive
+  and at a slower cadence while it is off, and resets whenever a reconnect
+  anchors a new session. Notification text must stay localized through the
+  app's en/ru/de resources; unknown future countries may fall back to the
+  endpoint title and emoji flag rather than leaking raw route mechanics.
 
 ## Traffic-consumption accounting
 
