@@ -1821,15 +1821,23 @@ class PlexusVpnService : VpnService() {
             NetworkShapeRebuildPolicy.MismatchKind.MissingIpv6 -> "missing"
         }
         if (decision.evaluations == 1) {
-            DiagnosticLog(applicationContext).verbose(
-                "network.shape.pending",
-                "interfaceIpv6" to interfaceIpv6Enabled,
-                "networkIpv6" to UnderlyingNetworkSelection.ipv6AvailableOnProtectedPath(candidates),
-                "kind" to kind,
-            )
+            if (mismatchKind == NetworkShapeRebuildPolicy.MismatchKind.MissingIpv6) {
+                DiagnosticLog(applicationContext).verbose("network.shape.ignored", "kind" to kind)
+            } else {
+                DiagnosticLog(applicationContext).verbose(
+                    "network.shape.pending",
+                    "interfaceIpv6" to interfaceIpv6Enabled,
+                    "networkIpv6" to UnderlyingNetworkSelection.ipv6AvailableOnProtectedPath(candidates),
+                    "kind" to kind,
+                )
+            }
         }
         if (!decision.rebuildRequired) {
-            scheduleNetworkShapeEvaluation()
+            // MissingIpv6 is a terminal ignored state: it never rebuilds, so it
+            // must not reschedule itself — connectivity callbacks re-evaluate it.
+            if (mismatchKind == NetworkShapeRebuildPolicy.MismatchKind.OveradvertisedIpv6) {
+                scheduleNetworkShapeEvaluation()
+            }
             return
         }
         lastShapeRebuildAtMs = now

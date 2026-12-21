@@ -36,14 +36,31 @@ class NetworkShapeRebuildPolicyTest {
     }
 
     @Test
-    fun `missing ipv6 capability uses the longer conservative-upgrade damping`() {
+    fun `missing ipv6 stays classified and never escalates to a rebuild`() {
         val policy = NetworkShapeRebuildPolicy()
         val candidates = listOf(wifi(hasGlobalIpv6 = true))
 
-        assertFalse(evaluate(policy, interfaceIpv6 = false, candidates, nowMs = 0).rebuildRequired)
-        assertFalse(evaluate(policy, interfaceIpv6 = false, candidates, nowMs = 20_000).rebuildRequired)
-        assertFalse(evaluate(policy, interfaceIpv6 = false, candidates, nowMs = 40_000).rebuildRequired)
-        assertTrue(evaluate(policy, interfaceIpv6 = false, candidates, nowMs = 60_000).rebuildRequired)
+        for (nowMs in listOf(0L, 30_000L, 60_000L, 300_000L, 3_600_000L)) {
+            val decision = evaluate(policy, interfaceIpv6 = false, candidates, nowMs = nowMs)
+            assertFalse(decision.rebuildRequired)
+            assertEquals(NetworkShapeRebuildPolicy.MismatchKind.MissingIpv6, decision.mismatchKind)
+        }
+        assertEquals(NetworkShapeRebuildPolicy.MismatchKind.MissingIpv6, policy.pendingMismatchKind)
+    }
+
+    @Test
+    fun `a missing to overadvertised transition rebuilds on the overadvertised rules`() {
+        val policy = NetworkShapeRebuildPolicy()
+        val v6Network = listOf(wifi(hasGlobalIpv6 = true))
+        val v4Network = listOf(cellular(hasGlobalIpv6 = false))
+
+        assertFalse(evaluate(policy, interfaceIpv6 = false, v6Network, nowMs = 0).rebuildRequired)
+        assertFalse(evaluate(policy, interfaceIpv6 = false, v6Network, nowMs = 120_000).rebuildRequired)
+
+        assertFalse(evaluate(policy, interfaceIpv6 = true, v4Network, nowMs = 121_000).rebuildRequired)
+        assertFalse(evaluate(policy, interfaceIpv6 = true, v4Network, nowMs = 126_000).rebuildRequired)
+        assertFalse(evaluate(policy, interfaceIpv6 = true, v4Network, nowMs = 130_000).rebuildRequired)
+        assertTrue(evaluate(policy, interfaceIpv6 = true, v4Network, nowMs = 131_000).rebuildRequired)
     }
 
     @Test

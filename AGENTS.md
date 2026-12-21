@@ -188,13 +188,19 @@ do not erode those boundaries inside this repository.
   platforms that refuse the atomic replace).
 - A service-owned debounced connectivity callback repairs address-family
   shape drift proactively, but never on one instantaneous sample: the raw
-  comparison feeds `net/NetworkShapeRebuildPolicy.kt`, which requires the same
-  mismatch direction to persist across repeated evaluations (the dangerous
-  over-advertised-IPv6 direction much faster than the conservative missing-IPv6
-  upgrade) and applies post-rebuild holddown before a flip-back may trigger
-  another restart. Only then does the tunnel restart through the normal
-  debounced restart machinery (`network.shape.mismatch` in diagnostics), with
-  the currently connected endpoint pinned as the first candidate because the
+  comparison feeds `net/NetworkShapeRebuildPolicy.kt`, which requires the
+  dangerous over-advertised-IPv6 direction (interface keeps `::/0` while the
+  network lost global IPv6) to persist across repeated evaluations and
+  applies post-rebuild holddown before a flip-back may trigger another
+  restart. The opposite missing-IPv6 direction (IPv4-only interface on a
+  v6-capable network) is classified and logged once per transition as
+  `network.shape.ignored` but never rebuilds: Android answers IPv6 lookups on
+  an IPv4-only VPN interface with `unreachable default`, so apps fall back to
+  IPv4 instantly, and the next natural reconnect mirrors the regained
+  capability. A persisted over-advertised mismatch restarts the tunnel
+  through the normal debounced restart machinery (`network.shape.mismatch`
+  in diagnostics), with the currently connected endpoint pinned as the
+  first candidate because the
   expensive part of a pure shape rebuild is reselection, not interface
   replacement. Network selection is the validated-first ethernet > wifi >
   cellular heuristic in `net/UnderlyingNetworkSelection.kt` - if a dogfood
