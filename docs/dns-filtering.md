@@ -41,8 +41,11 @@ no separate DNS daemon are required.
 1. Android continues to advertise the existing VPN DNS addresses. Applications
    therefore keep sending plaintext UDP/TCP DNS into the TUN interface.
 2. When filtering is enabled, xray receives a root `dns` configuration whose
-   upstream resolvers are the existing Cloudflare resolvers. Those internal
-   queries carry the dedicated inbound tag `dns-vpn`.
+   upstream resolvers are the existing Cloudflare resolvers reached as
+   TCP/53 (`tcp://1.1.1.1`, then `tcp://1.0.0.1`). Those internal queries
+   carry the dedicated inbound tag `dns-vpn`. TCP is deliberate: resolution
+   must share the transport plane the tunnel verifier already proves instead
+   of depending on independently fragile UDP-over-tunnel forwarding.
 3. The routing table sends `inboundTag: dns-vpn` to the `proxy` outbound. This
    rule is required in both split-tunnel modes: internal resolver traffic must
    stay inside the selected tunnel even when inclusion mode otherwise ends in
@@ -64,10 +67,13 @@ no separate DNS daemon are required.
    6. A/AAAA (`qType` 1 and 28): `hijack` into the xray internal DNS client;
    7. every other query: `direct`.
 6. `direct` in the DNS outbound rewrites the upstream destination to
-   `1.1.1.1:53` and has `streamSettings.sockopt.dialerProxy: proxy`. This is a
-   leak invariant, not an optimization: forwarded non-A/AAAA, allowlisted and
-   wildcard-exception queries must be chained through the already selected
-   proxy handler rather than dialed on the physical network.
+   TCP `1.1.1.1:53` and has `streamSettings.sockopt.dialerProxy: proxy`. This
+   is a leak invariant, not an optimization: forwarded non-A/AAAA, allowlisted
+   and wildcard-exception queries must be chained through the already selected
+   proxy handler rather than dialed on the physical network. `rewriteNetwork:
+   tcp` also converts plaintext UDP input into DNS-over-TCP upstream, removing
+   the independent UDP-forwarding failure class while preserving ordinary DNS
+   semantics toward the application.
 7. `hijack` resolves through the internal client. Because that client's
    queries are tagged `dns-vpn` and routed to `proxy`, resolution remains in
    the tunnel for both vless transports and the vkturn loopback-socks path.
@@ -80,10 +86,14 @@ client applications and is already widely used by DNS filtering products.
 When filtering is disabled, steps 2-7 are absent but plaintext application DNS
 still must not fall through inclusion mode's terminal direct rule. The compiler
 therefore emits a simpler system rule at the same position: `network: tcp,udp`
-+ `port: 53 -> proxy`. That rule is redundant-but-harmless in the historical
-exclusion shape (the first outbound already proxies it) and essential in
-inclusion mode or under broad user bypass atoms. Private-resolver DNS still
-matches the local-network head rule first.
++ `port: 53 -> dns-forward`. That filtering-independent xray DNS outbound has
+no address rewrite, so hard-coded application resolver choices survive, but it
+still uses `rewriteNetwork: tcp` plus `dialerProxy: proxy`: upstream resolution
+rides the tunnel's TCP plane rather than either physical-network direct traffic
+or UDP-over-tunnel forwarding. The rule is redundant-but-harmless in the
+historical exclusion shape (the first outbound already proxies it) and
+essential in inclusion mode or under broad user bypass atoms. Private-resolver
+DNS still matches the local-network head rule first.
 
 ## Routing-order invariant
 
@@ -96,7 +106,7 @@ client rules. The effective order must remain:
    ports (the base-config head rule, compiled ahead of the interception pair);
 4. `inboundTag: dns-vpn -> proxy` when filtering is enabled;
 5. `network: tcp,udp` + `port: 53 -> dns-filter` when filtering is enabled,
-   or the same destination shape -> `proxy` when filtering is disabled;
+   or the same destination shape -> `dns-forward` when filtering is disabled;
 6. inclusion-mode proxied application UID rule, when present;
 7. split-tunnel domain/ip rules;
 8. inclusion-mode terminal `tcp,udp -> direct` catch-all, when present.
@@ -243,8 +253,10 @@ usage signal and are not required for the first release.
   different: it acts at the resolution step and therefore also affects
   connections that would otherwise arrive as bare IPs.
 - vkturn keeps xray in charge of TUN. The `proxy` outbound is the loopback
-  socks hop into the AmneziaWG netstack, so the same DNS rules apply, but UDP
-  forwarding through that path is a mandatory dynamic test.
+  socks hop into the AmneziaWG netstack, so the same DNS rules apply. Upstream
+  DNS is deliberately TCP/53 rather than UDP forwarding, which is also the
+  safer transport shape through the socks/netstack hop; end-to-end resolution
+  through that path remains a mandatory dynamic test.
 - Night-saver blocked UIDs are evaluated before DNS interception, so blocked
   applications must not receive filtered or proxied DNS service.
 - Android Private DNS is outside system plaintext DNS and can bypass this
@@ -256,7 +268,8 @@ usage signal and are not required for the first release.
 Before release, prove at minimum:
 
 1. no plaintext DNS leaves the physical network when A/AAAA, allowlisted and
-   non-A/AAAA queries are made through vless reality/xhttp;
+   non-A/AAAA queries are made through vless reality/xhttp, and upstream
+   resolver traffic is TCP/53 rather than UDP/53;
 2. the same proof on a vkturn carrier, or an explicit documented carrier
    limitation;
 3. Exclude and Include split modes, including the terminal direct catch-all;
@@ -275,4 +288,4 @@ Before release, prove at minimum:
     package `assets/dns-filter/`.
 
 Static compiler tests are necessary but not sufficient for items involving
-`dialerProxy`, UDP forwarding and Android owner-UID resolution.
+`dialerProxy`, DNS-over-TCP conversion and Android owner-UID resolution.

@@ -161,6 +161,7 @@ class PlexusVpnService : VpnService() {
     private var ephemeralTunnel = false
     private var activeNetworkKey = "unknown"
     private var lastMonitorProxyDownlinkBytes: Long? = null
+    @Volatile private var activeTunDnsServer: String? = null
     private var connectedEndpoint: Endpoint? = null
     private val trafficStatsStore by lazy { ing.plexus.vpn.storage.TrafficStatsStore.getInstance(applicationContext) }
     @Volatile private var trafficMetricsPort = 0
@@ -1051,12 +1052,17 @@ class PlexusVpnService : VpnService() {
                 thresholdBytes = PassiveTrafficThresholdBytes,
             )
             if (proxyDownlinkNow != null) lastMonitorProxyDownlinkBytes = proxyDownlinkNow
+            val dnsServer = activeTunDnsServer.takeIf { dnsCanaryFollowsTunnelPath() }
             val probe = if (!engineRunning) {
                 TunnelTrafficVerifier.Result(false)
             } else if (passiveProven) {
-                TunnelTrafficVerifier.Result(true)
+                if (dnsServer == null) {
+                    TunnelTrafficVerifier.Result(true)
+                } else {
+                    withContext(Dispatchers.IO) { verifier.verifyDnsOnly(dnsServer, MonitorProbeTimeoutMs) }
+                }
             } else {
-                withContext(Dispatchers.IO) { verifier.verifyOnce(MonitorProbeTimeoutMs) }
+                withContext(Dispatchers.IO) { verifier.verifyOnce(MonitorProbeTimeoutMs, dnsServer) }
             }
             if (engineRunning && probe.success) {
                 healthRepository.recordPassiveSuccess(endpoint.id, activeNetworkKey, probe.latencyMs)
@@ -1070,6 +1076,14 @@ class PlexusVpnService : VpnService() {
                         },
                     )
                 }
+                if (probe.dnsOutcome != null) {
+                    recoveryDiagnosticLog.verbose(
+                        "monitor.dnsprobe.outcome",
+                        "outcome" to probe.dnsOutcome,
+                        "latencyMs" to probe.dnsLatencyMs,
+                        "consecutiveFailures" to consecutiveFailures,
+                    )
+                }
                 val verifySuccessNow = SystemClock.elapsedRealtime()
                 if (verifySuccessNow - lastVerifySuccessLogAtMs >= VerifySuccessLogIntervalMs) {
                     lastVerifySuccessLogAtMs = verifySuccessNow
@@ -1077,6 +1091,7 @@ class PlexusVpnService : VpnService() {
                         "monitor.verify.success",
                         "source" to if (passiveProven) "passive" else "probe",
                         "latencyMs" to probe.latencyMs,
+                        "dnsLatencyMs" to probe.dnsLatencyMs,
                     )
                 }
                 if (consecutiveFailures > 0) {
@@ -1120,9 +1135,22 @@ class PlexusVpnService : VpnService() {
             consecutiveSuccesses = 0
             // Basic, not verbose: a verification failure is exactly the moment
             // an exported log must explain, and verbose is off by default.
+            if (probe.dnsOutcome != null) {
+                val dnsEventFields = arrayOf(
+                    "outcome" to probe.dnsOutcome,
+                    "latencyMs" to probe.dnsLatencyMs,
+                    "consecutiveFailures" to consecutiveFailures,
+                )
+                if (probe.failureLayer == TunnelTrafficVerifier.FailureLayer.Dns) {
+                    recoveryDiagnosticLog.basic("monitor.dnsprobe.outcome", *dnsEventFields)
+                } else {
+                    recoveryDiagnosticLog.verbose("monitor.dnsprobe.outcome", *dnsEventFields)
+                }
+            }
             recoveryDiagnosticLog.basic(
                 "monitor.verify.failure",
                 "failureClass" to failureClass,
+                "failureLayer" to probe.failureLayer,
                 "consecutiveFailures" to consecutiveFailures,
                 "engineRunning" to engineRunning,
             )
@@ -1287,6 +1315,19 @@ class PlexusVpnService : VpnService() {
         "finland" -> text(R.string.endpoint_finland)
         "moscow" -> text(R.string.endpoint_moscow)
         else -> endpoint.title
+    }
+
+    /** App-inclusion mode can leave this service itself outside the tun
+     * (the user picker deliberately cannot include the VPN package, issue #182).
+     * An unprotected probe socket then measures the physical network, not the
+     * tunnel. The canary is skipped in that contour rather than producing a
+     * false same-path verdict; ordinary/exclusion shapes keep the own-package
+     * traffic inside the interface. */
+    private fun dnsCanaryFollowsTunnelPath(): Boolean {
+        if (!settingsStore.splitTunnelAppsEnabled()) return true
+        if (nightSaverController.activeNow() && settingsStore.nightSaverTrafficLimitEnabled()) return true
+        if (settingsStore.splitTunnelAppsMode() != SplitTunnelMode.Include) return true
+        return settingsStore.splitTunnelInclusions().isEmpty()
     }
 
     private fun applySplitTunneling(builder: Builder) {
@@ -1522,6 +1563,7 @@ class PlexusVpnService : VpnService() {
     private fun closeInterfaceLocked() {
         runCatching { tunnel?.close() }
         tunnel = null
+        activeTunDnsServer = null
         interfaceShapeKey = null
         interfaceIpv6Enabled = false
     }
@@ -1633,7 +1675,8 @@ class PlexusVpnService : VpnService() {
 
         override suspend fun verifyTunnel(endpoint: Endpoint, timeoutMs: Long): StageResult =
             withContext(Dispatchers.IO) {
-                val result = verifier.verify(timeoutMs, attempts = 2)
+                val dnsServer = activeTunDnsServer.takeIf { dnsCanaryFollowsTunnelPath() }
+                val result = verifier.verify(timeoutMs, attempts = 2, dnsServer = dnsServer)
                 if (result.success && result.httpStatus != null) {
                     // Credential-free verification evidence only: no subscription URL,
                     // endpoint address, peer id, config or response body.
@@ -1774,11 +1817,12 @@ class PlexusVpnService : VpnService() {
             val shapeKey = interfaceShapeKey(mtu, address, prefixLength, ipv6Available)
             val reusable = tunnel != null && interfaceShapeKey == shapeKey
             if (settingsStore.killSwitchEnabled() && reusable) return@synchronized tunnel!!
+            val tunDnsServer = bootstrapDnsServer() ?: BootstrapDnsResolverSelector.DefaultCandidates.first()
             val builder = Builder()
                 .setSession(text(R.string.app_name))
                 .setMtu(mtu)
                 .addAddress(address, prefixLength)
-                .addDnsServer(bootstrapDnsServer() ?: BootstrapDnsResolverSelector.DefaultCandidates.first())
+                .addDnsServer(tunDnsServer)
                 .addRoute("0.0.0.0", 0)
             if (ipv6Available) {
                 builder.addAddress("fd00::2", 128)
@@ -1802,6 +1846,7 @@ class PlexusVpnService : VpnService() {
             if (established == null) throw IllegalStateException("vpn interface unavailable")
             val superseded = tunnel
             tunnel = established
+            activeTunDnsServer = tunDnsServer
             interfaceShapeKey = shapeKey
             interfaceIpv6Enabled = ipv6Available
             if (superseded != null && superseded != established) {
