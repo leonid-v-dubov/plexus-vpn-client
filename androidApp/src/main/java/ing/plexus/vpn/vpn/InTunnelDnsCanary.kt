@@ -75,6 +75,6 @@ class InTunnelDnsCanary(
         private const val DnsPort = 53
         private const val ResponseBufferBytes = 2_048
         private const val ProbeZone = "probe.plexus.ing"
-        const val MaxProbeTimeoutMs = 1_200L
+        const val MaxProbeTimeoutMs = 3_000L
     }
 }

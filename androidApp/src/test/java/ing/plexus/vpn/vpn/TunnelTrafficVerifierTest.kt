@@ -51,7 +51,7 @@ class TunnelTrafficVerifierTest {
         assertFalse(result.success)
         assertEquals(TunnelTrafficVerifier.FailureLayer.Dns, result.failureLayer)
         assertEquals(InTunnelDnsCanary.Outcome.Timeout, result.dnsOutcome)
-        assertEquals(InTunnelDnsCanary.MaxProbeTimeoutMs, dnsBudgetMs)
+        assertEquals(5_000L / 2, dnsBudgetMs)
         assertEquals(0, requests.get())
     }
 
