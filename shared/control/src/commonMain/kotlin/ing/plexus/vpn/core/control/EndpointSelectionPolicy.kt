@@ -11,7 +11,7 @@ import ing.plexus.vpn.core.domain.TransportProtocol
  * Latency is display/probe evidence only here — transport failover must never
  * turn into latency-based exit picking. */
 object EndpointSelectionPolicy {
-    private const val DIRECT_IPV6_ROUTE_ID = "reality-v6"
+    internal const val DIRECT_IPV6_ROUTE_ID = "reality-v6"
 
     data class Config(
         val windowSize: Int = 10,

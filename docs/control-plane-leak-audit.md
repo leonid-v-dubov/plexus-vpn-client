@@ -97,8 +97,10 @@ Residual gaps:
 
 - **Network-transition repair is proactive but heuristic.** A service-owned
   connectivity callback re-evaluates the interface shape after a debounce
-  window and restarts the tunnel when the address-family mirror no longer
-  matches the physical network (fixed in the #181 work). The residual risk is
+  window; a mismatch must then persist through `NetworkShapeRebuildPolicy`
+  hysteresis/holddown before the tunnel restarts, and pure shape rebuilds pin
+  the existing endpoint as the first candidate rather than paying a full
+  reselection first (fixed in the #181/#211 work). The residual risk is
   selection accuracy: Android does not expose its network ranking, so the
   shape mirrors the validated-first, ethernet > wifi > cellular heuristic —
   a network setup where the system genuinely routes differently can still

@@ -62,6 +62,7 @@ import ing.plexus.vpn.core.domain.SplitTunnelMode
 import ing.plexus.vpn.core.domain.TransportProtocol
 import ing.plexus.vpn.engine.xray.AndroidXrayTransportEngine
 import ing.plexus.vpn.net.UnderlyingNetworkSelection
+import ing.plexus.vpn.net.NetworkShapeRebuildPolicy
 import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
 import ing.plexus.vpn.net.BootstrapDnsResolverSelector
 import ing.plexus.vpn.net.DirectRuReachabilityProber
@@ -80,6 +81,7 @@ import ing.plexus.vpn.vkturn.VkturnConnectException
 import ing.plexus.vpn.vkturn.VkturnConsentNotifier
 import ing.plexus.vpn.vkturn.VkturnRuntime
 import ing.plexus.vpn.vkturn.VkturnSession
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -89,12 +91,15 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.ConnectException
+import java.util.concurrent.atomic.AtomicReference
 import java.net.InetSocketAddress
 import java.net.NoRouteToHostException
 import java.net.Socket
@@ -151,11 +156,15 @@ class PlexusVpnService : VpnService() {
         // the IPv6 mirror — and replaces the interface fail-closed when the
         // shape drifted, so the restart only pays the rebuild when one is
         // actually needed.
-        if (tunnel != null) startTunnel()
+        val pinnedEndpointId = splitTunnelRestartPinnedEndpointId
+        splitTunnelRestartPinnedEndpointId = null
+        if (tunnel != null) startTunnel(pinnedEndpointId = pinnedEndpointId)
     }
     private val tunnelLock = Any()
     private var tunnel: ParcelFileDescriptor? = null
+    private var tunnelOwnerGeneration = 0L
     private var vkturnSession: VkturnSession? = null
+    private var vkturnSessionOwnerGeneration = 0L
     private var interfaceShapeKey: String? = null
     private var interfaceIpv6Enabled = false
     private var endpointId: String? = null
@@ -168,8 +177,25 @@ class PlexusVpnService : VpnService() {
     private var connectedEndpoint: Endpoint? = null
     private val trafficStatsStore by lazy { ing.plexus.vpn.storage.TrafficStatsStore.getInstance(applicationContext) }
     @Volatile private var trafficMetricsPort = 0
+    @Volatile private var trafficMetricsOwnerGeneration = 0L
+    private val trafficMetricsLock = Any()
     @Volatile private var trafficSampler: TrafficSampler? = null
+    private val networkShapeRebuildPolicy = NetworkShapeRebuildPolicy()
+    private var lastShapeRebuildAtMs = -1L
+    private var splitTunnelRestartPinnedEndpointId: String? = null
     private val networkShapeEvaluationRunnable = Runnable { evaluateNetworkShapeTransition() }
+    private val connectStallWatchdogRunnable = Runnable { checkConnectStall() }
+    @Volatile private var connectInFlight = false
+    @Volatile private var connectWatchdogSerial = 0L
+    private var connectWatchdogSerialCounter = 0L
+    @Volatile private var connectStartedAtMs = 0L
+    @Volatile private var connectLastProgressAtMs = 0L
+    @Volatile private var connectAttemptsStarted = 0
+    @Volatile private var connectStallEndpoint: Endpoint? = null
+    @Volatile private var connectWatchdogGeneration = 0L
+    private val wedgedConnectGenerationsLock = Any()
+    private val wedgedConnectGenerations = mutableSetOf<Long>()
+    @Volatile private var connectImplementationWedged = false
     private val networkTransitionCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) = scheduleNetworkShapeEvaluation()
 
@@ -292,7 +318,7 @@ class PlexusVpnService : VpnService() {
             generation++
             connectJob?.cancel()
             connectedEndpoint = null
-            closeTunnel()
+            closeTunnelAvoidingWedgedImplementation()
             publishStoppedIfTunnelInFlight()
             clearSessionStats()
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -308,11 +334,12 @@ class PlexusVpnService : VpnService() {
         dnsFilterSettingsListener?.let(settingsStore::unregisterPreferenceChangeListener)
         runCatching { unregisterReceiver(nightSaverEnvironmentReceiver) }
         mainHandler.removeCallbacks(networkShapeEvaluationRunnable)
+        mainHandler.removeCallbacks(connectStallWatchdogRunnable)
         runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(networkTransitionCallback) }
         generation++
         connectJob?.cancel()
         serviceScope.cancel()
-        closeTunnel()
+        closeTunnelAvoidingWedgedImplementation()
         publishStoppedIfTunnelInFlight()
         clearSessionStats()
         TunnelStateBus.hardLockdownEnabled = null
@@ -321,9 +348,10 @@ class PlexusVpnService : VpnService() {
         super.onDestroy()
     }
 
-    private fun startTunnel(ephemeral: Boolean? = null) {
+    private fun startTunnel(ephemeral: Boolean? = null, pinnedEndpointId: String? = null) {
         ephemeral?.let { ephemeralTunnel = it }
         mainHandler.removeCallbacks(splitTunnelRestartRunnable)
+        if (pinnedEndpointId == null) splitTunnelRestartPinnedEndpointId = null
         val pending = TunnelRuntime.pendingStart
         if (pending != null) TunnelRuntime.pendingStart = null
         val request = pending ?: activeRequest ?:
@@ -362,10 +390,16 @@ class PlexusVpnService : VpnService() {
         )
         publishState()
         connectJob = serviceScope.launch {
-            val result = runConnect(request, startGeneration, currentEndpointId = connectedEndpoint?.id)
+            val result = runConnect(
+                request,
+                startGeneration,
+                currentEndpointId = connectedEndpoint?.id,
+                pinnedEndpointId = pinnedEndpointId,
+            )
             if (startGeneration != generation) return@launch
             when (result) {
                 is ConnectRunResult.Success -> {
+                    if (pinnedEndpointId != null) lastShapeRebuildAtMs = SystemClock.elapsedRealtime()
                     if (!ephemeralTunnel) VpnReliabilityController.markConnected(applicationContext)
                     clearVkturnConsentPrompt()
                     if (blackholeActive) {
@@ -381,6 +415,7 @@ class PlexusVpnService : VpnService() {
                     )
                     publishSessionStats()
                     publishState()
+                    scheduleNetworkShapeEvaluation()
                     monitorLoop(request, startGeneration, result.latencyMs)
                 }
                 is ConnectRunResult.Failure -> finishConnectFailure(result, startGeneration)
@@ -396,37 +431,142 @@ class PlexusVpnService : VpnService() {
         pinnedEndpointId: String? = null,
         ignoreCurrentStickiness: Boolean = false,
     ): ConnectRunResult {
-        val orchestrator = ConnectOrchestrator(
-            health = healthRepository,
-            backoffPolicy = BackoffPolicy(),
-        )
-        val operations = AndroidTunnelOperations(request.bypassDomains, request.splitTunnelMode)
-        val vkturnCandidates = vkturnCandidates(request.endpoints)
-        val failover = TransportFailoverPolicy.plan(
-            endpoints = request.endpoints + vkturnCandidates,
-            preferredEndpointId = request.preferredEndpointId,
-            currentEndpointId = currentEndpointId,
-        )
-        return orchestrator.connect(
-            plan = ConnectPlan(
-                endpoints = failover.endpoints,
-                preferredEndpointId = failover.preferredEndpointId,
-                networkKey = activeNetworkKey,
+        val watchdogSerial = beginConnectAttempt()
+        return try {
+            val orchestrator = ConnectOrchestrator(
+                health = healthRepository,
+                backoffPolicy = BackoffPolicy(),
+            )
+            val operations = AndroidTunnelOperations(
+                request.bypassDomains,
+                request.splitTunnelMode,
+                connectGeneration = watchdogSerial,
+            )
+            val vkturnCandidates = vkturnCandidates(request.endpoints)
+            val failover = TransportFailoverPolicy.plan(
+                endpoints = request.endpoints + vkturnCandidates,
+                preferredEndpointId = request.preferredEndpointId,
                 currentEndpointId = currentEndpointId,
-                ignoreCurrentStickiness = ignoreCurrentStickiness,
-                selectionTiebreakSalt = installationIdentityStore.id,
-                pinnedEndpointId = pinnedEndpointId,
-                ipv6Available = underlyingHasGlobalIpv6(),
-                // vkturn candidates are appended beyond the regular window, so
-                // they need their own attempt budget on top of the default.
-                maxTotalAttempts = ConnectPlan.DefaultMaxTotalAttempts +
-                    failover.endpoints.count { it.protocol == TransportProtocol.AmneziaWg } *
-                    ConnectPlan.DefaultMaxAttemptsPerEndpoint,
-            ),
-            operations = operations,
-        ) { progress ->
-            if (startGeneration == generation) publishProgress(progress)
+            )
+            orchestrator.connect(
+                plan = ConnectPlan(
+                    endpoints = failover.endpoints,
+                    preferredEndpointId = failover.preferredEndpointId,
+                    networkKey = activeNetworkKey,
+                    currentEndpointId = currentEndpointId,
+                    ignoreCurrentStickiness = ignoreCurrentStickiness,
+                    selectionTiebreakSalt = installationIdentityStore.id,
+                    pinnedEndpointId = pinnedEndpointId,
+                    ipv6Available = underlyingHasGlobalIpv6(),
+                    // vkturn candidates are appended beyond the regular window, so
+                    // they need their own attempt budget on top of the default.
+                    maxTotalAttempts = ConnectPlan.DefaultMaxTotalAttempts +
+                        failover.endpoints.count { it.protocol == TransportProtocol.AmneziaWg } *
+                        ConnectPlan.DefaultMaxAttemptsPerEndpoint,
+                ),
+                operations = operations,
+            ) { progress ->
+                if (startGeneration == generation) publishProgress(progress)
+            }
+        } finally {
+            endConnectAttempt(watchdogSerial)
         }
+    }
+
+    private fun beginConnectAttempt(): Long {
+        val now = SystemClock.elapsedRealtime()
+        val serial = ++connectWatchdogSerialCounter
+        connectInFlight = true
+        connectWatchdogSerial = serial
+        connectWatchdogGeneration = serial
+        connectStartedAtMs = now
+        connectLastProgressAtMs = now
+        connectAttemptsStarted = 0
+        connectStallEndpoint = null
+        scheduleConnectStallCheck()
+        return serial
+    }
+
+    private fun endConnectAttempt(serial: Long) {
+        if (connectWatchdogSerial != serial) return
+        connectInFlight = false
+        connectWatchdogSerial = 0L
+        mainHandler.removeCallbacks(connectStallWatchdogRunnable)
+    }
+
+    private fun scheduleConnectStallCheck() {
+        if (!connectInFlight) return
+        mainHandler.removeCallbacks(connectStallWatchdogRunnable)
+        val now = SystemClock.elapsedRealtime()
+        val progressRemainingMs = ConnectProgressStallTimeoutMs - (now - connectLastProgressAtMs)
+        val deadlineRemainingMs = ConnectPlan.DefaultTotalConnectTimeoutMs + ConnectStallWatchdogGraceMs -
+            (now - connectStartedAtMs)
+        mainHandler.postDelayed(
+            connectStallWatchdogRunnable,
+            minOf(progressRemainingMs, deadlineRemainingMs).coerceAtLeast(250L),
+        )
+    }
+
+    private fun markConnectImplementationWedged(connectGeneration: Long) {
+        if (connectGeneration <= 0L) return
+        synchronized(wedgedConnectGenerationsLock) {
+            wedgedConnectGenerations += connectGeneration
+            connectImplementationWedged = true
+        }
+    }
+
+    private fun clearConnectImplementationWedged(connectGeneration: Long) {
+        synchronized(wedgedConnectGenerationsLock) {
+            wedgedConnectGenerations -= connectGeneration
+            connectImplementationWedged = wedgedConnectGenerations.isNotEmpty()
+        }
+    }
+
+    private fun checkConnectStall() {
+        if (!connectInFlight) return
+        val now = SystemClock.elapsedRealtime()
+        val sinceProgressMs = now - connectLastProgressAtMs
+        val elapsedMs = now - connectStartedAtMs
+        val progressStalled = sinceProgressMs >= ConnectProgressStallTimeoutMs
+        val deadlineExceeded = elapsedMs >= ConnectPlan.DefaultTotalConnectTimeoutMs + ConnectStallWatchdogGraceMs
+        if (!progressStalled && !deadlineExceeded) {
+            scheduleConnectStallCheck()
+            return
+        }
+        DiagnosticLog(applicationContext).basic(
+            "connect.stuck",
+            "reason" to if (progressStalled) "progress-stall" else "deadline",
+            "sinceProgressMs" to sinceProgressMs,
+            "elapsedMs" to elapsedMs,
+        )
+        connectInFlight = false
+        markConnectImplementationWedged(connectWatchdogGeneration)
+        connectWatchdogSerial = 0L
+        mainHandler.removeCallbacks(connectStallWatchdogRunnable)
+        generation++
+        connectJob?.cancel()
+        val stalledEndpoint = connectStallEndpoint
+        val endpoint = stalledEndpoint
+            ?: activeRequest?.endpoints?.firstOrNull { it.id == endpointId }
+        if (stalledEndpoint != null) {
+            publishProgress(
+                ConnectProgress.AttemptFailed(
+                    endpoint = stalledEndpoint,
+                    failureClass = ConnectFailureClass.ConnectTimeout,
+                    nextEndpoint = null,
+                    continuesConnecting = false,
+                ),
+            )
+        }
+        finishConnectFailure(
+            ConnectRunResult.Failure(
+                failureClass = ConnectFailureClass.ConnectTimeout,
+                endpoint = endpoint,
+                attempts = connectAttemptsStarted,
+            ),
+            generation,
+            wedgedConnectCleanup = true,
+        )
     }
 
     /** The vkturn fallback candidates exist only while all activation gates
@@ -444,6 +584,14 @@ class PlexusVpnService : VpnService() {
         }
 
     private fun publishProgress(progress: ConnectProgress) {
+        if (connectInFlight) {
+            connectLastProgressAtMs = SystemClock.elapsedRealtime()
+            if (progress is ConnectProgress.AttemptStarted) {
+                connectAttemptsStarted = progress.attemptNumber
+                connectStallEndpoint = progress.endpoint
+            }
+            scheduleConnectStallCheck()
+        }
         when (progress) {
             is ConnectProgress.CandidatesOrdered -> Unit
             is ConnectProgress.AttemptStarted -> {
@@ -774,6 +922,7 @@ class PlexusVpnService : VpnService() {
                     )
                     publishSessionStats()
                     publishState()
+                    scheduleNetworkShapeEvaluation()
                     outcome = "success"
                     settled = true
                 }
@@ -1423,16 +1572,22 @@ class PlexusVpnService : VpnService() {
         VkturnConsentNotifier(applicationContext).cancel()
     }
 
-    private fun finishConnectFailure(result: ConnectRunResult.Failure, startGeneration: Int) {
+    private fun finishConnectFailure(
+        result: ConnectRunResult.Failure,
+        startGeneration: Int,
+        wedgedConnectCleanup: Boolean = false,
+    ) {
         if (startGeneration != generation) return
         connectedEndpoint = null
         val endpoint = result.endpoint
         endpointId = endpoint?.id
         val preserveBlackhole = tunnel != null && settingsStore.killSwitchEnabled()
         if (preserveBlackhole) {
-            runCatching { engine.stop() }
+            if (!wedgedConnectCleanup) runCatching { engine.stop() }
             blackholeActive = true
             refreshForegroundNotification()
+        } else if (wedgedConnectCleanup) {
+            closeInterfaceAfterWedgedConnect()
         } else {
             closeTunnel()
         }
@@ -1589,15 +1744,49 @@ class PlexusVpnService : VpnService() {
     }
 
     private fun evaluateNetworkShapeTransition() {
-        if (tunnel == null || connectedEndpoint == null) return
+        if (tunnel == null || connectedEndpoint == null || connectInFlight) return
         val candidates = underlyingNetworkCandidates()
-        if (!UnderlyingNetworkSelection.shapeMismatchRebuildRequired(interfaceIpv6Enabled, candidates)) return
+        val now = SystemClock.elapsedRealtime()
+        val hadPendingMismatch = networkShapeRebuildPolicy.pendingMismatchKind != null
+        val decision = networkShapeRebuildPolicy.evaluate(
+            interfaceIpv6Enabled = interfaceIpv6Enabled,
+            candidates = candidates,
+            nowMs = now,
+            lastRebuildAtMs = lastShapeRebuildAtMs,
+        )
+        if (!decision.evidenceUsable) return
+        val mismatchKind = decision.mismatchKind
+        if (mismatchKind == null) {
+            if (hadPendingMismatch) DiagnosticLog(applicationContext).verbose("network.shape.stabilized")
+            return
+        }
+        val kind = when (mismatchKind) {
+            NetworkShapeRebuildPolicy.MismatchKind.OveradvertisedIpv6 -> "overadvertised"
+            NetworkShapeRebuildPolicy.MismatchKind.MissingIpv6 -> "missing"
+        }
+        if (decision.evaluations == 1) {
+            DiagnosticLog(applicationContext).verbose(
+                "network.shape.pending",
+                "interfaceIpv6" to interfaceIpv6Enabled,
+                "networkIpv6" to UnderlyingNetworkSelection.ipv6AvailableOnProtectedPath(candidates),
+                "kind" to kind,
+            )
+        }
+        if (!decision.rebuildRequired) {
+            scheduleNetworkShapeEvaluation()
+            return
+        }
+        lastShapeRebuildAtMs = now
+        networkShapeRebuildPolicy.reset()
         DiagnosticLog(applicationContext).basic(
             "network.shape.mismatch",
             "interfaceIpv6" to interfaceIpv6Enabled,
             "networkIpv6" to UnderlyingNetworkSelection.ipv6AvailableOnProtectedPath(candidates),
+            "kind" to kind,
+            "evaluations" to decision.evaluations,
+            "persistMs" to now - (decision.pendingSinceMs ?: now),
         )
-        scheduleSplitTunnelRestart()
+        scheduleShapeRebuildRestart()
     }
 
     private fun scheduleNightSaverSettingsRestart() {
@@ -1623,6 +1812,11 @@ class PlexusVpnService : VpnService() {
         }
     }
 
+    private fun scheduleShapeRebuildRestart() {
+        splitTunnelRestartPinnedEndpointId = connectedEndpoint?.id
+        scheduleSplitTunnelRestart()
+    }
+
     private fun scheduleSplitTunnelRestart() {
         if (tunnel == null) return
         mainHandler.removeCallbacks(splitTunnelRestartRunnable)
@@ -1634,7 +1828,7 @@ class PlexusVpnService : VpnService() {
         generation++
         connectJob?.cancel()
         connectedEndpoint = null
-        closeTunnel()
+        closeTunnelAvoidingWedgedImplementation()
         stateMachine.stopped(endpointId, stateMachine.snapshot.endpointTitle)
         clearSessionStats()
         publishState()
@@ -1730,6 +1924,7 @@ class PlexusVpnService : VpnService() {
     private fun stopVkturnSessionLocked() {
         runCatching { vkturnSession?.stop() }
         vkturnSession = null
+        vkturnSessionOwnerGeneration = 0L
     }
 
     /** The probe-selected bootstrap resolver for the current network, or null
@@ -1763,9 +1958,40 @@ class PlexusVpnService : VpnService() {
         }
     }
 
+    private fun closeTunnelAvoidingWedgedImplementation() {
+        if (connectImplementationWedged) closeInterfaceAfterWedgedConnect() else closeTunnel()
+    }
+
+    /** Generation-scoped variant for late cleanup inside one connect attempt.
+     * A replacement connect may already own the interface/runtime when a wedged
+     * predecessor resumes; unconditional cleanup would tear down that recovery. */
+    private fun closeTunnelOwnedByGeneration(ownerGeneration: Long) {
+        engine.stopIfOwnerNotSuperseded(ownerGeneration)
+        synchronized(tunnelLock) {
+            if (vkturnSessionOwnerGeneration <= ownerGeneration) stopVkturnSessionLocked()
+            if (tunnelOwnerGeneration <= ownerGeneration) closeInterfaceLocked()
+        }
+    }
+
     private fun closeInterfaceLocked() {
         runCatching { tunnel?.close() }
         tunnel = null
+        tunnelOwnerGeneration = 0L
+        activeTunDnsServer = null
+        interfaceShapeKey = null
+        interfaceIpv6Enabled = false
+    }
+
+    /** Emergency cleanup for a connect whose implementation stopped answering.
+     * tunnelLock may be owned by that very wedged establish/start call, so the
+     * watchdog path deliberately touches only the process-local descriptor and
+     * leaves engine/runtime teardown to the cancelled connect if the blocking
+     * call ever returns; the next start performs the normal serialized stop. */
+    private fun closeInterfaceAfterWedgedConnect() {
+        val descriptor = tunnel
+        tunnel = null
+        tunnelOwnerGeneration = 0L
+        runCatching { descriptor?.close() }
         activeTunDnsServer = null
         interfaceShapeKey = null
         interfaceIpv6Enabled = false
@@ -1832,6 +2058,7 @@ class PlexusVpnService : VpnService() {
     private inner class AndroidTunnelOperations(
         private val bypassDomains: List<String>,
         private val splitTunnelMode: SplitTunnelMode,
+        private val connectGeneration: Long,
     ) : TunnelOperations {
         override suspend fun preflightConnect(endpoint: Endpoint, timeoutMs: Long): StageResult =
             withContext(Dispatchers.IO) {
@@ -1843,16 +2070,26 @@ class PlexusVpnService : VpnService() {
                 if (endpoint.server.isBlank() || endpoint.port !in 1..65535) {
                     return@withContext StageResult(false, ConnectFailureClass.ConfigInvalid)
                 }
-                var socket: Socket? = null
-                try {
-                    socket = Socket()
-                    if (tunnel != null) protectTcpSocketBeforeConnect(socket) { protect(it) }
-                    socket.connect(InetSocketAddress(endpoint.server, endpoint.port), timeoutMs.toInt())
-                    StageResult(true)
-                } catch (error: Throwable) {
-                    StageResult(false, classifyNetworkFailure(error))
-                } finally {
-                    runCatching { socket?.close() }
+                val probeSocket = AtomicReference<Socket>()
+                probeWithHardBudget(
+                    timeoutMs = timeoutMs,
+                    threadName = "tunnel-preflight-hard-budget",
+                    probeKind = "preflight",
+                    fallback = StageResult(false, ConnectFailureClass.ConnectTimeout),
+                    onTimeout = { runCatching { probeSocket.get()?.close() } },
+                ) {
+                    var socket: Socket? = null
+                    try {
+                        socket = Socket()
+                        probeSocket.set(socket)
+                        if (tunnel != null) protectTcpSocketBeforeConnect(socket) { protect(it) }
+                        socket.connect(InetSocketAddress(endpoint.server, endpoint.port), timeoutMs.toInt())
+                        StageResult(true)
+                    } catch (error: Throwable) {
+                        StageResult(false, classifyNetworkFailure(error))
+                    } finally {
+                        runCatching { socket?.close() }
+                    }
                 }
             }
 
@@ -1879,7 +2116,7 @@ class PlexusVpnService : VpnService() {
         override suspend fun verifyTunnel(endpoint: Endpoint, timeoutMs: Long): StageResult =
             withContext(Dispatchers.IO) {
                 val dnsServer = activeTunDnsServer.takeIf { dnsCanaryFollowsTunnelPath() }
-                val result = verifier.verify(timeoutMs, attempts = 2, dnsServer = dnsServer)
+                val result = verifyWithHardBudget(timeoutMs, dnsServer)
                 if (result.success && result.httpStatus != null) {
                     // Credential-free verification evidence only: no subscription URL,
                     // endpoint address, peer id, config or response body.
@@ -1890,26 +2127,91 @@ class PlexusVpnService : VpnService() {
                 StageResult(result.success, if (result.success) null else ConnectFailureClass.TunnelVerification, result.latencyMs)
             }
 
+        private fun verifyWithHardBudget(timeoutMs: Long, dnsServer: String?): TunnelTrafficVerifier.Result =
+            probeWithHardBudget(
+                timeoutMs = timeoutMs,
+                threadName = "tunnel-verify-hard-budget",
+                probeKind = "verify",
+                fallback = TunnelTrafficVerifier.Result(false),
+            ) {
+                verifier.verify(timeoutMs, attempts = 2, dnsServer = dnsServer)
+            }
+
+        /** Platform DNS resolution can outlive every socket timeout on a
+         * silently filtered network. Preflight and verification probes are
+         * read-only, unlike engine start/stop, so their workers may safely be
+         * abandoned after one grace interval; the attempt then fails over
+         * instead of turning one blackholed resolver path into minutes of
+         * time-to-first-outcome. */
+        private fun <T> probeWithHardBudget(
+            timeoutMs: Long,
+            threadName: String,
+            probeKind: String,
+            fallback: T,
+            onTimeout: () -> Unit = {},
+            block: () -> T,
+        ): T {
+            val outcome = AtomicReference<T>()
+            val worker = Thread(
+                {
+                    runCatching { outcome.set(block()) }
+                },
+                threadName,
+            )
+            worker.isDaemon = true
+            worker.start()
+            try {
+                worker.join(timeoutMs + ProbeHardBudgetGraceMs)
+            } catch (_: InterruptedException) {
+                runCatching { onTimeout() }
+                worker.interrupt()
+                return fallback
+            }
+            if (worker.isAlive) {
+                DiagnosticLog(applicationContext).basic(
+                    "connect.probe.abandoned",
+                    "probe" to probeKind,
+                    "timeoutMs" to timeoutMs,
+                )
+                runCatching { onTimeout() }
+                worker.interrupt()
+                return fallback
+            }
+            return outcome.get() ?: fallback
+        }
+
         override suspend fun teardownTunnel() {
-            val flushPort = trafficMetricsPort
+            val flushPort = synchronized(trafficMetricsLock) {
+                if (trafficMetricsOwnerGeneration <= connectGeneration) {
+                    val port = trafficMetricsPort
+                    trafficMetricsPort = 0
+                    trafficMetricsOwnerGeneration = 0L
+                    port
+                } else {
+                    0
+                }
+            }
             if (flushPort > 0) {
                 withContext(Dispatchers.IO) {
                     runCatching { trafficSampler?.sampleOnce(flushPort, System.currentTimeMillis() / 1000L) }
                 }
             }
-            trafficMetricsPort = 0
-            synchronized(tunnelLock) {
-                runCatching { engine.stop() }
-                stopVkturnSessionLocked()
-                if (!settingsStore.killSwitchEnabled()) closeInterfaceLocked()
+            if (settingsStore.killSwitchEnabled()) {
+                engine.stopIfOwnerNotSuperseded(connectGeneration)
+                synchronized(tunnelLock) {
+                    if (vkturnSessionOwnerGeneration <= connectGeneration) stopVkturnSessionLocked()
+                }
+            } else {
+                closeTunnelOwnedByGeneration(connectGeneration)
             }
+            clearConnectImplementationWedged(connectGeneration)
         }
 
         /** vkturn is a uniform tunnel start: the shim + awg-socks daemon comes
          *  up first, then xray starts exactly like any other transport with the
          *  vkturn-compiled config routing default traffic into the daemon's
          *  loopback socks port. */
-        private fun startVkturnTunnel(endpoint: Endpoint): StageResult {
+        private suspend fun startVkturnTunnel(endpoint: Endpoint): StageResult {
             val session = try {
                 VkturnRuntime.startSession(
                     context = applicationContext,
@@ -1926,41 +2228,56 @@ class PlexusVpnService : VpnService() {
             } catch (failure: Throwable) {
                 return StageResult(false, ConnectFailureClass.EngineCrash)
             }
-            val dnsFilter = prepareDnsFilter()
-            val clientConfig = runCatching {
-                XrayConfigCompiler.vkturnClientConfig(
-                    endpoint = endpoint,
-                    socksPort = session.socksPort,
-                    bypassDomains = bypassDomains,
-                    suppressBypass = directReachabilityRepository.bypassSuppressed(activeNetworkKey),
-                    splitTunnelMode = splitTunnelMode,
-                    dnsFilter = dnsFilter.config,
-                )
-            }.getOrElse {
-                runCatching { session.stop() }
-                return StageResult(false, ConnectFailureClass.ConfigInvalid)
-            }
-            val result = startEngineWithInterface(endpoint, clientConfig, dnsFilter.assetDirectory)
-            if (result.success) {
-                synchronized(tunnelLock) {
-                    vkturnSession?.stop()
-                    vkturnSession = session
+            var sessionReleased = false
+            try {
+                currentCoroutineContext().ensureActive()
+                val dnsFilter = prepareDnsFilter()
+                val clientConfig = runCatching {
+                    XrayConfigCompiler.vkturnClientConfig(
+                        endpoint = endpoint,
+                        socksPort = session.socksPort,
+                        bypassDomains = bypassDomains,
+                        suppressBypass = directReachabilityRepository.bypassSuppressed(activeNetworkKey),
+                        splitTunnelMode = splitTunnelMode,
+                        dnsFilter = dnsFilter.config,
+                    )
+                }.getOrElse {
+                    runCatching { session.stop() }
+                    sessionReleased = true
+                    return StageResult(false, ConnectFailureClass.ConfigInvalid)
                 }
-            } else {
-                runCatching { session.stop() }
+                val result = startEngineWithInterface(endpoint, clientConfig, dnsFilter.assetDirectory)
+                if (result.success) {
+                    synchronized(tunnelLock) {
+                        vkturnSession?.stop()
+                        vkturnSession = session
+                        vkturnSessionOwnerGeneration = connectGeneration
+                    }
+                    sessionReleased = true
+                } else {
+                    runCatching { session.stop() }
+                    sessionReleased = true
+                }
+                return result
+            } catch (cancelled: CancellationException) {
+                if (!sessionReleased) runCatching { session.stop() }
+                throw cancelled
             }
-            return result
         }
 
-        private fun startEngineWithInterface(
+        private suspend fun startEngineWithInterface(
             endpoint: Endpoint,
             clientConfig: String,
             dnsFilterAssetDirectory: String?,
         ): StageResult {
             val reusedBlackhole = settingsStore.killSwitchEnabled() && tunnel != null
+            val connectContext = currentCoroutineContext()
             val first = runCatching {
-                synchronized(tunnelLock) { stopVkturnSessionLocked() }
+                synchronized(tunnelLock) {
+                    if (vkturnSessionOwnerGeneration <= connectGeneration) stopVkturnSessionLocked()
+                }
                 val established = establishInterface()
+                connectContext.ensureActive()
                 val metricsPort = allocateMetricsPort()
                 val compiled = XrayConfigCompiler.androidTunConfig(
                     clientConfig,
@@ -1970,21 +2287,36 @@ class PlexusVpnService : VpnService() {
                     metricsPort = metricsPort,
                     dnsFilterAssetDir = dnsFilterAssetDirectory,
                 )
-                engine.start(EngineStartRequest(compiled, { fd -> protect(fd) }, bootstrapDnsServer()))
+                engine.start(
+                    EngineStartRequest(
+                        engineConfigJson = compiled,
+                        protectSocket = { fd -> protect(fd) },
+                        bootstrapDnsServer = bootstrapDnsServer(),
+                        ownerGeneration = connectGeneration,
+                    ),
+                )
                 metricsPort
             }
+            first.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+            connectContext.ensureActive()
             if (first.isSuccess) {
-                trafficMetricsPort = first.getOrNull() ?: 0
+                synchronized(trafficMetricsLock) {
+                    trafficMetricsOwnerGeneration = connectGeneration
+                    trafficMetricsPort = first.getOrNull() ?: 0
+                }
                 return StageResult(true)
             }
             if (!reusedBlackhole) {
                 return StageResult(false, classifyEngineFailure(first.exceptionOrNull()))
             }
 
-            closeTunnel()
+            closeTunnelOwnedByGeneration(connectGeneration)
             val second = runCatching {
-                synchronized(tunnelLock) { stopVkturnSessionLocked() }
+                synchronized(tunnelLock) {
+                    if (vkturnSessionOwnerGeneration <= connectGeneration) stopVkturnSessionLocked()
+                }
                 val established = establishInterface()
+                connectContext.ensureActive()
                 val metricsPort = allocateMetricsPort()
                 val compiled = XrayConfigCompiler.androidTunConfig(
                     clientConfig,
@@ -1994,11 +2326,23 @@ class PlexusVpnService : VpnService() {
                     metricsPort = metricsPort,
                     dnsFilterAssetDir = dnsFilterAssetDirectory,
                 )
-                engine.start(EngineStartRequest(compiled, { fd -> protect(fd) }, bootstrapDnsServer()))
+                engine.start(
+                    EngineStartRequest(
+                        engineConfigJson = compiled,
+                        protectSocket = { fd -> protect(fd) },
+                        bootstrapDnsServer = bootstrapDnsServer(),
+                        ownerGeneration = connectGeneration,
+                    ),
+                )
                 metricsPort
             }
+            second.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+            connectContext.ensureActive()
             if (second.isSuccess) {
-                trafficMetricsPort = second.getOrNull() ?: 0
+                synchronized(trafficMetricsLock) {
+                    trafficMetricsOwnerGeneration = connectGeneration
+                    trafficMetricsPort = second.getOrNull() ?: 0
+                }
                 return StageResult(true)
             }
             return StageResult(false, classifyEngineFailure(second.exceptionOrNull()))
@@ -2009,6 +2353,9 @@ class PlexusVpnService : VpnService() {
             address: String = TunnelIpv4Address,
             prefixLength: Int = 32,
         ): ParcelFileDescriptor = synchronized(tunnelLock) {
+            if (tunnelOwnerGeneration > connectGeneration) {
+                throw CancellationException("interface owner superseded")
+            }
             // Kill-switch blackhole reuse requires the live descriptor and the
             // same interface shape. The shape covers everything Builder-established
             // state depends on: mtu/address, the address-family mirror (a reused
@@ -2019,7 +2366,10 @@ class PlexusVpnService : VpnService() {
             val ipv6Available = underlyingHasGlobalIpv6()
             val shapeKey = interfaceShapeKey(mtu, address, prefixLength, ipv6Available)
             val reusable = tunnel != null && interfaceShapeKey == shapeKey
-            if (settingsStore.killSwitchEnabled() && reusable) return@synchronized tunnel!!
+            if (settingsStore.killSwitchEnabled() && reusable) {
+                tunnelOwnerGeneration = connectGeneration
+                return@synchronized tunnel!!
+            }
             val tunDnsServer = bootstrapDnsServer() ?: BootstrapDnsResolverSelector.DefaultCandidates.first()
             val builder = Builder()
                 .setSession(text(R.string.app_name))
@@ -2049,6 +2399,7 @@ class PlexusVpnService : VpnService() {
             if (established == null) throw IllegalStateException("vpn interface unavailable")
             val superseded = tunnel
             tunnel = established
+            tunnelOwnerGeneration = connectGeneration
             activeTunDnsServer = tunDnsServer
             interfaceShapeKey = shapeKey
             interfaceIpv6Enabled = ipv6Available
@@ -2263,6 +2614,9 @@ class PlexusVpnService : VpnService() {
         private const val MonitorAvailabilityFlushIntervalMs = 20 * 60 * 1000L
         private const val MonitorIntervalMs = 15_000L
         private const val NetworkShapeEvaluationDebounceMs = 3_000L
+        private const val ConnectProgressStallTimeoutMs = 35_000L
+        private const val ConnectStallWatchdogGraceMs = 5_000L
+        private const val ProbeHardBudgetGraceMs = 1_000L
         private const val MonitorSteadyIntervalMs = 60_000L
         private const val NightMonitorIntervalMs = 120_000L
         private const val NightMonitorSteadyIntervalMs = 300_000L
