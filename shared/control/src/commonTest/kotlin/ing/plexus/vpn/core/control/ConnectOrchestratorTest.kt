@@ -5,6 +5,8 @@ import ing.plexus.vpn.core.domain.EndpointRouteClass
 import ing.plexus.vpn.core.domain.TransportProtocol
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -731,7 +733,8 @@ class ConnectOrchestratorTest {
     }
 
     @Test
-    fun preflightRaceReordersCandidatesByAnswerLatency() = runTest {
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun preflightRaceResolvesOnTheFirstSuccess() = runTest {
         val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland")
         val relay = endpoint("msk", EndpointRouteClass.MskRelay, "Finland", server = "relay.example")
         val reserve = endpoint("xhttp", EndpointRouteClass.XhttpFallback, "Finland", server = "cdn.example")
@@ -744,6 +747,7 @@ class ConnectOrchestratorTest {
             ),
         )
         val events = mutableListOf<ConnectProgress>()
+        var firstAttemptAtMs = -1L
 
         val result = ConnectOrchestrator(health).connect(
             plan = ConnectPlan(
@@ -752,14 +756,24 @@ class ConnectOrchestratorTest {
                 networkKey = network,
             ),
             operations = operations,
-            emit = { events += it },
+            emit = {
+                if (it is ConnectProgress.AttemptStarted && firstAttemptAtMs < 0) {
+                    firstAttemptAtMs = currentTime
+                }
+                events += it
+            },
         )
 
         val success = assertIs<ConnectRunResult.Success>(result)
         assertEquals(relay.id, success.endpoint.id)
         assertEquals(1, success.attempts)
+        // The race resolves on the first successful answer at ~100ms — the
+        // slower 1500ms probe and the 2s timebox must not delay the sweep.
+        assertEquals(100L, firstAttemptAtMs)
         val ordered = events.filterIsInstance<ConnectProgress.CandidatesOrdered>().single()
-        assertEquals(listOf(relay.id, reserve.id, direct.id), ordered.endpoints.map { it.id })
+        // Only the answered winner is known at resolution; the still-unanswered
+        // direct and reserve keep their ranked order behind it.
+        assertEquals(listOf(relay.id, direct.id, reserve.id), ordered.endpoints.map { it.id })
         listOf(direct, relay, reserve).forEach { candidate ->
             assertEquals(
                 1,
@@ -767,6 +781,51 @@ class ConnectOrchestratorTest {
                 "a raced preflight is consumed by the attempt, not repeated",
             )
         }
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun raceWithoutSuccessWaitsTheTimeboxAndKeepsRankedOrder() = runTest {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland")
+        // The relay probe never answers: the race can only resolve on a success
+        // or a complete answer set, so the straggler gets the full timebox.
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, "Finland", server = "relay.example")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        val operations = FakeTunnelOperations(
+            preflightFailures = mutableMapOf(
+                direct.id to mutableListOf(ConnectFailureClass.ConnectRefused),
+            ),
+            hangingPreflight = mutableSetOf(relay.id),
+        )
+        val events = mutableListOf<ConnectProgress>()
+        var firstAttemptAtMs = -1L
+
+        val result = ConnectOrchestrator(health).connect(
+            plan = ConnectPlan(
+                endpoints = listOf(direct, relay),
+                preferredEndpointId = null,
+                networkKey = network,
+            ),
+            operations = operations,
+            emit = {
+                if (it is ConnectProgress.AttemptStarted && firstAttemptAtMs < 0) {
+                    firstAttemptAtMs = currentTime
+                }
+                events += it
+            },
+        )
+
+        // Nothing probed successfully and one probe never answered, so the
+        // sweep only starts once the full 2s timebox expires and the ranked
+        // order stands untouched.
+        assertEquals(2_000L, firstAttemptAtMs)
+        val ordered = events.filterIsInstance<ConnectProgress.CandidatesOrdered>().single()
+        assertEquals(listOf(direct.id, relay.id), ordered.endpoints.map { it.id })
+        // direct consumes its raced failure, relay's own preflight wedges and
+        // is abandoned by the stage backstop, then direct's retry connects.
+        val success = assertIs<ConnectRunResult.Success>(result)
+        assertEquals(direct.id, success.endpoint.id)
+        assertEquals(3, success.attempts)
     }
 
     @Test
