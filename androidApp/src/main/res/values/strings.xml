@@ -7,6 +7,7 @@
     <string name="connecting">Connecting…</string>
     <string name="connecting_to">Connecting...</string>
     <string name="connected">Connected</string>
+    <string name="reconnecting">Reconnecting</string>
     <string name="stop">Stop</string>
     <string name="pause">Pause</string>
     <string name="paused">Paused</string>
@@ -244,7 +245,10 @@
     <string name="failure_cancelled">cancelled</string>
     <string name="failure_unknown">unknown failure</string>
     <string name="notification_channel_name">VPN status</string>
-    <string name="notification_text">Plexus VPN tunnel is active</string>
+    <string name="notification_country_flag">Country flag</string>
+    <string name="notification_download_speed_label">↓ Download speed</string>
+    <string name="notification_upload_speed_label">↑ Upload speed</string>
+    <string name="notification_downloaded_session_label">Downloaded this session</string>
     <string name="settings_account">Account</string>
     <string name="delete_account">Delete account</string>
     <string name="delete_account_summary">Opens the secure Plexus deletion page</string>
