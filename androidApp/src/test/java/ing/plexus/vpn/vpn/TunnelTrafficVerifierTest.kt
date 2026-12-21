@@ -11,6 +11,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class TunnelTrafficVerifierTest {
@@ -29,7 +31,7 @@ class TunnelTrafficVerifierTest {
     }
 
     @Test
-    fun `dns failure is plane-specific and does not require tcp evidence`() {
+    fun `dns failure keeps failure-layer priority over tcp success`() {
         val requests = AtomicInteger()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -52,7 +54,103 @@ class TunnelTrafficVerifierTest {
         assertEquals(TunnelTrafficVerifier.FailureLayer.Dns, result.failureLayer)
         assertEquals(InTunnelDnsCanary.Outcome.Timeout, result.dnsOutcome)
         assertEquals(5_000L / 2, dnsBudgetMs)
-        assertEquals(0, requests.get())
+        // The planes run concurrently now: the TCP probe fires regardless of
+        // the DNS verdict, but the DNS failure still wins the failure layer.
+        assertEquals(1, requests.get())
+    }
+
+    @Test
+    fun `dns canary probes concurrently with the http plane`() {
+        val httpDone = CountDownLatch(1)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                httpDone.countDown()
+                return MockResponse.Builder().code(204).build()
+            }
+        }
+        val verifier = TunnelTrafficVerifier(
+            // Only a parallel plane can observe the completed HTTP probe: a
+            // sequential implementation would expire the await instead.
+            dnsProbe = { _, _ ->
+                val concurrent = httpDone.await(2, TimeUnit.SECONDS)
+                if (concurrent) {
+                    InTunnelDnsCanary.Result(true, InTunnelDnsCanary.Outcome.Success, 15)
+                } else {
+                    InTunnelDnsCanary.Result(false, InTunnelDnsCanary.Outcome.Timeout, 0)
+                }
+            },
+            probeUrls = listOf(server.url("/probe").toString()),
+        )
+
+        val result = verifier.verifyOnce(5_000, dnsServer = "10.0.0.2")
+
+        assertTrue(result.success)
+        assertEquals(15L, result.dnsLatencyMs)
+    }
+
+    @Test
+    fun `dns failure keeps failure-layer priority over tcp failure`() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = MockResponse.Builder().code(500).build()
+        }
+        val verifier = TunnelTrafficVerifier(
+            dnsProbe = { _, _ -> InTunnelDnsCanary.Result(false, InTunnelDnsCanary.Outcome.Timeout, 250) },
+            probeUrls = listOf(server.url("/probe").toString()),
+        )
+
+        val result = verifier.verifyOnce(5_000, dnsServer = "10.0.0.2")
+
+        assertFalse(result.success)
+        assertEquals(TunnelTrafficVerifier.FailureLayer.Dns, result.failureLayer)
+        assertEquals(InTunnelDnsCanary.Outcome.Timeout, result.dnsOutcome)
+        assertEquals(250L, result.dnsLatencyMs)
+    }
+
+    @Test
+    fun `unanswered canary inside the shared deadline fails as dns`() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = MockResponse.Builder().code(204).build()
+        }
+        val verifier = TunnelTrafficVerifier(
+            // Simulates a platform DNS path that ignores its budget entirely.
+            dnsProbe = { _, _ ->
+                Thread.sleep(6_000)
+                InTunnelDnsCanary.Result(true, InTunnelDnsCanary.Outcome.Success, 6_000)
+            },
+            probeUrls = listOf(server.url("/probe").toString()),
+        )
+
+        val started = System.nanoTime()
+        val result = verifier.verifyOnce(400, dnsServer = "10.0.0.2")
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+
+        assertFalse(result.success)
+        assertEquals(TunnelTrafficVerifier.FailureLayer.Dns, result.failureLayer)
+        assertNull(result.dnsOutcome)
+        assertTrue("the shared deadline must bound the dns plane, was ${elapsedMs}ms", elapsedMs < 3_000)
+    }
+
+    @Test
+    fun `verify retries a failed attempt within the total deadline`() {
+        val dnsCalls = AtomicInteger()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = MockResponse.Builder().code(204).build()
+        }
+        val verifier = TunnelTrafficVerifier(
+            dnsProbe = { _, _ ->
+                if (dnsCalls.incrementAndGet() == 1) {
+                    InTunnelDnsCanary.Result(false, InTunnelDnsCanary.Outcome.Timeout, 10)
+                } else {
+                    InTunnelDnsCanary.Result(true, InTunnelDnsCanary.Outcome.Success, 10)
+                }
+            },
+            probeUrls = listOf(server.url("/probe").toString()),
+        )
+
+        val result = verifier.verify(5_000, attempts = 2, dnsServer = "10.0.0.2")
+
+        assertTrue(result.success)
+        assertEquals(2, dnsCalls.get())
     }
 
     @Test

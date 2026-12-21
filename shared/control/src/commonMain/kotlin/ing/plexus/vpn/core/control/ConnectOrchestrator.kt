@@ -2,11 +2,19 @@ package ing.plexus.vpn.core.control
 
 import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.core.domain.EndpointRouteClass
+import ing.plexus.vpn.core.domain.TransportProtocol
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.coroutineContext
 
 data class StageResult(
     val success: Boolean,
@@ -150,8 +158,16 @@ class ConnectOrchestrator(
             if (pinned == null) ranked else listOf(pinned) + ranked.filter { it.id != plan.pinnedEndpointId }
         }
         if (candidates.isEmpty()) return ConnectRunResult.NoEndpoints
-        emit(ConnectProgress.CandidatesOrdered(candidates))
         val queue = candidates.toMutableList()
+
+        // Per-run cache of preflight outcomes measured by the candidate race,
+        // keyed by endpoint id and consumed once by the first attempt of that
+        // endpoint. Race failures are trusted rather than re-probed: the race
+        // already paid for the evidence an immediate sequential preflight would
+        // re-collect on the same host:port, so re-running it would only burn
+        // total connect budget. A breadth-first second attempt of the same
+        // endpoint re-preflights normally because the cache entry is consumed.
+        val racedPreflights = mutableMapOf<String, StageResult>()
 
         var attempts = 0
         var lastFailureClass = ConnectFailureClass.Unknown
@@ -163,7 +179,7 @@ class ConnectOrchestrator(
         var attemptInFlightEndpoint: Endpoint? = null
         val attemptCountByEndpoint = mutableMapOf<String, Int>()
 
-        suspend fun runConnectLoop(): ConnectRunResult {
+        suspend fun runConnectLoop(raceChannel: Channel<Pair<Endpoint, StageResult>>): ConnectRunResult {
             while (candidateIndex < queue.size && attempts < plan.maxTotalAttempts) {
                 val endpoint = queue[candidateIndex]
                 attemptedEndpointIds += endpoint.id
@@ -179,7 +195,17 @@ class ConnectOrchestrator(
                     ),
                 )
                 attemptInFlightEndpoint = endpoint
-                val outcome = runAttempt(endpoint, plan, operations)
+                // Race probes still in flight after an early resolution keep
+                // answering during the sweep; drain whatever has landed so a
+                // later attempt of that endpoint skips a probe the race
+                // already measured. An endpoint whose attempt starts before
+                // its probe answers simply re-preflights — cache-miss
+                // semantics.
+                while (true) {
+                    val arrived = raceChannel.tryReceive().getOrNull() ?: break
+                    racedPreflights[arrived.first.id] = arrived.second
+                }
+                val outcome = runAttempt(endpoint, plan, operations, racedPreflights.remove(endpoint.id))
                 attemptInFlightEndpoint = null
                 if (outcome.failureClass == null) {
                     emit(ConnectProgress.AttemptSucceeded(endpoint, outcome.latencyMs))
@@ -213,20 +239,115 @@ class ConnectOrchestrator(
                 val continuesConnecting = nextEndpoint != null && attempts < plan.maxTotalAttempts
                 emit(ConnectProgress.AttemptFailed(endpoint, failure, nextEndpoint, continuesConnecting))
                 if (continuesConnecting) {
-                    backoffIndex++
-                    val delayMs = backoffPolicy.delayMs(backoffIndex)
-                    emit(ConnectProgress.Backoff(delayMs, nextEndpoint))
-                    if (delayMs > 0) delay(delayMs)
+                    // continuesConnecting already implies a queued candidate;
+                    // the local capture makes that contract explicit instead of
+                    // relying on smart-cast propagation through the boolean.
+                    val next = checkNotNull(nextEndpoint)
+                    // Backoff rate-limits retries of the same dead physical
+                    // address. Moving to a different server:port is already the
+                    // failover response, so a physically different next
+                    // candidate proceeds immediately.
+                    val samePhysicalEndpoint = endpoint.server.isNotBlank() &&
+                        next.server.equals(endpoint.server, ignoreCase = true) &&
+                        next.port == endpoint.port
+                    if (samePhysicalEndpoint) {
+                        backoffIndex++
+                        val delayMs = backoffPolicy.delayMs(backoffIndex)
+                        emit(ConnectProgress.Backoff(delayMs, next))
+                        if (delayMs > 0) delay(delayMs)
+                    } else {
+                        emit(ConnectProgress.Backoff(0, next))
+                    }
                 }
                 candidateIndex++
             }
             return ConnectRunResult.Failure(lastFailureClass, lastFailureEndpoint, attempts)
         }
 
+        /** Concurrently TCP-preflights the leading candidates through the same
+         * [TunnelOperations.preflightConnect] port, so platform semantics
+         * (socket protect, hard budget) are preserved. The race resolves on the
+         * FIRST successful answer: most connects succeed on the first attempt,
+         * so the sweep must never wait for slower probes once a working
+         * endpoint is known. The winner goes first; every other candidate keeps
+         * its ranked order because an unanswered or failed probe is weak
+         * evidence, not proof. If nothing probes successfully the race waits
+         * until every probe has answered or the timebox expires — mass
+         * preflight failure correlates with network outage or blocking, where
+         * serial probing would cost even more — and the ranked order stands. Probes are launched in [probeScope], which outlives the
+         * early resolution so late answers still land on [raceChannel] and seed
+         * [racedPreflights] through the loop's drain; [runSweep] cancels the
+         * scope when the run ends so a straggler can never leak past it.
+         * A pinned recovery endpoint keeps its head slot regardless of the
+         * race outcome. The timebox is part of the sweep and counts against
+         * [ConnectPlan.totalConnectTimeoutMs]; like the per-stage backstop it
+         * can only abandon, not interrupt, a wedged blocking implementation. */
+        suspend fun runPreflightRace(
+            probeScope: CoroutineScope,
+            raceChannel: Channel<Pair<Endpoint, StageResult>>,
+        ) {
+            val raceable = candidates
+                .take(PreflightRaceSize)
+                .filter { it.protocol != TransportProtocol.AmneziaWg }
+                .filter { it.server.isNotBlank() && it.port in 1..65535 }
+                .distinctBy { it.server.lowercase() to it.port }
+            if (raceable.isEmpty()) return
+            val timeboxMs = minOf(plan.preflightTimeoutMs, PreflightRaceTimeboxMs).coerceAtLeast(1L)
+            raceable.forEach { endpoint ->
+                probeScope.launch {
+                    val result = try {
+                        operations.preflightConnect(endpoint, timeboxMs)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Throwable) {
+                        StageResult(false, ConnectFailureClass.Unknown)
+                    }
+                    raceChannel.send(endpoint to result)
+                }
+            }
+            val answered = mutableListOf<Pair<Endpoint, StageResult>>()
+            val sawSuccess = withTimeoutOrNull(timeboxMs) {
+                var success = false
+                while (answered.size < raceable.size && !success) {
+                    val result = raceChannel.receive()
+                    answered += result
+                    success = result.second.success
+                }
+                success
+            } ?: false
+            answered.forEach { (endpoint, result) -> racedPreflights[endpoint.id] = result }
+            if (!sawSuccess) return
+            val winnerOrder = answered
+                .filter { it.second.success }
+                .mapIndexed { index, pair -> pair.first.id to index }
+                .toMap()
+            val pinnedHead = if (plan.pinnedEndpointId != null) queue.take(1) else emptyList()
+            val tail = queue.drop(pinnedHead.size)
+                .sortedBy { winnerOrder[it.id] ?: Int.MAX_VALUE }
+            queue.clear()
+            queue.addAll(pinnedHead)
+            queue.addAll(tail)
+        }
+
+        suspend fun runSweep(): ConnectRunResult {
+            // Probe coroutines ride a supervisor scope parented to this run:
+            // an early-resolved race lets them keep answering into the channel
+            // during the sweep, and the scope is cancelled when the run ends so
+            // no late probe can leak past it.
+            val probeScope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
+            val raceChannel = Channel<Pair<Endpoint, StageResult>>(capacity = PreflightRaceSize)
+            try {
+                runPreflightRace(probeScope, raceChannel)
+                emit(ConnectProgress.CandidatesOrdered(queue.toList()))
+                return runConnectLoop(raceChannel)
+            } finally {
+                probeScope.cancel()
+            }
+        }
         val loopResult: ConnectRunResult? = if (plan.totalConnectTimeoutMs > 0) {
-            withTimeoutOrNull(plan.totalConnectTimeoutMs) { runConnectLoop() }
+            withTimeoutOrNull(plan.totalConnectTimeoutMs) { runSweep() }
         } else {
-            runConnectLoop()
+            runSweep()
         }
         if (loopResult != null) return loopResult
 
@@ -259,6 +380,12 @@ class ConnectOrchestrator(
         /** Grace interval beyond a stage's own timeout after which the
          * orchestrator stops waiting for a wedged implementation. */
         const val StageBackstopGraceMs = 2_000L
+
+        /** How many leading candidates the preflight race probes concurrently. */
+        const val PreflightRaceSize = 3
+
+        /** Hard wall-clock cap for the whole preflight race. */
+        const val PreflightRaceTimeboxMs = 2_000L
 
         /** Failures where the TCP path clearly came up but the tunnel did not —
          * exactly the signature of a burned decoy rather than a dead host. A
@@ -346,9 +473,10 @@ class ConnectOrchestrator(
         endpoint: Endpoint,
         plan: ConnectPlan,
         operations: TunnelOperations,
+        racedPreflight: StageResult?,
     ): AttemptOutcome {
         try {
-            val preflight = withStageBackstop(plan.preflightTimeoutMs) {
+            val preflight = racedPreflight ?: withStageBackstop(plan.preflightTimeoutMs) {
                 operations.preflightConnect(endpoint, plan.preflightTimeoutMs)
             }
             if (preflight == null || !preflight.success) {

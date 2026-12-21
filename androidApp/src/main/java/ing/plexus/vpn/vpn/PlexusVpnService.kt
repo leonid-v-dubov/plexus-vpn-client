@@ -22,6 +22,8 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
+import ing.plexus.vpn.diagnostics.AttemptStageDurations
+import ing.plexus.vpn.diagnostics.ConnectAttemptDiagnostics
 import ing.plexus.vpn.diagnostics.ConnectFailureDiagnostics
 import ing.plexus.vpn.diagnostics.ConnectSuccessDiagnostics
 import ing.plexus.vpn.diagnostics.DiagnosticLog
@@ -99,6 +101,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.ConnectException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import java.net.InetSocketAddress
 import java.net.NoRouteToHostException
@@ -466,7 +470,9 @@ class PlexusVpnService : VpnService() {
                 ),
                 operations = operations,
             ) { progress ->
-                if (startGeneration == generation) publishProgress(progress)
+                if (startGeneration == generation) {
+                    publishProgress(progress, operations::stageDurationsFor)
+                }
             }
         } finally {
             endConnectAttempt(watchdogSerial)
@@ -583,7 +589,10 @@ class PlexusVpnService : VpnService() {
             TransportFailoverPolicy.vkturnCandidates(endpoints)
         }
 
-    private fun publishProgress(progress: ConnectProgress) {
+    private fun publishProgress(
+        progress: ConnectProgress,
+        stageDurations: (String) -> AttemptStageDurations? = { null },
+    ) {
         if (connectInFlight) {
             connectLastProgressAtMs = SystemClock.elapsedRealtime()
             if (progress is ConnectProgress.AttemptStarted) {
@@ -629,6 +638,12 @@ class PlexusVpnService : VpnService() {
                     progress.failureClass,
                     terminal = progress.nextEndpoint == null,
                 )
+                ConnectAttemptDiagnostics.write(
+                    DiagnosticLog(applicationContext),
+                    progress.endpoint,
+                    progress.failureClass,
+                    stageDurations(progress.endpoint.id),
+                )
                 val title = localizedEndpointTitle(progress.endpoint)
                 val reason = failureDescription(progress.failureClass)
                 val nextEndpoint = progress.nextEndpoint
@@ -672,6 +687,12 @@ class PlexusVpnService : VpnService() {
                     DiagnosticLog(applicationContext),
                     progress.endpoint,
                     progress.latencyMs,
+                )
+                ConnectAttemptDiagnostics.write(
+                    DiagnosticLog(applicationContext),
+                    progress.endpoint,
+                    null,
+                    stageDurations(progress.endpoint.id),
                 )
             }
         }
@@ -2119,76 +2140,111 @@ class PlexusVpnService : VpnService() {
         return PreparedDnsFilter(settings, prepared.assetDirectory.absolutePath)
     }
 
+    private enum class AttemptStage { Preflight, Start, Verify }
+
     private inner class AndroidTunnelOperations(
         private val bypassDomains: List<String>,
         private val splitTunnelMode: SplitTunnelMode,
         private val connectGeneration: Long,
     ) : TunnelOperations {
+        /** Wall time of each stage keyed by endpoint id rather than one
+         * last-attempt slot because the preflight race measures several
+         * endpoints concurrently. Read by the progress handler when an attempt
+         * outcome is published into `connect.attempt` diagnostics. */
+        private val stageDurations = ConcurrentHashMap<String, AttemptStageDurations>()
+
+        fun stageDurationsFor(endpointId: String): AttemptStageDurations? = stageDurations[endpointId]
+
+        private suspend fun timedStage(
+            endpointId: String,
+            stage: AttemptStage,
+            block: suspend () -> StageResult,
+        ): StageResult {
+            val started = System.nanoTime()
+            return try {
+                block()
+            } finally {
+                val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+                val durations = stageDurations.getOrPut(endpointId) { AttemptStageDurations() }
+                when (stage) {
+                    AttemptStage.Preflight -> durations.preflightMs = elapsedMs
+                    AttemptStage.Start -> durations.startMs = elapsedMs
+                    AttemptStage.Verify -> durations.verifyMs = elapsedMs
+                }
+            }
+        }
+
         override suspend fun preflightConnect(endpoint: Endpoint, timeoutMs: Long): StageResult =
-            withContext(Dispatchers.IO) {
-                // There is no meaningful direct TCP probe of a relayed vkturn
-                // path — the connect itself is the evidence.
-                if (endpoint.protocol == TransportProtocol.AmneziaWg) {
-                    return@withContext StageResult(true)
-                }
-                if (endpoint.server.isBlank() || endpoint.port !in 1..65535) {
-                    return@withContext StageResult(false, ConnectFailureClass.ConfigInvalid)
-                }
-                val probeSocket = AtomicReference<Socket>()
-                probeWithHardBudget(
-                    timeoutMs = timeoutMs,
-                    threadName = "tunnel-preflight-hard-budget",
-                    probeKind = "preflight",
-                    fallback = StageResult(false, ConnectFailureClass.ConnectTimeout),
-                    onTimeout = { runCatching { probeSocket.get()?.close() } },
-                ) {
-                    var socket: Socket? = null
-                    try {
-                        socket = Socket()
-                        probeSocket.set(socket)
-                        if (tunnel != null) protectTcpSocketBeforeConnect(socket) { protect(it) }
-                        socket.connect(InetSocketAddress(endpoint.server, endpoint.port), timeoutMs.toInt())
-                        StageResult(true)
-                    } catch (error: Throwable) {
-                        StageResult(false, classifyNetworkFailure(error))
-                    } finally {
-                        runCatching { socket?.close() }
+            timedStage(endpoint.id, AttemptStage.Preflight) {
+                withContext(Dispatchers.IO) {
+                    // There is no meaningful direct TCP probe of a relayed vkturn
+                    // path — the connect itself is the evidence.
+                    if (endpoint.protocol == TransportProtocol.AmneziaWg) {
+                        return@withContext StageResult(true)
+                    }
+                    if (endpoint.server.isBlank() || endpoint.port !in 1..65535) {
+                        return@withContext StageResult(false, ConnectFailureClass.ConfigInvalid)
+                    }
+                    val probeSocket = AtomicReference<Socket>()
+                    probeWithHardBudget(
+                        timeoutMs = timeoutMs,
+                        threadName = "tunnel-preflight-hard-budget",
+                        probeKind = "preflight",
+                        fallback = StageResult(false, ConnectFailureClass.ConnectTimeout),
+                        onTimeout = { runCatching { probeSocket.get()?.close() } },
+                    ) {
+                        var socket: Socket? = null
+                        try {
+                            socket = Socket()
+                            probeSocket.set(socket)
+                            if (tunnel != null) protectTcpSocketBeforeConnect(socket) { protect(it) }
+                            socket.connect(InetSocketAddress(endpoint.server, endpoint.port), timeoutMs.toInt())
+                            StageResult(true)
+                        } catch (error: Throwable) {
+                            StageResult(false, classifyNetworkFailure(error))
+                        } finally {
+                            runCatching { socket?.close() }
+                        }
                     }
                 }
             }
 
         override suspend fun startTunnel(endpoint: Endpoint, timeoutMs: Long): StageResult =
-            withContext(Dispatchers.IO) {
-                if (endpoint.protocol == TransportProtocol.AmneziaWg) {
-                    return@withContext startVkturnTunnel(endpoint)
+            timedStage(endpoint.id, AttemptStage.Start) {
+                withContext(Dispatchers.IO) {
+                    if (endpoint.protocol == TransportProtocol.AmneziaWg) {
+                        return@withContext startVkturnTunnel(endpoint)
+                    }
+                    val dnsFilter = prepareDnsFilter()
+                    val clientConfigResult = runCatching {
+                        XrayConfigCompiler.clientConfig(
+                            endpoint,
+                            bypassDomains,
+                            splitTunnelMode = splitTunnelMode,
+                            dnsFilter = dnsFilter.config,
+                        )
+                    }
+                    if (clientConfigResult.isFailure) {
+                        return@withContext StageResult(false, ConnectFailureClass.ConfigInvalid)
+                    }
+                    startEngineWithInterface(endpoint, clientConfigResult.getOrThrow(), dnsFilter.assetDirectory)
                 }
-                val dnsFilter = prepareDnsFilter()
-                val clientConfigResult = runCatching {
-                    XrayConfigCompiler.clientConfig(
-                        endpoint,
-                        bypassDomains,
-                        splitTunnelMode = splitTunnelMode,
-                        dnsFilter = dnsFilter.config,
-                    )
-                }
-                if (clientConfigResult.isFailure) {
-                    return@withContext StageResult(false, ConnectFailureClass.ConfigInvalid)
-                }
-                startEngineWithInterface(endpoint, clientConfigResult.getOrThrow(), dnsFilter.assetDirectory)
             }
 
         override suspend fun verifyTunnel(endpoint: Endpoint, timeoutMs: Long): StageResult =
-            withContext(Dispatchers.IO) {
-                val dnsServer = activeTunDnsServer.takeIf { dnsCanaryFollowsTunnelPath() }
-                val result = verifyWithHardBudget(timeoutMs, dnsServer)
-                if (result.success && result.httpStatus != null) {
-                    // Credential-free verification evidence only: no subscription URL,
-                    // endpoint address, peer id, config or response body.
-                    if (debugLogging) Log.i(ProofLogTag, "verification_https_status=${result.httpStatus}")
-                } else if (!result.success) {
-                    if (debugLogging) Log.i(ProofLogTag, "verification_https_error")
+            timedStage(endpoint.id, AttemptStage.Verify) {
+                withContext(Dispatchers.IO) {
+                    val dnsServer = activeTunDnsServer.takeIf { dnsCanaryFollowsTunnelPath() }
+                    val result = verifyWithHardBudget(timeoutMs, dnsServer)
+                    if (result.success && result.httpStatus != null) {
+                        // Credential-free verification evidence only: no subscription URL,
+                        // endpoint address, peer id, config or response body.
+                        if (debugLogging) Log.i(ProofLogTag, "verification_https_status=${result.httpStatus}")
+                    } else if (!result.success) {
+                        if (debugLogging) Log.i(ProofLogTag, "verification_https_error")
+                    }
+                    StageResult(result.success, if (result.success) null else ConnectFailureClass.TunnelVerification, result.latencyMs)
                 }
-                StageResult(result.success, if (result.success) null else ConnectFailureClass.TunnelVerification, result.latencyMs)
             }
 
         private fun verifyWithHardBudget(timeoutMs: Long, dnsServer: String?): TunnelTrafficVerifier.Result =
