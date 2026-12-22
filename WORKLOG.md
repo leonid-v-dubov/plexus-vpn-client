@@ -1,5 +1,18 @@
 # WORKLOG
 
+## 2026-12-22 — faster first restore retry after a failed connect sweep
+
+- Field incident reconstruction: after a full connect sweep failure the
+  restore backoff scheduled the first retry at 60 s, roughly doubling the
+  user-visible outage on top of the ~40 s the sweep itself had spent.
+- Fix: `VpnRestorePlanner.FirstRetryMs` lowered to 15 s — the sweep already
+  spreads load over its candidates/timeouts, so a fast first retry is cheap
+  while user-perceived outage is dominated by this delay. Exponential
+  doubling and the 30 min cap unchanged (shift bound raised 5→7 so the
+  staircase still reaches the cap); `NightFirstRetryMs` stays 5 min.
+- Files: `VpnRestorePlanner`, `VpnRestorePlannerTest`,
+  `docs/vpn-restoration-scheduler-review.md`.
+
 ## 2026-12-22 — early-death escalation to the reserve transport class
 
 - Field incident: a verified tunnel died 20–60 s after every connect on a

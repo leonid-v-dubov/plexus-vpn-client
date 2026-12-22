@@ -56,11 +56,18 @@ internal object VpnRestorePlanner {
 
     fun retryDelayMs(attempt: Int, nightMode: Boolean): Long {
         val first = if (nightMode) NightFirstRetryMs else FirstRetryMs
-        val shift = (attempt - 1).coerceIn(0, 5)
+        // Shift bound keeps the staircase doubling until MaxRetryMs caps it:
+        // 15s << 7 already exceeds 30min, so later attempts all sit on the cap.
+        val shift = (attempt - 1).coerceIn(0, 7)
         return (first shl shift).coerceAtMost(MaxRetryMs)
     }
 
-    private const val FirstRetryMs = 60_000L
+    // The failed connect sweep already spreads load across its many candidates
+    // and timeouts, so a fast first retry costs the infrastructure almost
+    // nothing while the user-perceived outage is dominated by this delay.
+    // Later attempts still double up to MaxRetryMs, which is what protects the
+    // fleet in a real server-side incident.
+    private const val FirstRetryMs = 15_000L
     private const val NightFirstRetryMs = 5 * 60_000L
     private const val MaxRetryMs = 30 * 60_000L
     internal const val NoConfigRetryMs = 30 * 60_000L

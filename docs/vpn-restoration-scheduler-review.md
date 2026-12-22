@@ -130,7 +130,7 @@ Persisted jobs survive app updates with their original shape, so
 when an older shape is found.
 
 Explicitly **not** changed: the 15-minute period (platform minimum for
-periodic jobs) and the backoff staircase (60s doubling capped at 30 minutes,
+periodic jobs) and the backoff staircase (15s doubling capped at 30 minutes,
 5-minute first retry at night) — both remain the deliberate cost/battery
 balance.
 
