@@ -35,6 +35,9 @@ fun ConnectFailureClass.isRetryableConnectLevel(): Boolean = isConnectLevel()
 fun ConnectFailureClass.isEndpointHealthRelevant(): Boolean = when (this) {
     ConnectFailureClass.VpnInterface,
     ConnectFailureClass.Cancelled,
+    // Local routing absence is a property of the device's own path, never of
+    // the endpoint — including a v6 route attempted on a v6-less network.
+    ConnectFailureClass.NetworkUnreachable,
     -> false
     else -> true
 }

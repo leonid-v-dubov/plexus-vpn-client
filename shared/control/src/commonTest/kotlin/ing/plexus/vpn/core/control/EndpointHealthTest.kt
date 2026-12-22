@@ -5,6 +5,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 
 class EndpointHealthTest {
     @Test
@@ -86,6 +87,24 @@ class EndpointHealthTest {
         assertEquals(2L, record?.events?.first()?.atEpochSeconds)
         assertEquals(7, store.appendedEvents.size)
     }
+    @Test
+    fun localRoutingAbsenceIsNotEndpointEvidence() {
+        val store = MemoryHealthStore()
+        var now = 0L
+        val health = EndpointHealthRepository(store, nowEpochSeconds = { now }, windowSize = 5)
+
+        health.recordConnectFailure("endpoint", "wifi:test", ConnectFailureClass.NetworkUnreachable)
+        now++
+        health.recordPassiveFailure("endpoint", "wifi:test", ConnectFailureClass.NetworkUnreachable)
+
+        assertNull(health.recordFor("endpoint", "wifi:test"))
+        assertTrue(store.appendedEvents.isEmpty())
+
+        health.recordConnectFailure("endpoint", "wifi:test", ConnectFailureClass.ConnectTimeout)
+        assertEquals(1, health.recordFor("endpoint", "wifi:test")?.events?.size)
+        assertEquals(1, store.appendedEvents.size)
+    }
+
     @Test
     fun replayFoldsEventLinesIntoSnapshotState() {
         val snapshot = EndpointHealthRecord(

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Build
 import ing.plexus.vpn.core.control.ConnectionPhase
 import ing.plexus.vpn.diagnostics.DiagnosticLog
+import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
 import ing.plexus.vpn.settings.VpnSettingsStore
 import ing.plexus.vpn.vpn.NightSaverController
 import ing.plexus.vpn.vpn.PlexusVpnService
@@ -131,6 +132,7 @@ object VpnReliabilityController {
             tunnelActive = tunnelLooksActive(),
             nextRestoreAtEpochMs = preferences(context).getLong(KeyNextRestoreAt, 0L),
             sessionWasConnected = settingsStore.vpnSessionWasConnected(),
+            physicalNetworkPresent = !AndroidNetworkIdentityProvider(context).isOffline(),
         )
         if (preliminary != null) {
             if (preliminary == VpnRestorePlanner.Decision.SkipAlreadyActive) resetRetryState(context)
@@ -138,6 +140,12 @@ object VpnReliabilityController {
             // re-arming for the remaining interval keeps the timed resume exact.
             if (preliminary == VpnRestorePlanner.Decision.SkipPaused && pauseUntil > now) {
                 VpnReliabilityScheduler.scheduleRestore(context, pauseUntil - now)
+            }
+            // The deadline-forced job that woke this evaluation is consumed by
+            // running; while still offline a fresh network-gated restore is the
+            // only wakeup that can fire the moment any physical network exists.
+            if (preliminary == VpnRestorePlanner.Decision.SkipOffline) {
+                VpnReliabilityScheduler.scheduleRestore(context, 0L)
             }
             diagnostics.verbose(
                 "reliability.restore.skip",
@@ -181,6 +189,7 @@ object VpnReliabilityController {
         VpnRestorePlanner.Decision.SkipBackoff -> "backoff"
         VpnRestorePlanner.Decision.SkipNeverConnected -> "never-connected"
         VpnRestorePlanner.Decision.SkipNoConfig -> "no-config"
+        VpnRestorePlanner.Decision.SkipOffline -> "offline"
         VpnRestorePlanner.Decision.Start -> "start"
     }
 

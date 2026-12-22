@@ -590,6 +590,40 @@ class ConnectOrchestratorTest {
     }
 
     @Test
+    fun networkUnreachableSweepFailsWithoutEndpointHealthEvidence() = runTest {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland")
+        val relay = endpoint("msk", EndpointRouteClass.MskRelay, "Finland", server = "relay.example")
+        val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
+        val operations = FakeTunnelOperations(
+            preflightFailures = mutableMapOf(
+                direct.id to mutableListOf(
+                    ConnectFailureClass.NetworkUnreachable,
+                    ConnectFailureClass.NetworkUnreachable,
+                ),
+                relay.id to mutableListOf(
+                    ConnectFailureClass.NetworkUnreachable,
+                    ConnectFailureClass.NetworkUnreachable,
+                ),
+            ),
+        )
+        val events = mutableListOf<ConnectProgress>()
+
+        val result = ConnectOrchestrator(health).connect(
+            plan = ConnectPlan(endpoints = listOf(direct, relay), preferredEndpointId = null, networkKey = network),
+            operations = operations,
+            emit = { events += it },
+        )
+
+        // The sweep still reports the honest failure outcome; only the durable
+        // endpoint-health journal must stay free of local-routing noise.
+        val failure = assertIs<ConnectRunResult.Failure>(result)
+        assertEquals(ConnectFailureClass.NetworkUnreachable, failure.failureClass)
+        assertTrue(events.filterIsInstance<ConnectProgress.AttemptFailed>().isNotEmpty())
+        assertNull(health.recordFor(direct.id, network))
+        assertNull(health.recordFor(relay.id, network))
+    }
+
+    @Test
     fun classifierMapsHumanFailureFamilies() {
         assertEquals(ConnectFailureClass.ConnectRefused, ConnectFailureClassifier.classifyMessage("connection refused"))
         assertEquals(ConnectFailureClass.ConnectTimeout, ConnectFailureClassifier.classifyMessage("dial tcp: i/o timeout"))

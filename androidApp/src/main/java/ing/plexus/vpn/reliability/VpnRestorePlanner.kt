@@ -11,6 +11,7 @@ internal object VpnRestorePlanner {
         SkipBackoff,
         SkipNeverConnected,
         SkipNoConfig,
+        SkipOffline,
     }
 
     fun preConfigDecision(
@@ -20,12 +21,17 @@ internal object VpnRestorePlanner {
         tunnelActive: Boolean,
         nextRestoreAtEpochMs: Long,
         sessionWasConnected: Boolean,
+        physicalNetworkPresent: Boolean = true,
     ): Decision? = when {
         !desiredConnected -> Decision.SkipDesiredOff
         !sessionWasConnected -> Decision.SkipNeverConnected
         pauseUntilEpochMs > nowEpochMs -> Decision.SkipPaused
         tunnelActive -> Decision.SkipAlreadyActive
         nextRestoreAtEpochMs > nowEpochMs -> Decision.SkipBackoff
+        // A job deadline can force evaluation while the device still has no
+        // network at all; starting a doomed full-inventory sweep then only
+        // burns radio and poisons failure evidence.
+        !physicalNetworkPresent -> Decision.SkipOffline
         else -> null
     }
 
@@ -37,6 +43,7 @@ internal object VpnRestorePlanner {
         nextRestoreAtEpochMs: Long,
         sessionWasConnected: Boolean,
         hasStartConfig: Boolean,
+        physicalNetworkPresent: Boolean = true,
     ): Decision = preConfigDecision(
         nowEpochMs = nowEpochMs,
         desiredConnected = desiredConnected,
@@ -44,6 +51,7 @@ internal object VpnRestorePlanner {
         tunnelActive = tunnelActive,
         nextRestoreAtEpochMs = nextRestoreAtEpochMs,
         sessionWasConnected = sessionWasConnected,
+        physicalNetworkPresent = physicalNetworkPresent,
     ) ?: if (hasStartConfig) Decision.Start else Decision.SkipNoConfig
 
     fun retryDelayMs(attempt: Int, nightMode: Boolean): Long {
