@@ -15,6 +15,7 @@ enum class ConnectFailureClass {
     TlsHandshake,
     TunnelVerification,
     TunnelQuality,
+    EarlyTunnelDeath,
     EngineCrash,
     ConfigInvalid,
     VpnInterface,
@@ -26,6 +27,11 @@ fun ConnectFailureClass.isConnectLevel(): Boolean = when (this) {
     ConnectFailureClass.ConnectRefused,
     ConnectFailureClass.ConnectTimeout,
     ConnectFailureClass.NetworkUnreachable,
+    // A tunnel declared dead inside the monitor's early-death window is
+    // connect-grade evidence even though the connect itself "succeeded": the
+    // one-shot verification only proved the handshake, not the path's
+    // durability, so it must weigh like a failed connect in the rate.
+    ConnectFailureClass.EarlyTunnelDeath,
     -> true
     else -> false
 }

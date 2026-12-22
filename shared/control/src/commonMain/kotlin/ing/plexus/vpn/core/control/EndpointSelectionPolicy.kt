@@ -26,6 +26,12 @@ object EndpointSelectionPolicy {
         val throughputDemotionPenalty: Int = 72,
         val qualityDemotionPenalty: Int = 72,
         val qualityEvidenceTtlSeconds: Long = TunnelQualityPolicy.SelectionEvidenceTtlSeconds,
+        val earlyDeathEscalationPaths: Int = EarlyTunnelDeathPolicy.EscalationDistinctPaths,
+        val earlyDeathEvidenceWindowSeconds: Long = EarlyTunnelDeathPolicy.EscalationEvidenceWindowSeconds,
+        /** Must push the strongest primary static score clearly below the
+         *  reserve's 72 so the reserve genuinely leads the next sweep once the
+         *  primary class is judged shaped as a whole. */
+        val earlyDeathEscalationPenalty: Int = 80,
         val throughputEvidence: ThroughputEvidenceConfig = ThroughputEvidenceConfig(),
         val pingEvidence: PingEvidenceConfig = PingEvidenceConfig(),
     )
@@ -164,6 +170,27 @@ object EndpointSelectionPolicy {
         val stickyCurrentEndpointId = currentEndpointId.takeUnless {
             ignoreCurrentStickiness || currentRelayServerDemoted
         }
+        // Early-death escalation: a tunnel that verified at connect and died
+        // inside the early-death window carries an EarlyTunnelDeath mark. Once
+        // enough DISTINCT physical primary paths (host:port+transport+security,
+        // so decoy siblings count once) died that way recently, the primary
+        // class itself is suspect — every sibling passes the same one-shot
+        // verification and dies the same way — so all primaries take a class
+        // penalty and the reserve transport leads the next sweep. One early
+        // death never escalates; it remains evidence against that path only.
+        val earlyDeathPathKeys = selectionEndpoints
+            .filter { TransportFailoverPolicy.isPrimaryTransport(it) }
+            .filter { endpoint ->
+                healthById[endpoint.id]?.events?.any { event ->
+                    !event.success &&
+                        event.failureClass == ConnectFailureClass.EarlyTunnelDeath &&
+                        (nowEpochSeconds == null ||
+                            nowEpochSeconds - event.atEpochSeconds <= config.earlyDeathEvidenceWindowSeconds)
+                } == true
+            }
+            .map(::transportPathKey)
+            .toSet()
+        val earlyDeathEscalation = earlyDeathPathKeys.size >= config.earlyDeathEscalationPaths
         val scored = selectionEndpoints
             .filter { it.protocol != TransportProtocol.Unsupported }
             .filter { ipv6Available != false || it.routeId != DIRECT_IPV6_ROUTE_ID }
@@ -222,6 +249,10 @@ object EndpointSelectionPolicy {
                 if (assessment.recentAttempts > 0 && verificationPenalty > 0) {
                     score -= verificationPenalty
                     reasons += "verification:-$verificationPenalty"
+                }
+                if (earlyDeathEscalation && TransportFailoverPolicy.isPrimaryTransport(endpoint)) {
+                    score -= config.earlyDeathEscalationPenalty
+                    reasons += "early-death-escalation:-${config.earlyDeathEscalationPenalty}"
                 }
                 // REALITY decoys of one edge are independent connect-level
                 // candidates but the same throughput path only while host, port

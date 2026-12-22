@@ -43,6 +43,7 @@ import ing.plexus.vpn.core.control.ConnectRunResult
 import ing.plexus.vpn.core.control.ConnectionPhase
 import ing.plexus.vpn.core.control.DirectReachabilityRepository
 import ing.plexus.vpn.core.control.ConnectionStateMachine
+import ing.plexus.vpn.core.control.EarlyTunnelDeathPolicy
 import ing.plexus.vpn.core.control.EndpointHealthRepository
 import ing.plexus.vpn.core.control.EngineStartRequest
 import ing.plexus.vpn.core.control.PassiveLivenessPolicy
@@ -766,6 +767,12 @@ class PlexusVpnService : VpnService() {
         var consecutiveFailures = 0
         var consecutiveSuccesses = 0
         var reconnectRound = 0
+        // Early-death bookkeeping: the window anchors at connect success and
+        // re-anchors on a physical network change, because on a fresh network
+        // the route is re-proven from scratch and a flow that dies within the
+        // window is the same verified-then-killed signature.
+        var earlyDeathWindowStartMs = SystemClock.elapsedRealtime()
+        var firstVerifyFailureAtMs: Long? = null
         var reserveSinceMs: Long? = null
         var lastRecoveryProbeAtMs = 0L
         var nextDirectRuProbeAtMs = 0L
@@ -995,6 +1002,8 @@ class PlexusVpnService : VpnService() {
                     connectedEndpoint = reconnectResult.endpoint
                     endpointId = reconnectResult.endpoint.id
                     consecutiveSuccesses = 0
+                    earlyDeathWindowStartMs = now
+                    firstVerifyFailureAtMs = null
                     qualityEvidence = TunnelQualityPolicy.EvidenceState()
                     throughputQualityTriggerPending = false
                     lastQualityProbeAtMs = now
@@ -1230,6 +1239,7 @@ class PlexusVpnService : VpnService() {
                     "validated" to facts.validated,
                 )
                 lastLoggedNetworkKey = activeNetworkKey
+                earlyDeathWindowStartMs = SystemClock.elapsedRealtime()
             }
             val refreshedEndpoints = storedSubscriptionEndpoints()
             if (refreshedEndpoints != null && refreshedEndpoints != activeMonitorRequest.endpoints) {
@@ -1587,6 +1597,7 @@ class PlexusVpnService : VpnService() {
                     publishState()
                 }
                 consecutiveFailures = 0
+                firstVerifyFailureAtMs = null
                 consecutiveSuccesses++
                 val target = recoveryTarget(endpoint)
                 if (target != null && !reconnect(
@@ -1616,6 +1627,7 @@ class PlexusVpnService : VpnService() {
                 availabilityReporter.recordPassiveVerification(endpoint, AvailabilityReporter.PassiveOutcome.Failed)
             }
             consecutiveFailures++
+            if (consecutiveFailures == 1) firstVerifyFailureAtMs = SystemClock.elapsedRealtime()
             consecutiveSuccesses = 0
             // Basic, not verbose: a verification failure is exactly the moment
             // an exported log must explain, and verbose is off by default.
@@ -1649,6 +1661,32 @@ class PlexusVpnService : VpnService() {
             }
 
             consecutiveFailures = 0
+            // A tunnel declared dead while its fresh path is still inside the
+            // early-death window is connect-grade evidence, not a weak passive
+            // tick: the one-shot connect verification only proved the
+            // handshake, and behavioral shaping freezes the flow right after.
+            // The mark is recorded as a connect-attempt failure so selection
+            // cannot keep treating that path as verified, and enough distinct
+            // primary paths marked this way escalate the sweep to the reserve.
+            // Engine crashes are engine-local evidence and never mark the path.
+            val firstFailedAtMs = firstVerifyFailureAtMs
+            firstVerifyFailureAtMs = null
+            if (failureClass == ConnectFailureClass.TunnelVerification &&
+                firstFailedAtMs != null &&
+                EarlyTunnelDeathPolicy.isEarlyDeath(firstFailedAtMs - earlyDeathWindowStartMs)
+            ) {
+                healthRepository.recordConnectFailure(
+                    endpoint.id,
+                    activeNetworkKey,
+                    ConnectFailureClass.EarlyTunnelDeath,
+                )
+                recoveryDiagnosticLog.basic(
+                    "monitor.early_death",
+                    "routeId" to endpoint.routeId,
+                    "routeClass" to endpoint.routeClass,
+                    "pathAgeMs" to firstFailedAtMs - earlyDeathWindowStartMs,
+                )
+            }
             reconnectRound++
             stateMachine.reconnecting(
                 endpoint.id,
@@ -1794,6 +1832,7 @@ class PlexusVpnService : VpnService() {
             ConnectFailureClass.TlsHandshake -> R.string.failure_tls_handshake
             ConnectFailureClass.TunnelVerification -> R.string.failure_tunnel_verification
             ConnectFailureClass.TunnelQuality -> R.string.failure_tunnel_verification
+            ConnectFailureClass.EarlyTunnelDeath -> R.string.failure_tunnel_verification
             ConnectFailureClass.EngineCrash -> R.string.failure_engine_crash
             ConnectFailureClass.ConfigInvalid -> R.string.failure_config_invalid
             ConnectFailureClass.VpnInterface -> R.string.failure_vpn_interface

@@ -383,6 +383,20 @@ do not erode those boundaries inside this repository.
   episode uses the existing passive-failure/degradedSeconds path from its
   first confirmed sample until healthy/network-limited evidence or episode
   expiry closes it.
+- Connect verification is a one-shot proof: a tunnel that verifies and
+  then dies within the early-death window (three minutes from connect
+  success or the latest physical network change, whichever is newer) is
+  journaled as `ConnectFailureClass.EarlyTunnelDeath` — a ConnectAttempt
+  failure that weighs connect-level in the failure rate, so a
+  "connects then dies" path cannot keep a verified-looking score. When
+  at least two DISTINCT physical primary paths (host:port+transport+
+  security, so decoy siblings count once) on the same network carry a
+  fresh early-death mark (fifteen-minute evidence window), the selection
+  policy applies a class-level `early-death-escalation` penalty to every
+  primary transport and the reserve leads the next sweep — the
+  behavioral-shaping signature where every sibling passes the same
+  one-shot verification and dies the same way. One early death never
+  escalates, and engine crashes never mark the path.
 - A fresh network tries the direct exit path first. Relay and reserve transports
   take over from connect-level health evidence; Wi-Fi health is scoped by hashed
   SSID plus the registered network country when Android exposes one; cellular
