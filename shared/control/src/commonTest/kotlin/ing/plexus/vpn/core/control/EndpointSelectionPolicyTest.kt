@@ -1391,6 +1391,161 @@ class EndpointSelectionPolicyTest {
         assertEquals(direct.id, ranked.first().endpoint.id)
     }
 
+    @Test
+    fun earlyTunnelDeathCountsAsConnectLevelEvidence() {
+        val store = MemoryHealthStore()
+        var now = 1_000L
+        val health = EndpointHealthRepository(store, nowEpochSeconds = { now })
+
+        health.recordConnectSuccess("endpoint", network, latencyMs = 200)
+        now++
+        health.recordConnectFailure("endpoint", network, ConnectFailureClass.EarlyTunnelDeath)
+
+        val record = health.recordFor("endpoint", network)
+        val (attempts, rate) = record!!.connectFailureRate(10)
+        assertEquals(2, attempts)
+        assertEquals(0.5, rate, 0.0001)
+    }
+
+    @Test
+    fun singleEarlyDeathDemotesThePathWithoutEscalatingToReserve() {
+        val store = MemoryHealthStore()
+        var now = 1_000L
+        val health = EndpointHealthRepository(store, nowEpochSeconds = { now })
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland", routeId = "reality-ru")
+        val relay = endpoint("relay", EndpointRouteClass.MskRelay, title = "Finland", server = "relay.example")
+        val reserve = endpoint(
+            "reserve",
+            EndpointRouteClass.XhttpFallback,
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+            server = "reserve.example",
+        )
+        health.recordConnectSuccess(direct.id, network, latencyMs = 200)
+        now++
+        health.recordConnectFailure(direct.id, network, ConnectFailureClass.EarlyTunnelDeath)
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(direct, relay, reserve),
+            records = health.all(),
+            preferredEndpointId = null,
+            networkKey = network,
+            nowEpochSeconds = health.currentEpochSeconds(),
+        )
+
+        assertEquals(relay.id, ranked.first().endpoint.id)
+        assertTrue(
+            ranked.none { it.reasons.any { reason -> reason.startsWith("early-death-escalation:") } },
+            "one early death is evidence against that path, never against the whole class",
+        )
+    }
+
+    @Test
+    fun earlyDeathsOnDistinctPrimaryPathsEscalateTheReserve() {
+        val store = MemoryHealthStore()
+        var now = 1_000L
+        val health = EndpointHealthRepository(store, nowEpochSeconds = { now })
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland", routeId = "reality-ru")
+        val relay = endpoint("relay", EndpointRouteClass.MskRelay, title = "Finland", server = "relay.example")
+        val reserve = endpoint(
+            "reserve",
+            EndpointRouteClass.XhttpFallback,
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+            server = "reserve.example",
+        )
+        health.recordConnectFailure(direct.id, network, ConnectFailureClass.EarlyTunnelDeath)
+        now++
+        health.recordConnectFailure(relay.id, network, ConnectFailureClass.EarlyTunnelDeath)
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(direct, relay, reserve),
+            records = health.all(),
+            preferredEndpointId = null,
+            networkKey = network,
+            nowEpochSeconds = health.currentEpochSeconds(),
+        )
+
+        assertEquals(reserve.id, ranked.first().endpoint.id)
+        assertTrue(
+            ranked.first { it.endpoint.id == relay.id }.reasons.any { it.startsWith("early-death-escalation:") },
+        )
+        assertTrue(
+            ranked.first { it.endpoint.id == direct.id }.reasons.any { it.startsWith("early-death-escalation:") },
+        )
+    }
+
+    @Test
+    fun earlyDeathsOnDecoysOfOnePhysicalPathDoNotEscalate() {
+        val store = MemoryHealthStore()
+        var now = 1_000L
+        val health = EndpointHealthRepository(store, nowEpochSeconds = { now })
+        val decoyA = endpoint("direct-a", EndpointRouteClass.Direct, title = "Finland", routeId = "reality-ru")
+        val decoyB = endpoint("direct-b", EndpointRouteClass.Direct, title = "Finland", routeId = "reality")
+        val relay = endpoint("relay", EndpointRouteClass.MskRelay, title = "Finland", server = "relay.example")
+        val reserve = endpoint(
+            "reserve",
+            EndpointRouteClass.XhttpFallback,
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+            server = "reserve.example",
+        )
+        health.recordConnectFailure(decoyA.id, network, ConnectFailureClass.EarlyTunnelDeath)
+        now++
+        health.recordConnectFailure(decoyB.id, network, ConnectFailureClass.EarlyTunnelDeath)
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(decoyA, decoyB, relay, reserve),
+            records = health.all(),
+            preferredEndpointId = null,
+            networkKey = network,
+            nowEpochSeconds = health.currentEpochSeconds(),
+        )
+
+        assertEquals(relay.id, ranked.first().endpoint.id)
+    }
+
+    @Test
+    fun staleEarlyDeathMarksDoNotEscalate() {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland", routeId = "reality-ru")
+        val relay = endpoint("relay", EndpointRouteClass.MskRelay, title = "Finland", server = "relay.example")
+        val reserve = endpoint(
+            "reserve",
+            EndpointRouteClass.XhttpFallback,
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+            server = "reserve.example",
+        )
+        val markedAt = 1_000L
+        val records = listOf(direct, relay).map { marked ->
+            EndpointHealthRecord(
+                endpointId = marked.id,
+                networkKey = network,
+                events = listOf(
+                    EndpointHealthEvent(
+                        atEpochSeconds = markedAt,
+                        kind = HealthEventKind.ConnectAttempt,
+                        success = false,
+                        failureClass = ConnectFailureClass.EarlyTunnelDeath,
+                    ),
+                ),
+            )
+        }
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(direct, relay, reserve),
+            records = records,
+            preferredEndpointId = null,
+            networkKey = network,
+            nowEpochSeconds = markedAt + EarlyTunnelDeathPolicy.EscalationEvidenceWindowSeconds + 1,
+        )
+
+        assertTrue(
+            ranked.none { it.reasons.any { reason -> reason.startsWith("early-death-escalation:") } },
+            "aged-out marks stay ordinary per-path evidence but must stop escalating the class",
+        )
+    }
+
     private fun throughputRecord(endpointId: String, networkKey: String, demotedAt: Long) = EndpointHealthRecord(
         endpointId = endpointId,
         networkKey = networkKey,
