@@ -159,10 +159,13 @@ class VpnRestorePlannerTest {
 
     @Test
     fun `retry backoff doubles and caps without tight restart loop`() {
-        assertEquals(60_000L, VpnRestorePlanner.retryDelayMs(attempt = 1, nightMode = false))
-        assertEquals(120_000L, VpnRestorePlanner.retryDelayMs(attempt = 2, nightMode = false))
-        assertEquals(480_000L, VpnRestorePlanner.retryDelayMs(attempt = 4, nightMode = false))
+        assertEquals(15_000L, VpnRestorePlanner.retryDelayMs(attempt = 1, nightMode = false))
+        assertEquals(30_000L, VpnRestorePlanner.retryDelayMs(attempt = 2, nightMode = false))
+        assertEquals(60_000L, VpnRestorePlanner.retryDelayMs(attempt = 3, nightMode = false))
+        assertEquals(240_000L, VpnRestorePlanner.retryDelayMs(attempt = 5, nightMode = false))
         assertEquals(1_800_000L, VpnRestorePlanner.retryDelayMs(attempt = 8, nightMode = false))
+        assertEquals(1_800_000L, VpnRestorePlanner.retryDelayMs(attempt = 12, nightMode = false))
         assertEquals(300_000L, VpnRestorePlanner.retryDelayMs(attempt = 1, nightMode = true))
+        assertEquals(1_800_000L, VpnRestorePlanner.retryDelayMs(attempt = 4, nightMode = true))
     }
 }
