@@ -547,6 +547,14 @@ do not erode those boundaries inside this repository.
   API 30+ and store only platform process metadata — never endpoint ids, hosts,
   subscription material, network names or credentials.
 
+- Fully-offline devices never run connect sweeps: `AndroidNetworkIdentityProvider.isOffline()`
+  (same predicate as the `offline` network key/facts; present-but-unvalidated networks still
+  count as online) gates `PlexusVpnService.startTunnel` (fast NetworkUnreachable failure),
+  parks monitor ticks and monitor-driven reconnects on connectivity-callback wakeups, and
+  makes restore evaluation answer `SkipOffline` while re-arming the network-gated restore job.
+  `ConnectFailureClass.NetworkUnreachable` is local-path noise: it is neither endpoint health
+  evidence nor an availability-report outcome (`isEndpointHealthRelevant` filters both).
+
 ## Session statistics
 
 - Main-screen session uptime and byte totals are local-only, memory-only

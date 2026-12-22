@@ -13,6 +13,15 @@ class AndroidNetworkIdentityProvider(context: Context) {
     private val appContext = context.applicationContext
     private val dataSubscriptionTelephony = DataSubscriptionTelephony.forContext(appContext)
 
+    /** True when no usable physical network exists at all — the same predicate
+     * that produces the `offline` network key and facts. A present-but-
+     * unvalidated network is the normal censorship contour and answers false:
+     * only total absence makes a connect sweep certainly futile. */
+    fun isOffline(): Boolean {
+        val connectivity = appContext.getSystemService(ConnectivityManager::class.java) ?: return false
+        return effectivePhysicalCapabilities(connectivity) == null
+    }
+
     fun currentNetworkKey(): String {
         val connectivity = appContext.getSystemService(ConnectivityManager::class.java) ?: return "unknown"
         return when (val effective = effectivePhysicalCapabilities(connectivity)) {
@@ -134,20 +143,28 @@ class AndroidNetworkIdentityProvider(context: Context) {
     }
 
     private fun effectivePhysicalCapabilities(connectivity: ConnectivityManager): NetworkCapabilities? {
-        val capabilities = connectivity.allNetworks
-            .asSequence()
-            .mapNotNull { network -> connectivity.getNetworkCapabilities(network) }
-            .filter { !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) }
-            .toList()
-        val active = connectivity.activeNetwork?.let(connectivity::getNetworkCapabilities)
-        return capabilities.firstOrNull {
-            it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-        } ?: capabilities.firstOrNull {
-            it.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
-                it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        } ?: capabilities.firstOrNull {
-            it.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-        } ?: active?.takeUnless { it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) }
+        val active = connectivity.activeNetwork
+        val entries = connectivity.allNetworks.mapNotNull { network ->
+            connectivity.getNetworkCapabilities(network)?.let { network to it }
+        }
+        val signals = entries.map { (network, capabilities) ->
+            PhysicalNetworkSignals(
+                transport = when {
+                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ->
+                        PhysicalNetworkSignals.Transport.Wifi
+                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ->
+                        PhysicalNetworkSignals.Transport.Cellular
+                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ->
+                        PhysicalNetworkSignals.Transport.Ethernet
+                    else -> PhysicalNetworkSignals.Transport.Other
+                },
+                hasInternet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+                isVpn = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+                isActive = network == active,
+            )
+        }
+        val selected = selectEffectivePhysicalNetwork(signals)
+        return if (selected < 0) null else entries[selected].second
     }
 
     private fun wifiSsidHash(): String {
@@ -159,4 +176,34 @@ class AndroidNetworkIdentityProvider(context: Context) {
         val digest = MessageDigest.getInstance("SHA-256").digest(ssid.encodeToByteArray())
         return digest.take(8).joinToString("") { "%02x".format(it) }
     }
+}
+
+/** Platform-free view of one physical network for effective-network selection,
+ * so the offline predicate stays unit-testable without a ConnectivityManager. */
+internal data class PhysicalNetworkSignals(
+    val transport: Transport,
+    val hasInternet: Boolean,
+    val isVpn: Boolean,
+    val isActive: Boolean,
+) {
+    enum class Transport { Wifi, Cellular, Ethernet, Other }
+}
+
+/** Index of the network that effectively carries the device's traffic, or -1
+ * when no usable physical network exists. Ordering mirrors the system's
+ * default-route preference: any Wi-Fi first, then internet-capable cellular,
+ * then cellular, finally the active default network itself. Validation state
+ * deliberately does not participate: an unvalidated-but-present network is
+ * still a network. Our own VPN interface never counts. */
+internal fun selectEffectivePhysicalNetwork(signals: List<PhysicalNetworkSignals>): Int {
+    fun indexOfFirstNonVpn(predicate: (PhysicalNetworkSignals) -> Boolean): Int =
+        signals.indexOfFirst { !it.isVpn && predicate(it) }
+    indexOfFirstNonVpn { it.transport == PhysicalNetworkSignals.Transport.Wifi }
+        .takeIf { it >= 0 }?.let { return it }
+    indexOfFirstNonVpn {
+        it.transport == PhysicalNetworkSignals.Transport.Cellular && it.hasInternet
+    }.takeIf { it >= 0 }?.let { return it }
+    indexOfFirstNonVpn { it.transport == PhysicalNetworkSignals.Transport.Cellular }
+        .takeIf { it >= 0 }?.let { return it }
+    return indexOfFirstNonVpn { it.isActive }
 }

@@ -95,6 +95,54 @@ class VpnRestorePlannerTest {
     }
 
     @Test
+    fun `offline device defers restore instead of starting a doomed sweep`() {
+        val decision = VpnRestorePlanner.decision(
+            nowEpochMs = 10_000L,
+            desiredConnected = true,
+            pauseUntilEpochMs = 0L,
+            tunnelActive = false,
+            nextRestoreAtEpochMs = 0L,
+            sessionWasConnected = true,
+            hasStartConfig = true,
+            physicalNetworkPresent = false,
+        )
+
+        assertEquals(VpnRestorePlanner.Decision.SkipOffline, decision)
+    }
+
+    @Test
+    fun `present physical network still restores`() {
+        val decision = VpnRestorePlanner.decision(
+            nowEpochMs = 10_000L,
+            desiredConnected = true,
+            pauseUntilEpochMs = 0L,
+            tunnelActive = false,
+            nextRestoreAtEpochMs = 0L,
+            sessionWasConnected = true,
+            hasStartConfig = true,
+            physicalNetworkPresent = true,
+        )
+
+        assertEquals(VpnRestorePlanner.Decision.Start, decision)
+    }
+
+    @Test
+    fun `explicit user off wins over the offline check`() {
+        val decision = VpnRestorePlanner.decision(
+            nowEpochMs = 10_000L,
+            desiredConnected = false,
+            pauseUntilEpochMs = 0L,
+            tunnelActive = false,
+            nextRestoreAtEpochMs = 0L,
+            sessionWasConnected = true,
+            hasStartConfig = true,
+            physicalNetworkPresent = false,
+        )
+
+        assertEquals(VpnRestorePlanner.Decision.SkipDesiredOff, decision)
+    }
+
+    @Test
     fun `first attempt that never connected is not restored silently`() {
         val decision = VpnRestorePlanner.decision(
             nowEpochMs = 10_000L,

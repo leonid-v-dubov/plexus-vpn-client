@@ -200,16 +200,30 @@ class PlexusVpnService : VpnService() {
     private val wedgedConnectGenerationsLock = Any()
     private val wedgedConnectGenerations = mutableSetOf<Long>()
     @Volatile private var connectImplementationWedged = false
+    /** Connectivity-callback pulses for connect runs parked while the device
+     * is fully offline. Conflated on purpose: waiters always re-read the live
+     * offline predicate after waking. */
+    private val networkAvailableSignal = Channel<Unit>(Channel.CONFLATED)
     private val networkTransitionCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) = scheduleNetworkShapeEvaluation()
-
-        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) =
+        override fun onAvailable(network: Network) {
+            networkAvailableSignal.trySend(Unit)
             scheduleNetworkShapeEvaluation()
+        }
 
-        override fun onLinkPropertiesChanged(network: Network, linkProperties: android.net.LinkProperties) =
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            networkAvailableSignal.trySend(Unit)
             scheduleNetworkShapeEvaluation()
+        }
 
-        override fun onLost(network: Network) = scheduleNetworkShapeEvaluation()
+        override fun onLinkPropertiesChanged(network: Network, linkProperties: android.net.LinkProperties) {
+            networkAvailableSignal.trySend(Unit)
+            scheduleNetworkShapeEvaluation()
+        }
+
+        override fun onLost(network: Network) {
+            networkAvailableSignal.trySend(Unit)
+            scheduleNetworkShapeEvaluation()
+        }
     }
     private val debugLogging: Boolean by lazy {
         (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
@@ -387,6 +401,23 @@ class PlexusVpnService : VpnService() {
         val preferred = request.endpoints.firstOrNull { it.id == request.preferredEndpointId }
             ?: request.endpoints.firstOrNull()
         endpointId = preferred?.id
+        if (networkIdentityProvider.isOffline()) {
+            // A completely offline device can only produce local ENETUNREACH
+            // noise: fail fast and honestly instead of sweeping the whole
+            // inventory. The reliability layer re-arms a network-gated restore
+            // exactly like any other connect failure, so the tunnel still
+            // comes up the moment a physical network appears.
+            DiagnosticLog(applicationContext).basic("connect.offline.skip")
+            finishConnectFailure(
+                ConnectRunResult.Failure(
+                    failureClass = ConnectFailureClass.NetworkUnreachable,
+                    endpoint = preferred,
+                    attempts = 0,
+                ),
+                startGeneration,
+            )
+            return
+        }
         stateMachine.selecting(
             preferred?.id ?: "unknown",
             preferred?.let(::localizedEndpointTitle),
@@ -426,6 +457,20 @@ class PlexusVpnService : VpnService() {
                 ConnectRunResult.NoEndpoints -> finishNoEndpoints(startGeneration)
             }
         }
+    }
+
+    /** Suspends an automatic connect while no physical network exists. A fully
+     *  offline sweep can only produce local ENETUNREACH noise, so monitor-driven
+     *  connects park on connectivity callbacks — plus a slow safety poll in case
+     *  callback registration itself failed — instead of burning radio. Returns
+     *  false when this connect generation was superseded while parked. */
+    private suspend fun awaitPhysicalNetwork(expectedGeneration: Int): Boolean {
+        if (!networkIdentityProvider.isOffline()) return expectedGeneration == generation
+        DiagnosticLog(applicationContext).basic("connect.offline.wait")
+        while (expectedGeneration == generation && networkIdentityProvider.isOffline()) {
+            withTimeoutOrNull(OfflineWaitPollMs) { networkAvailableSignal.receive() }
+        }
+        return expectedGeneration == generation
     }
 
     private suspend fun runConnect(
@@ -924,6 +969,11 @@ class PlexusVpnService : VpnService() {
                 detail,
             )
             publishState()
+            // The offline guard lives here and not only on the monitor tick:
+            // the network can still drop between the tick's own check and this
+            // reconnect, and the sweep must wait rather than harvest local
+            // ENETUNREACH noise.
+            if (!awaitPhysicalNetwork(startGeneration)) return false
             val reconnectResult = runConnect(
                 activeMonitorRequest,
                 startGeneration,
@@ -1062,6 +1112,12 @@ class PlexusVpnService : VpnService() {
             val boundaryMs = nightSaverController.millisUntilScheduleBoundary()
             delay(if (boundaryMs == null) intervalMs else minOf(intervalMs, boundaryMs))
             if (startGeneration != generation) return
+            // A completely offline device cannot verify or reconnect: parking
+            // the tick instead of letting it fail keeps offline ENETUNREACH
+            // noise out of endpoint health and the availability matrix. The
+            // connectivity callback wakes the wait the moment a physical
+            // network exists again.
+            if (!awaitPhysicalNetwork(startGeneration)) return
             // The system lockdown/always-on flags can flip in either direction
             // while the tunnel stays up (the user toggles them in the system
             // settings), and establish() only samples them once per interface.
@@ -2720,6 +2776,9 @@ class PlexusVpnService : VpnService() {
         private const val MonitorAvailabilityFlushIntervalMs = 20 * 60 * 1000L
         private const val MonitorIntervalMs = 15_000L
         private const val NetworkShapeEvaluationDebounceMs = 3_000L
+        /** Safety re-poll while a connect is parked offline; the connectivity
+         *  callback is the real wakeup, this only covers registration failure. */
+        private const val OfflineWaitPollMs = 60_000L
         private const val ConnectProgressStallTimeoutMs = 35_000L
         private const val ConnectStallWatchdogGraceMs = 5_000L
         private const val ProbeHardBudgetGraceMs = 1_000L
