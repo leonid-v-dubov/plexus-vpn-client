@@ -85,12 +85,8 @@ object XrayConfigCompiler {
             put("protocol", "socks")
             put("tag", "proxy")
             put("settings", buildJsonObject {
-                putJsonArray("servers") {
-                    add(buildJsonObject {
-                        put("address", "127.0.0.1")
-                        put("port", socksPort)
-                    })
-                }
+                put("address", "127.0.0.1")
+                put("port", socksPort)
             })
         }
         val suppressDirects = suppressBypass && splitTunnelMode == SplitTunnelMode.Exclude
@@ -518,21 +514,12 @@ object XrayConfigCompiler {
         put("protocol", "vless")
         put("tag", "proxy")
         put("settings", buildJsonObject {
-            putJsonArray("vnext") {
-                add(buildJsonObject {
-                    put("address", endpoint.server)
-                    put("port", endpoint.port)
-                    putJsonArray("users") {
-                        add(buildJsonObject {
-                            put("id", endpoint.uuid)
-                            put("encryption", "none")
-                            if (includeFlow && !endpoint.flow.isNullOrBlank()) {
-                                put("flow", endpoint.flow)
-                                put("security", "auto")
-                            }
-                        })
-                    }
-                })
+            put("address", endpoint.server)
+            put("port", endpoint.port)
+            put("id", endpoint.uuid)
+            put("encryption", "none")
+            if (includeFlow && !endpoint.flow.isNullOrBlank()) {
+                put("flow", endpoint.flow)
             }
         })
         put("streamSettings", buildJsonObject(streamSettings))

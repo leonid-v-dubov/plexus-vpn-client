@@ -59,12 +59,12 @@ class XrayConfigCompilerTest {
         val root = Json.parseToJsonElement(XrayConfigCompiler.clientConfig(endpoint)).jsonObject
         val proxy = root.getValue("outbounds").jsonArray.first().jsonObject
         assertEquals("vless", proxy.getValue("protocol").jsonPrimitive.content)
-        val vnext = proxy.getValue("settings").jsonObject.getValue("vnext").jsonArray.first().jsonObject
-        assertEquals("vpn.example", vnext.getValue("address").jsonPrimitive.content)
-        assertEquals("8443", vnext.getValue("port").jsonPrimitive.content)
-        val user = vnext.getValue("users").jsonArray.first().jsonObject
-        assertEquals("11111111-2222-3333-4444-555555555555", user.getValue("id").jsonPrimitive.content)
-        assertEquals("xtls-rprx-vision", user.getValue("flow").jsonPrimitive.content)
+        val settings = proxy.getValue("settings").jsonObject
+        assertFalse(settings.containsKey("vnext"), "legacy nested outbound format is removed upstream")
+        assertEquals("vpn.example", settings.getValue("address").jsonPrimitive.content)
+        assertEquals("8443", settings.getValue("port").jsonPrimitive.content)
+        assertEquals("11111111-2222-3333-4444-555555555555", settings.getValue("id").jsonPrimitive.content)
+        assertEquals("xtls-rprx-vision", settings.getValue("flow").jsonPrimitive.content)
         val reality = proxy.getValue("streamSettings").jsonObject.getValue("realitySettings").jsonObject
         assertEquals("mirror.example", reality.getValue("serverName").jsonPrimitive.content)
         assertEquals("public-key", reality.getValue("publicKey").jsonPrimitive.content)
@@ -90,10 +90,9 @@ class XrayConfigCompilerTest {
 
         val root = Json.parseToJsonElement(XrayConfigCompiler.clientConfig(endpoint)).jsonObject
         val proxy = root.getValue("outbounds").jsonArray.first().jsonObject
-        val user = proxy.getValue("settings").jsonObject
-            .getValue("vnext").jsonArray.first().jsonObject
-            .getValue("users").jsonArray.first().jsonObject
-        assertFalse(user.containsKey("flow"))
+        val settings = proxy.getValue("settings").jsonObject
+        assertFalse(settings.containsKey("vnext"), "legacy nested outbound format is removed upstream")
+        assertFalse(settings.containsKey("flow"))
         val stream = proxy.getValue("streamSettings").jsonObject
         assertEquals("xhttp", stream.getValue("network").jsonPrimitive.content)
         val xhttp = stream.getValue("xhttpSettings").jsonObject
@@ -122,10 +121,9 @@ class XrayConfigCompilerTest {
 
         val root = Json.parseToJsonElement(XrayConfigCompiler.clientConfig(endpoint)).jsonObject
         val proxy = root.getValue("outbounds").jsonArray.first().jsonObject
-        val user = proxy.getValue("settings").jsonObject
-            .getValue("vnext").jsonArray.first().jsonObject
-            .getValue("users").jsonArray.first().jsonObject
-        assertFalse(user.containsKey("flow"), "xtls-rprx-vision does not apply to xhttp")
+        val settings = proxy.getValue("settings").jsonObject
+        assertFalse(settings.containsKey("vnext"), "legacy nested outbound format is removed upstream")
+        assertFalse(settings.containsKey("flow"), "xtls-rprx-vision does not apply to xhttp")
         assertFalse(proxy.containsKey("mux"), "xhttp must not enable mux.cool")
         val stream = proxy.getValue("streamSettings").jsonObject
         assertEquals("xhttp", stream.getValue("network").jsonPrimitive.content)
@@ -328,9 +326,10 @@ class XrayConfigCompilerTest {
         val proxy = outbounds[0].jsonObject
         assertEquals("socks", proxy.getValue("protocol").jsonPrimitive.content)
         assertEquals("proxy", proxy.getValue("tag").jsonPrimitive.content)
-        val server = proxy.getValue("settings").jsonObject.getValue("servers").jsonArray.single().jsonObject
-        assertEquals("127.0.0.1", server.getValue("address").jsonPrimitive.content)
-        assertEquals("47818", server.getValue("port").jsonPrimitive.content)
+        val socksSettings = proxy.getValue("settings").jsonObject
+        assertFalse(socksSettings.containsKey("servers"), "legacy nested outbound format is removed upstream")
+        assertEquals("127.0.0.1", socksSettings.getValue("address").jsonPrimitive.content)
+        assertEquals("47818", socksSettings.getValue("port").jsonPrimitive.content)
         assertEquals("freedom", outbounds[2].jsonObject.getValue("protocol").jsonPrimitive.content)
         val rules = root.getValue("routing").jsonObject.getValue("rules").jsonArray
         assertEquals("direct", rules[0].jsonObject.getValue("outboundTag").jsonPrimitive.content)
