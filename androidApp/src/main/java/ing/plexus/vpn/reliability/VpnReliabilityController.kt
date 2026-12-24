@@ -26,7 +26,7 @@ object VpnReliabilityController {
         settingsStore.setVpnDesiredConnected(true)
         resetRetryState(context)
         VpnReliabilityScheduler.cancelRestore(context)
-        syncWatchdog(context)
+        syncReliabilitySchedulers(context)
     }
 
     fun markUserDisconnected(context: Context) {
@@ -41,7 +41,7 @@ object VpnReliabilityController {
         ing.plexus.vpn.vkturn.VkturnConsentNotifier(context).cancel()
         resetRetryState(context)
         VpnReliabilityScheduler.cancelRestore(context)
-        VpnReliabilityScheduler.cancelWatchdog(context)
+        syncReliabilitySchedulers(context)
     }
 
     /** Pause is not a pass-through tunnel: the VPN interface is genuinely down,
@@ -56,7 +56,7 @@ object VpnReliabilityController {
         VpnRestorationTracker.discardEpisode(context)
         resetRetryState(context)
         VpnReliabilityScheduler.scheduleRestore(context, pauseUntilEpochMs - now)
-        syncWatchdog(context)
+        syncReliabilitySchedulers(context)
         DiagnosticLog(context).basic(
             "reliability.pause",
             "durationSec" to (pauseUntilEpochMs - now) / 1000L,
@@ -76,7 +76,7 @@ object VpnReliabilityController {
         }
         resetRetryState(context)
         VpnReliabilityScheduler.cancelRestore(context)
-        syncWatchdog(context)
+        syncReliabilitySchedulers(context)
     }
 
     fun markConnectFailure(context: Context) {
@@ -101,17 +101,21 @@ object VpnReliabilityController {
         VpnReliabilityScheduler.scheduleRestore(context, delayMs)
     }
 
-    /** Keeps the periodic local checker aligned with durable intent. Explicit-off
+    /** Keeps the periodic local checkers aligned with durable intent. Explicit-off
      * state must not burn even batched job wakeups; connected/paused state keeps
-     * one as a fallback because OEM process death cannot run app code by itself. */
-    fun syncWatchdog(context: Context) {
+     * them as a fallback because OEM process death cannot run app code by itself.
+     * The JobScheduler watchdog is the cross-OEM floor; the deadman exact alarm
+     * is the deep-idle path that survives both job deferral and process death. */
+    fun syncReliabilitySchedulers(context: Context) {
         val settingsStore = VpnSettingsStore(context)
         val needed = (settingsStore.vpnDesiredConnected() && settingsStore.vpnSessionWasConnected()) ||
             settingsStore.vpnPauseUntil() > System.currentTimeMillis()
         if (needed) {
             VpnReliabilityScheduler.ensureWatchdog(context)
+            VpnReliabilityScheduler.ensureDeadman(context)
         } else {
             VpnReliabilityScheduler.cancelWatchdog(context)
+            VpnReliabilityScheduler.cancelDeadman(context)
         }
     }
 
@@ -124,7 +128,7 @@ object VpnReliabilityController {
         val now = System.currentTimeMillis()
         val pauseUntil = settingsStore.vpnPauseUntil()
         if (pauseUntil in 1..now) settingsStore.setVpnPauseUntil(null)
-        syncWatchdog(context)
+        syncReliabilitySchedulers(context)
         val preliminary = VpnRestorePlanner.preConfigDecision(
             nowEpochMs = now,
             desiredConnected = settingsStore.vpnDesiredConnected(),

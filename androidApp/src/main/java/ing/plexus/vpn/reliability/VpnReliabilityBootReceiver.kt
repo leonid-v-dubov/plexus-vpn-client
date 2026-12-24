@@ -9,7 +9,7 @@ class VpnReliabilityBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         VpnProcessDeathRecorder.recordNewDeaths(context)
-        VpnReliabilityController.syncWatchdog(context)
+        VpnReliabilityController.syncReliabilitySchedulers(context)
         if (VpnSettingsStore(context).vpnDesiredConnected()) {
             VpnReliabilityScheduler.scheduleRestore(context, BootRestoreDelayMs)
         }

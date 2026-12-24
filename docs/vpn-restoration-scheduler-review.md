@@ -182,3 +182,54 @@ plus faster maintenance-window behavior; with always-on the target is
 seconds-to-minutes inside idle. A result outside those expectations is a new
 incident class and belongs in a follow-up issue with the histogram evidence
 attached.
+
+## Addendum 2026-12-24 — enrolled-device starvation measured, deadman alarm added
+
+The anticipated "new incident class" materialized on the owner's Motorola
+Edge 60 Neo running 0.3.40 (vc44) **with always-on VPN enrolled**, battery
+exemption granted and doze whitelist active. The in-app diagnostic export
+(`reliability.processdeath` / `reliability.restoration.completed`) shows five
+process deaths on 2026-12-24; four restored in 1–4 minutes via watchdog or
+activity start, but the 04:06:08Z death produced **zero watchdog evaluations
+for 93 minutes** — the periodic job was deferred wholesale — and restored only
+when the watchdog finally fired at 05:39:21Z as the device left idle
+(`durationMs=5841481`, `bucket=gte30m`). The platform-side always-on restart
+did not produce a faster path either: no service start appears in the journal
+inside the gap, meaning the OEM defers even system-initiated process creation
+for this UID inside its aggressive idle. This matches the seedvault#778-class
+caveat above: on this build, always-on enrollment alone does not bound the
+outage.
+
+One narrowly-scoped mechanism was added on top of the unchanged JobScheduler
+floor: a **deadman exact alarm** (`VpnDeadmanAlarmReceiver` +
+`VpnReliabilityScheduler.ensureDeadman`). While durable intent says a tunnel
+should exist, a single `setExactAndAllowWhileIdle` alarm is kept pending
+~15 minutes out; every reliability evaluation re-arms it, and the
+`AlarmManager`-owned pending intent survives process death, so the next tick
+wakes the app inside deep idle and runs the same `evaluate()` path as the
+watchdog. Explicit disconnect cancels it together with the watchdog.
+
+Why this does not contradict the exact-alarm rejection above:
+
+- It is one alarm per ~15 minutes — the same order as the watchdog job — not
+  the "repeating alarm every few minutes" drain pattern the rejection
+  described. Each fire is a few milliseconds of local state checks when the
+  tunnel is healthy.
+- It requests **no new consent surface**: `canScheduleExactAlarms()` is
+  already satisfied through the battery-optimization exemption the app asks
+  for (Android 14+ counts the power-save exemption list). The
+  `SCHEDULE_EXACT_ALARM` manifest entry exists only in the `full` flavor so
+  Android 12/13 installs get the permission pre-granted as a bonus path; on
+  Android 14+ it stays denied-by-default and the feature simply rides the
+  exemption. The `play` flavor declares nothing and the code path is inert
+  wherever `canScheduleExactAlarms()` is false.
+- Failure mode is the status quo: if the OEM defers exact alarms too, the
+  deadman joins the watchdog in the starved pool and nothing regresses.
+
+Expected effect on the incident class above: deep-idle process death moves
+from unbounded (bounded only by idle exit — measured 93 minutes) to roughly
+one deadman interval plus connect time (~15–20 minutes worst case), pending
+on-device confirmation via the kill-in-idle acceptance test. The test
+procedure is unchanged; run it with the phone stationary in forced deep idle
+and read `reliability.restoration.completed` for the new `deadman-alarm`
+source in skip/restore lines.
