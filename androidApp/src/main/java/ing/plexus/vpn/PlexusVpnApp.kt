@@ -13,6 +13,6 @@ class PlexusVpnApp : Application() {
         // own side, so only this line proves the process really ran.
         DiagnosticLog(this).basic("application.create")
         VpnProcessDeathRecorder.recordNewDeaths(this)
-        VpnReliabilityController.syncWatchdog(this)
+        VpnReliabilityController.syncReliabilitySchedulers(this)
     }
 }

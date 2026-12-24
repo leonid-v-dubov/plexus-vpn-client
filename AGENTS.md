@@ -555,6 +555,13 @@ do not erode those boundaries inside this repository.
   user intent. `PlexusVpnService` is sticky for stock-Android process restart,
   `TunnelStartRestorer` rebuilds the memory-only start handoff from the encrypted
   subscription, and JobScheduler plus `BOOT_COMPLETED` are the cross-OEM fallback.
+  A chained `setExactAndAllowWhileIdle` deadman alarm
+  (`VpnDeadmanAlarmReceiver`, ~15 min, armed only while durable intent needs a
+  tunnel) is the deep-idle path: it survives process death and fires where
+  JobScheduler starves on aggressive OEM builds; it self-disables wherever
+  `canScheduleExactAlarms()` is false, which the battery-optimization exemption
+  already satisfies on Android 14+ - see the 2026-12-24 addendum in
+  `docs/vpn-restoration-scheduler-review.md`.
   Restore jobs perform no keepalive polling themselves; they only evaluate local
   durable intent and start the foreground service, with exponential backoff after
   restore-connect failures. Process-death forensics use `ApplicationExitInfo` on

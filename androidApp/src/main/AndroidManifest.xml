@@ -51,6 +51,10 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".reliability.VpnDeadmanAlarmReceiver"
+            android:exported="false" />
+
         <service
             android:name=".vpn.PlexusVpnService"
             android:enabled="true"
