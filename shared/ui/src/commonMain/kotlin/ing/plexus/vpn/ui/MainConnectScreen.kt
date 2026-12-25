@@ -617,31 +617,31 @@ fun MainConnectScreen(
                 )
             }
         }
-    }
-        // Refresh failures surface as a floating popup layered over the
-        // content rather than inline text: an inline notice shifts the whole
-        // fixed layout every time it appears or clears.
-        if (!refreshNotice.isNullOrBlank()) {
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .safeDrawingPadding()
-                    .padding(horizontal = 20.dp, vertical = 16.dp)
-                    .fillMaxWidth(),
-                shape = RoundedCornerShape(PlexusRadius.Control),
-                color = colors.surfaceRaised,
-                border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.6f)),
-                shadowElevation = 8.dp,
-            ) {
-                Text(
-                    text = refreshNotice,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    color = colors.warning,
-                    fontSize = PlexusTypography.Caption.fontSize,
-                    lineHeight = PlexusTypography.Caption.lineHeight,
-                )
+            // Refresh failures surface as a floating popup layered over the
+            // content rather than inline text: an inline notice shifts the whole
+            // fixed layout every time it appears or clears.
+            if (!refreshNotice.isNullOrBlank()) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .safeDrawingPadding()
+                        .padding(horizontal = 20.dp, vertical = 16.dp)
+                        .fillMaxWidth(),
+                    shape = RoundedCornerShape(PlexusRadius.Control),
+                    color = colors.surfaceRaised,
+                    border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.6f)),
+                    shadowElevation = 8.dp,
+                ) {
+                    Text(
+                        text = refreshNotice,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        color = colors.warning,
+                        fontSize = PlexusTypography.Caption.fontSize,
+                        lineHeight = PlexusTypography.Caption.lineHeight,
+                    )
+                }
             }
-        }
+    }
     if (endpointPickerVisible) {
         EndpointPickerDialog(
             title = strings.endpointsTitle,
