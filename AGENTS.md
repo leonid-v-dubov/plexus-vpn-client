@@ -267,6 +267,16 @@ do not erode those boundaries inside this repository.
   after independent sibling relays and only while that insertion cannot push
   the reserve outside the total attempt budget; connect-level failure still
   never retries the same dead host:port through another decoy.
+- The Cloudflare-fronted xhttp reserve is geo-filtered before scoring: Russian
+  censorship blocks the Cloudflare edge itself at connect level (availability
+  telemetry shows ConnectTimeout even from home ISPs, zero successes fleet-wide),
+  so on Russian - and unknown-country, since an unreported country is most
+  likely a Russian network hiding it - networks the family leaves the candidate
+  universe entirely and vkturn is the only reserve tier there. On known foreign
+  networks the same path verifies healthy and stays the last reserve. The
+  filter keys on exactly the CF family (the `XhttpFallback` route class or any
+  xhttp shape without reality camouflage): xhttp-reality direct/relay routes
+  and amnezia-vkturn candidates are never geo-filtered.
 - Connect retries are breadth-first across physical candidates: every candidate
   gets its first attempt before a retryable connect-level failure earns that
   endpoint's later second attempt. This keeps sibling-relay failover operational

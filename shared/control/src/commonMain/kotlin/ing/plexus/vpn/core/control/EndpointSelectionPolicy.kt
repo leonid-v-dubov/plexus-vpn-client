@@ -194,6 +194,7 @@ object EndpointSelectionPolicy {
         val scored = selectionEndpoints
             .filter { it.protocol != TransportProtocol.Unsupported }
             .filter { ipv6Available != false || it.routeId != DIRECT_IPV6_ROUTE_ID }
+            .filter { cfFrontedXhttpReachableFrom(it, network.country) }
             .map { endpoint ->
                 val assessment = assess(healthById[endpoint.id], config)
                 val reasons = mutableListOf<String>()
@@ -544,6 +545,27 @@ object EndpointSelectionPolicy {
             DIRECT_IPV6_ROUTE_ID -> if (ipv6Available == true && ruNetwork) 116 else 110
             else -> 110
         } - xhttpRealityPenalty(endpoint)
+    }
+
+    /** The Cloudflare-fronted xhttp reserve is physically dead inside Russia:
+     * RU censorship blocks the Cloudflare edge itself at connect level
+     * (availability telemetry shows ConnectTimeout even from home ISPs, zero
+     * successes across the fleet), so electing it there only taxes every
+     * cascade with dead timeouts. Russian networks — and unknown-country
+     * networks, which are most likely Russian networks hiding the country —
+     * drop the family from candidacy entirely; elsewhere it stays the last
+     * reserve because the same path verifies healthy from non-Russian
+     * networks. The family is exactly the xhttp shape without reality
+     * camouflage: xhttp-reality siblings ride the direct/relay classes and
+     * are never filtered here. */
+    private fun cfFrontedXhttpReachableFrom(endpoint: Endpoint, networkCountry: String?): Boolean {
+        val cfFronted = endpoint.routeClass == EndpointRouteClass.XhttpFallback ||
+            (
+                endpoint.protocol == TransportProtocol.VlessXhttp &&
+                    !endpoint.security.equals("reality", ignoreCase = true)
+                )
+        if (!cfFronted) return true
+        return networkCountry != null && networkCountry != "ru"
     }
 
     /** xhttp-reality is an additive escape transport, not the fresh-network

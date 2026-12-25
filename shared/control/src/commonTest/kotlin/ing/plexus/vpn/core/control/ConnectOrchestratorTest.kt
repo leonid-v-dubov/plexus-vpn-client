@@ -79,7 +79,7 @@ class ConnectOrchestratorTest {
         val direct = endpoint("direct", EndpointRouteClass.Direct, "Finland")
         val relayA = endpoint("relay-a", EndpointRouteClass.MskRelay, "relay-a", server = "relay-a.example")
         val relayB = endpoint("relay-b", EndpointRouteClass.MskRelay, "relay-b", server = "relay-b.example")
-        val reserve = endpoint("xhttp", EndpointRouteClass.XhttpFallback, "reserve", server = "cdn.example")
+        val reserve = endpoint("awg", EndpointRouteClass.Unknown, "reserve", server = "awg.example", protocol = TransportProtocol.AmneziaWg)
         val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
         val operations = FakeTunnelOperations(
             preflightFailures = mutableMapOf(
@@ -103,7 +103,7 @@ class ConnectOrchestratorTest {
         assertEquals(relayA.id, success.endpoint.id)
         assertEquals(
             listOf(
-                "preflight:direct", "preflight:relay-a", "preflight:relay-b", "preflight:xhttp",
+                "preflight:direct", "preflight:relay-a", "preflight:relay-b", "preflight:awg",
                 "preflight:direct", "preflight:relay-a",
             ),
             operations.calls.filter { it.startsWith("preflight:") },
@@ -198,14 +198,14 @@ class ConnectOrchestratorTest {
         val endpoints = listOf(
             endpoint("msk", EndpointRouteClass.MskRelay, "Moscow"),
             endpoint("direct", EndpointRouteClass.Direct, "Finland"),
-            endpoint("xhttp", EndpointRouteClass.XhttpFallback, "Alternate"),
+            endpoint("awg", EndpointRouteClass.Unknown, "Alternate", protocol = TransportProtocol.AmneziaWg),
         )
         val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
         val operations = FakeTunnelOperations(
             preflightFailures = mutableMapOf(
                 "msk" to mutableListOf(ConnectFailureClass.ConnectTimeout, ConnectFailureClass.ConnectTimeout),
                 "direct" to mutableListOf(ConnectFailureClass.ConnectTimeout, ConnectFailureClass.ConnectTimeout),
-                "xhttp" to mutableListOf(ConnectFailureClass.ConnectTimeout, ConnectFailureClass.ConnectTimeout),
+                "awg" to mutableListOf(ConnectFailureClass.ConnectTimeout, ConnectFailureClass.ConnectTimeout),
             ),
         )
 
@@ -229,14 +229,14 @@ class ConnectOrchestratorTest {
         val endpoints = listOf(
             endpoint("msk", EndpointRouteClass.MskRelay, "Moscow"),
             endpoint("direct", EndpointRouteClass.Direct, "Finland"),
-            endpoint("xhttp", EndpointRouteClass.XhttpFallback, "Alternate"),
+            endpoint("awg", EndpointRouteClass.Unknown, "Alternate", protocol = TransportProtocol.AmneziaWg),
         )
         val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
         val operations = FakeTunnelOperations(
             preflightFailures = mutableMapOf(
                 "msk" to mutableListOf(ConnectFailureClass.ConnectTimeout),
                 "direct" to mutableListOf(ConnectFailureClass.ConnectTimeout),
-                "xhttp" to mutableListOf(ConnectFailureClass.ConnectTimeout),
+                "awg" to mutableListOf(ConnectFailureClass.ConnectTimeout),
             ),
         )
         val events = mutableListOf<ConnectProgress>()
@@ -263,7 +263,7 @@ class ConnectOrchestratorTest {
     @Test
     fun pinnedRecoveryEndpointIsAttemptedBeforeScoredFallbacks() = runTest {
         val primary = endpoint("primary", EndpointRouteClass.Direct, "Finland")
-        val reserve = endpoint("reserve", EndpointRouteClass.XhttpFallback, "Finland")
+        val reserve = endpoint("reserve", EndpointRouteClass.Unknown, "Finland", protocol = TransportProtocol.AmneziaWg)
         val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
         val operations = FakeTunnelOperations()
 
@@ -284,7 +284,7 @@ class ConnectOrchestratorTest {
     @Test
     fun pinnedRecoveryEndpointDoesNotConsumeASecondImmediateAttempt() = runTest {
         val primary = endpoint("primary", EndpointRouteClass.Direct, "Finland")
-        val reserve = endpoint("reserve", EndpointRouteClass.XhttpFallback, "Finland")
+        val reserve = endpoint("reserve", EndpointRouteClass.Unknown, "Finland", protocol = TransportProtocol.AmneziaWg)
         val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
         val operations = FakeTunnelOperations(
             preflightFailures = mutableMapOf(
@@ -311,7 +311,7 @@ class ConnectOrchestratorTest {
     @Test
     fun pinnedEndpointIsNotRetriedAfterFallbacksAreExhausted() = runTest {
         val primary = endpoint("primary", EndpointRouteClass.Direct, "Finland")
-        val reserve = endpoint("reserve", EndpointRouteClass.XhttpFallback, "Finland")
+        val reserve = endpoint("reserve", EndpointRouteClass.Unknown, "Finland", protocol = TransportProtocol.AmneziaWg)
         val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
         val operations = FakeTunnelOperations(
             preflightFailures = mutableMapOf(
@@ -338,7 +338,7 @@ class ConnectOrchestratorTest {
     @Test
     fun pinnedRecoveryEndpointSurvivesTheScoredCandidateWindow() = runTest {
         val primary = endpoint("primary", EndpointRouteClass.Direct, "Finland")
-        val reserve = endpoint("reserve", EndpointRouteClass.XhttpFallback, "Finland")
+        val reserve = endpoint("reserve", EndpointRouteClass.Unknown, "Finland", protocol = TransportProtocol.AmneziaWg)
         val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
         repeat(4) {
             health.recordConnectFailure(primary.id, network, ConnectFailureClass.ConnectTimeout)
@@ -506,7 +506,7 @@ class ConnectOrchestratorTest {
         val relayAAlt = endpoint("relay-a-alt", EndpointRouteClass.MskRelay, "relay-ab", server = "relay-a.example")
         val relayB = endpoint("relay-b", EndpointRouteClass.MskRelay, "relay-b", server = "relay-b.example")
         val relayBAlt = endpoint("relay-b-alt", EndpointRouteClass.MskRelay, "relay-bb", server = "relay-b.example")
-        val reserve = endpoint("xhttp", EndpointRouteClass.XhttpFallback, "reserve", server = "cdn.example")
+        val reserve = endpoint("awg", EndpointRouteClass.Unknown, "reserve", server = "awg.example", protocol = TransportProtocol.AmneziaWg)
         val health = EndpointHealthRepository(MemoryHealthStore(), nowEpochSeconds = { 100 })
         val operations = FakeTunnelOperations(
             verifyFailures = mutableSetOf(directRu.id, direct.id, relayA.id, relayAAlt.id, relayB.id, relayBAlt.id),
@@ -527,7 +527,7 @@ class ConnectOrchestratorTest {
         assertEquals(
             listOf(
                 "preflight:direct-ru", "preflight:relay-a", "preflight:relay-b",
-                "preflight:direct", "preflight:relay-a-alt", "preflight:xhttp",
+                "preflight:direct", "preflight:relay-a-alt", "preflight:awg",
             ),
             operations.calls.filter { it.startsWith("preflight:") },
         )
@@ -787,7 +787,7 @@ class ConnectOrchestratorTest {
             plan = ConnectPlan(
                 endpoints = listOf(direct, relay, reserve),
                 preferredEndpointId = null,
-                networkKey = network,
+                networkKey = "wifi:test;cc=de",
             ),
             operations = operations,
             emit = {
