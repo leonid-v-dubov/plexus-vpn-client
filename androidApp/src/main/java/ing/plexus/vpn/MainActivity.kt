@@ -1332,7 +1332,7 @@ class MainActivity : ComponentActivity() {
                             null
                         },
                         onPauseClick = { showPauseDialog = true },
-                        onSelectEndpoint = ::selectEndpoint,
+                        onSelectEndpoint = { selectEndpoint(it, userInitiated = true) },
                         onOpenSubscriptionSettings = {
                             settingsPage = SettingsPage.Subscription
                             settingsRootPage = SettingsPage.Subscription
@@ -2251,7 +2251,11 @@ class MainActivity : ComponentActivity() {
             ?: plan.endpoints.firstOrNull()
     }
 
-    private fun selectEndpoint(endpointId: String, invalidateSpeedTest: Boolean = true) {
+    private fun selectEndpoint(
+        endpointId: String,
+        invalidateSpeedTest: Boolean = true,
+        userInitiated: Boolean = false,
+    ) {
         if (invalidateSpeedTest) cancelSpeedTestMeasurement()
         val current = subscription
         val resolvedEndpointId = if (endpointId == TransportFailoverPolicy.AutomaticFastestEuEndpointId && current != null) {
@@ -2273,7 +2277,19 @@ class MainActivity : ComponentActivity() {
             endpointUsageVersion++
         }
         errorMessage = null
-        if (restartTunnel) connectTunnel()
+        if (restartTunnel) {
+            connectTunnel()
+        } else if (userInitiated && !snapshot.phase.isTunnelActive()) {
+            // A deliberate tap on an endpoint is connect intent: in Error/Idle
+            // nothing restarts the tunnel by itself, so the tap must mirror the
+            // hero button's disclosure/consent flow instead of only storing the
+            // selection. Internal restore paths never pass userInitiated.
+            if (!vpnDisclosureAccepted()) {
+                showVpnDisclosure = true
+            } else {
+                beginVpnConsent()
+            }
+        }
     }
 
     private fun setThemeMode(mode: PlexusThemeMode) {
