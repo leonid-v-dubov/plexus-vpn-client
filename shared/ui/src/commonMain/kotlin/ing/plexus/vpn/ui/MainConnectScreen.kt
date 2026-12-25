@@ -596,7 +596,7 @@ fun MainConnectScreen(
                     }
                 }
             }
-            Spacer(modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.height(18.dp))
 
             if (trafficMini != null) {
                 val mini = trafficMini
@@ -632,6 +632,7 @@ fun MainConnectScreen(
                     },
                 )
             }
+            Spacer(modifier = Modifier.weight(1f))
             if (!errorMessage.isNullOrBlank()) {
                 Surface(
                     modifier = Modifier

@@ -591,9 +591,17 @@ fun TrafficMiniCard(
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 quotaText?.let { quota ->
+                    val quotaFraction = (quotaProgress ?: 0f).coerceIn(0f, 1f)
+                    val quotaColor = if (quotaProgress == null) {
+                        colors.textPrimary
+                    } else if (quotaFraction < 0.5f) {
+                        lerp(colors.success, colors.warning, quotaFraction / 0.5f)
+                    } else {
+                        lerp(colors.warning, colors.error, (quotaFraction - 0.5f) / 0.5f)
+                    }
                     Text(
                         text = quota,
-                        color = colors.textPrimary,
+                        color = quotaColor,
                         fontSize = PlexusTypography.Caption.fontSize,
                         lineHeight = PlexusTypography.Caption.lineHeight,
                         fontWeight = FontWeight.SemiBold,
