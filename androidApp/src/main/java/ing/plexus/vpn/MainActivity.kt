@@ -219,6 +219,7 @@ class MainActivity : ComponentActivity() {
     private val trafficStatsStore by lazy { TrafficStatsStore.getInstance(applicationContext) }
     private var entrySplashVisible by mutableStateOf(false)
     private var settingsPage by mutableStateOf(SettingsPage.Home)
+    private var settingsRootPage by mutableStateOf(SettingsPage.Home)
     private var settingsState by mutableStateOf(VpnSettingsUiState())
     private var batteryOptimizationExempt by mutableStateOf<Boolean?>(null)
     private var alwaysOnHintVisible by mutableStateOf(false)
@@ -323,6 +324,9 @@ class MainActivity : ComponentActivity() {
         settingsVisible = savedInstanceState?.getBoolean(StateSettingsVisible, false) ?: false
         trafficStatsVisible = savedInstanceState?.getBoolean(StateTrafficStatsVisible, false) ?: false
         settingsPage = savedInstanceState?.getString(StateSettingsPage)
+            ?.let { runCatching { SettingsPage.valueOf(it) }.getOrNull() }
+            ?: SettingsPage.Home
+        settingsRootPage = savedInstanceState?.getString(StateSettingsRootPage)
             ?.let { runCatching { SettingsPage.valueOf(it) }.getOrNull() }
             ?: SettingsPage.Home
         subscriptionEditorVisible = savedInstanceState?.getBoolean(StateSubscriptionEditorVisible, false) ?: false
@@ -479,11 +483,15 @@ class MainActivity : ComponentActivity() {
             }
             BackHandler(enabled = settingsVisible || trafficStatsVisible) {
                 if (trafficStatsVisible) {
+                    // Traffic stats float above whatever opened them: settings
+                    // stay mounted underneath, so closing lands back in the
+                    // settings tree for settings-originated opens and on the
+                    // main screen for main-originated ones.
                     trafficStatsVisible = false
-                } else if (settingsPage == SettingsPage.Home) {
+                } else if (settingsPage == settingsRootPage) {
                     settingsVisible = false
                 } else {
-                    settingsPage = SettingsPage.Home
+                    settingsPage = settingsRootPage
                     subscriptionEditorVisible = false
                 }
             }
@@ -1187,8 +1195,19 @@ class MainActivity : ComponentActivity() {
                         onSignOut = ::signOutAndWipeLocalProfile,
                         page = settingsPage,
                         onPageChange = { page ->
-                            settingsPage = page
-                            if (page != SettingsPage.Subscription) subscriptionEditorVisible = false
+                            if (page == SettingsPage.Home && settingsRootPage != SettingsPage.Home &&
+                                settingsPage == settingsRootPage
+                            ) {
+                                // A shortcut-entered settings session (feature pill,
+                                // reliability banner) is rooted at its detail page:
+                                // backing out of the root leaves the settings instead
+                                // of teleporting the user into a home screen they
+                                // never entered through.
+                                settingsVisible = false
+                            } else {
+                                settingsPage = page
+                                if (page != SettingsPage.Subscription) subscriptionEditorVisible = false
+                            }
                         },
                         homeScrollState = settingsHomeScrollState,
                         versionText = "Plexus VPN " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")",
@@ -1230,6 +1249,7 @@ class MainActivity : ComponentActivity() {
                                 batteryOptimizationExempt = batteryOptimizationExempt,
                             )
                             settingsPage = targetPage
+                            settingsRootPage = targetPage
                             settingsVisible = true
                         },
                         sessionStats = sessionStats,
@@ -1269,6 +1289,7 @@ class MainActivity : ComponentActivity() {
                                 batteryOptimizationExempt = batteryOptimizationExempt,
                             )
                             settingsPage = SettingsPage.Reliability
+                            settingsRootPage = SettingsPage.Reliability
                             settingsVisible = true
                         },
                         alwaysOnHintVisible = alwaysOnHintVisible,
@@ -1281,6 +1302,7 @@ class MainActivity : ComponentActivity() {
                                 batteryOptimizationExempt = batteryOptimizationExempt,
                             )
                             settingsPage = SettingsPage.Reliability
+                            settingsRootPage = SettingsPage.Reliability
                             settingsVisible = true
                         },
                         onAlwaysOnHintDismiss = ::noteAlwaysOnHintInteraction,
@@ -1309,6 +1331,7 @@ class MainActivity : ComponentActivity() {
                         onSelectEndpoint = ::selectEndpoint,
                         onOpenSubscriptionSettings = {
                             settingsPage = SettingsPage.Subscription
+                            settingsRootPage = SettingsPage.Subscription
                             // The account-driven Get-configuration action is the primary
                             // path now — land on the choice view, not the URL editor.
                             subscriptionEditorVisible = false
@@ -1324,6 +1347,7 @@ class MainActivity : ComponentActivity() {
                                 batteryOptimizationExempt = batteryOptimizationExempt,
                             )
                             settingsPage = SettingsPage.Home
+                            settingsRootPage = SettingsPage.Home
                             settingsVisible = true
                         },
                     )
@@ -1636,6 +1660,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(StateSettingsVisible, settingsVisible)
+        outState.putString(StateSettingsRootPage, settingsRootPage.name)
         outState.putBoolean(StateTrafficStatsVisible, trafficStatsVisible)
         outState.putString(StateSettingsPage, settingsPage.name)
         outState.putBoolean(StateSubscriptionEditorVisible, subscriptionEditorVisible)
@@ -4016,7 +4041,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openTrafficStats() {
-        settingsVisible = false
         trafficStatsVisible = true
         refreshTrafficStats()
     }
@@ -4071,6 +4095,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val StateSettingsVisible = "settings_visible"
+        private const val StateSettingsRootPage = "settings_root_page"
         private const val StateTrafficStatsVisible = "traffic_stats_visible"
         private const val EndpointPingRefreshMs = 30_000L
         private const val TunnelFailureRefreshMinBackoffMs = 60_000L
