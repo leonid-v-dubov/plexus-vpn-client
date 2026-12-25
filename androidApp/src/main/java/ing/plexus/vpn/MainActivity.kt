@@ -244,6 +244,7 @@ class MainActivity : ComponentActivity() {
     private var networkCountryIso by mutableStateOf<String?>(null)
     private var speedTestStates by mutableStateOf<Map<String, SpeedTestRowState>>(emptyMap())
     private var speedTestSizeBytes by mutableStateOf(DefaultSpeedTestBytes)
+    private var endpointUsageVersion by mutableStateOf(0)
     private var pendingSpeedTestEndpointId: String? = null
     private var pendingSpeedTestObservedReconnect = false
     private var pendingSpeedTestRestore: SpeedTestRestore? = null
@@ -557,6 +558,19 @@ class MainActivity : ComponentActivity() {
                 } else {
                     selectionPlan?.preferredEndpointId
                 }
+            val quickSwitchEndpoints = endpointUsageVersion.let {
+                val counts = settingsStore.endpointUsageCounts()
+                val candidates = displayEndpoints.filter {
+                    it.protocol != TransportProtocol.Unsupported && it.id != uiSelectedEndpointId
+                }
+                val byUsage = candidates
+                    .filter { (counts[it.id] ?: 0) > 0 }
+                    .sortedByDescending { counts[it.id] ?: 0 }
+                val latencyFill = candidates
+                    .filter { candidate -> byUsage.none { it.id == candidate.id } }
+                    .sortedBy { it.latencyMs ?: Int.MAX_VALUE }
+                (byUsage + latencyFill).distinctBy { it.id }.take(2)
+            }
             val platformLocale = LocalLocale.current.platformLocale
             val usedBytes = currentSubscription?.quota?.usedBytes
             val totalBytes = currentSubscription?.quota?.totalBytes
@@ -621,6 +635,7 @@ class MainActivity : ComponentActivity() {
                 sessionUploadLabel = stringResource(R.string.session_upload_label),
                 endpointsTitle = stringResource(R.string.endpoints_title),
                 endpointFastestEu = stringResource(R.string.endpoint_fastest_eu),
+                endpointsFrequentlyUsed = stringResource(R.string.endpoints_frequently_used),
                 noEndpointsYet = stringResource(R.string.no_endpoints_yet),
                 importSubscription = stringResource(R.string.import_subscription),
                 subscriptionReady = stringResource(R.string.subscription_ready),
@@ -1189,6 +1204,7 @@ class MainActivity : ComponentActivity() {
                         snapshot = snapshot,
                         errorMessage = errorMessage,
                         endpoints = displayEndpoints,
+                        quickSwitchEndpoints = quickSwitchEndpoints,
                         selectedEndpointId = uiSelectedEndpointId,
                         automaticFastestEuSelected = automaticFastestEuSelected,
                         automaticFastestEuTargetId = automaticFastestEuTarget?.id,
@@ -1201,6 +1217,21 @@ class MainActivity : ComponentActivity() {
                         refreshNotice = refreshReason?.let { String.format(refreshFailedTemplate, it) },
                         connectGlyph = connectGlyph,
                         activeFeatureText = activeFeatureText,
+                        onActiveFeatureClick = {
+                            val targetPage = if (settingsState.splitTunnelEnabled) {
+                                SettingsPage.SplitTunneling
+                            } else {
+                                SettingsPage.Reliability
+                            }
+                            settingsState = settingsState.copy(
+                                tunnelActive = snapshot.phase.isTunnelActive(),
+                                hardLockdownEnabled = currentHardLockdownState(),
+                                alwaysOnEnabled = currentAlwaysOnState(),
+                                batteryOptimizationExempt = batteryOptimizationExempt,
+                            )
+                            settingsPage = targetPage
+                            settingsVisible = true
+                        },
                         sessionStats = sessionStats,
                         trafficAxisLabels = trafficNowSec.let { nowSec ->
                             listOf(-24L, -18L, -12L, -6L, 0L).map { offsetHours ->
@@ -2207,6 +2238,10 @@ class MainActivity : ComponentActivity() {
             snapshot.endpointId != resolvedEndpointId &&
             !sameLogicalExit(snapshot.endpointId, resolvedEndpointId)
         subscription = repository.selectEndpoint(endpointId)
+        if (endpointId != TransportFailoverPolicy.AutomaticFastestEuEndpointId) {
+            settingsStore.recordEndpointUse(endpointId)
+            endpointUsageVersion++
+        }
         errorMessage = null
         if (restartTunnel) connectTunnel()
     }

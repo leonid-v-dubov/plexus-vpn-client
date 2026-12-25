@@ -8,6 +8,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -47,6 +48,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -57,6 +59,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import ing.plexus.design.PlexusRadius
 import ing.plexus.design.PlexusSemanticColors
 import ing.plexus.design.PlexusTypography
@@ -71,6 +74,7 @@ fun MainConnectScreen(
     snapshot: ConnectionSnapshot,
     errorMessage: String?,
     endpoints: List<Endpoint>,
+    quickSwitchEndpoints: List<Endpoint> = emptyList(),
     selectedEndpointId: String?,
     automaticFastestEuSelected: Boolean,
     automaticFastestEuTargetId: String?,
@@ -84,6 +88,7 @@ fun MainConnectScreen(
     refreshNotice: String?,
     connectGlyph: Painter,
     activeFeatureText: String?,
+    onActiveFeatureClick: () -> Unit = {},
     sessionStats: SessionStatsUiState?,
     trafficMini: TrafficMiniUiState?,
     onTrafficClick: () -> Unit,
@@ -301,6 +306,7 @@ fun MainConnectScreen(
                         shape = RoundedCornerShape(PlexusRadius.Pill),
                         color = colors.surfaceRaised,
                         border = BorderStroke(1.dp, colors.accentBrand.copy(alpha = 0.55f)),
+                        onClick = onActiveFeatureClick,
                     ) {
                         Text(
                             text = activeFeatureText,
@@ -379,19 +385,25 @@ fun MainConnectScreen(
                         // choice, the full inventory lives in the picker dialog —
                         // a growing multi-exit list must never outgrow the screen.
                         val selectorEndpoint = selectedEndpoint
+                        val selectorShape = RoundedCornerShape(12.dp)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 6.dp)
-                                .height(1.dp)
-                                .background(colors.border.copy(alpha = 0.55f)),
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(PlexusRadius.Control))
+                                .clip(selectorShape)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            colors.accentBrand.copy(alpha = 0.12f),
+                                            Color.Transparent,
+                                        ),
+                                    ),
+                                )
+                                .border(1.dp, colors.accentBrand.copy(alpha = 0.35f), selectorShape)
                                 .clickable { endpointPickerVisible = true }
-                                .padding(vertical = 11.dp, horizontal = 2.dp),
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                        ) {
+                        Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
@@ -444,6 +456,32 @@ fun MainConnectScreen(
                                 contentDescription = strings.endpointsTitle,
                                 tint = colors.accentBrand,
                             )
+                        }
+                        }
+                        if (quickSwitchEndpoints.isNotEmpty()) {
+                            Text(
+                                text = strings.endpointsFrequentlyUsed.uppercase(),
+                                modifier = Modifier.padding(start = 2.dp, top = 8.dp, bottom = 5.dp),
+                                color = colors.textMuted,
+                                fontSize = 10.sp,
+                                letterSpacing = 0.6.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                quickSwitchEndpoints.forEach { endpoint ->
+                                    QuickEndpointButton(
+                                        endpoint = endpoint,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { onSelectEndpoint(endpoint.id) },
+                                    )
+                                }
+                                if (quickSwitchEndpoints.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
                         }
                     }
                     if (!refreshNotice.isNullOrBlank()) {
@@ -634,6 +672,50 @@ fun MainConnectScreen(
                 },
                 onDismiss = { speedTestTarget = null },
             )
+        }
+    }
+}
+
+@Composable
+private fun QuickEndpointButton(
+    endpoint: Endpoint,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val colors = plexusSemanticColors()
+    Surface(
+        modifier = modifier.clip(RoundedCornerShape(PlexusRadius.Control)),
+        shape = RoundedCornerShape(PlexusRadius.Control),
+        color = colors.surfaceRaised,
+        border = BorderStroke(1.dp, colors.border),
+        onClick = onClick,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            endpointCountryForTitle(endpoint.title)?.let { country ->
+                EndpointFlag(country = country)
+            }
+            Text(
+                text = endpoint.title,
+                modifier = Modifier.weight(1f),
+                color = colors.textPrimary,
+                fontSize = PlexusTypography.Caption.fontSize,
+                lineHeight = PlexusTypography.Caption.lineHeight,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            endpoint.latencyMs?.let { latency ->
+                Text(
+                    text = "$latency",
+                    color = if (latency >= 100) colors.warning else colors.accentBrand,
+                    fontSize = PlexusTypography.Caption.fontSize,
+                    lineHeight = PlexusTypography.Caption.lineHeight,
+                )
+            }
         }
     }
 }

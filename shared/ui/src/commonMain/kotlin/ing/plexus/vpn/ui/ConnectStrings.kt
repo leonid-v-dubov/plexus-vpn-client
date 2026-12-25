@@ -29,6 +29,7 @@ data class ConnectScreenStrings(
     val sessionUploadLabel: String,
     val endpointsTitle: String,
     val endpointFastestEu: String,
+    val endpointsFrequentlyUsed: String,
     val noEndpointsYet: String,
     val importSubscription: String,
     val subscriptionReady: String,

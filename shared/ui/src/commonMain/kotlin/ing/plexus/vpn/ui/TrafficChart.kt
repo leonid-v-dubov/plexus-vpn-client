@@ -511,7 +511,7 @@ fun TrafficMiniCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(76.dp)
+                        .height(60.dp)
                         .padding(top = 2.dp),
                 ) {
                     TrafficStackedBarChart(
