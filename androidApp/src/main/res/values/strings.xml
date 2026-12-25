@@ -294,6 +294,7 @@
     <string name="speed_test_size_less">Less data</string>
     <string name="speed_test_size_accurate">More accurate</string>
     <string name="speed_test_provider_label">Direct</string>
+    <string name="speed_test_failed">Failed</string>
     <string name="appearance_caption">Personalization</string>
     <string name="vpn_features_caption">Security</string>
     <string name="subscription_caption">Plan</string>

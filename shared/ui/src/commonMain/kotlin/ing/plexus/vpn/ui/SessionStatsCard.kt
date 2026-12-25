@@ -88,7 +88,7 @@ private fun SessionInlineStat(
     val colors = plexusSemanticColors()
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
-            text = label.uppercase(),
+            text = label,
             color = colors.textMuted,
             fontSize = PlexusTypography.Caption.fontSize,
             lineHeight = PlexusTypography.Caption.lineHeight,
@@ -162,7 +162,7 @@ private fun RowScope.SessionStatColumn(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
-            text = label.uppercase(),
+            text = label,
             color = colors.textMuted,
             fontSize = PlexusTypography.Caption.fontSize,
             lineHeight = PlexusTypography.Caption.lineHeight,

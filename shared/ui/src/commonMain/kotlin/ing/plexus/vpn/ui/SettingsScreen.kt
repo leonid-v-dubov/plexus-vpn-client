@@ -519,7 +519,7 @@ private fun HomeSection(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = title.uppercase(),
+                text = title,
                 modifier = Modifier.weight(1f),
                 color = colors.textMuted,
                 fontSize = PlexusTypography.Label.fontSize,
@@ -787,7 +787,7 @@ private fun SubscriptionCard(
                     color = colors.warning.copy(alpha = 0.12f),
                 ) {
                     Text(
-                        text = pill.uppercase(),
+                        text = pill,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         color = colors.warning,
                         fontSize = PlexusTypography.Caption.fontSize,

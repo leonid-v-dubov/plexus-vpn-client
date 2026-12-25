@@ -308,23 +308,76 @@ fun MainConnectScreen(
                     .fillMaxWidth(),
                 contentAlignment = Alignment.TopCenter,
             ) {
-                if (!activeFeatureText.isNullOrBlank()) {
+                // The active-feature pill and the background-work pill share
+                // this zone side by side — both are compact status+entry
+                // chips of the same visual rank, so they split the width
+                // evenly like the quick-switch row below does.
+                val hasFeaturePill = !activeFeatureText.isNullOrBlank()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (hasFeaturePill) {
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(PlexusRadius.Pill),
+                            color = colors.surfaceRaised,
+                            border = BorderStroke(1.dp, colors.accentBrand.copy(alpha = 0.55f)),
+                            onClick = onActiveFeatureClick,
+                        ) {
+                            Text(
+                                text = activeFeatureText.orEmpty(),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                color = colors.textMuted,
+                                fontSize = PlexusTypography.Caption.fontSize,
+                                lineHeight = PlexusTypography.Caption.lineHeight,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
+                        }
+                    }
                     Surface(
+                        modifier = if (hasFeaturePill) Modifier.weight(1f) else Modifier,
                         shape = RoundedCornerShape(PlexusRadius.Pill),
                         color = colors.surfaceRaised,
-                        border = BorderStroke(1.dp, colors.accentBrand.copy(alpha = 0.55f)),
-                        onClick = onActiveFeatureClick,
+                        border = BorderStroke(1.dp, colors.border),
+                        onClick = onReliabilityClick,
                     ) {
-                        Text(
-                            text = activeFeatureText,
+                        Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            color = colors.textMuted,
-                            fontSize = PlexusTypography.Caption.fontSize,
-                            lineHeight = PlexusTypography.Caption.lineHeight,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .background(
+                                        when (batteryOptimizationExempt) {
+                                            true -> colors.accentBrand
+                                            false -> colors.warning
+                                            null -> colors.textMuted
+                                        },
+                                        CircleShape,
+                                    ),
+                            )
+                            Text(
+                                text = when (batteryOptimizationExempt) {
+                                    true -> strings.reliabilityBannerOk
+                                    false -> strings.reliabilityBannerLimited
+                                    null -> strings.reliabilityTitle
+                                },
+                                modifier = Modifier.padding(start = 6.dp),
+                                color = colors.textMuted,
+                                fontSize = PlexusTypography.Caption.fontSize,
+                                lineHeight = PlexusTypography.Caption.lineHeight,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -508,11 +561,10 @@ fun MainConnectScreen(
                         }
                         if (quickSwitchEndpoints.isNotEmpty()) {
                             Text(
-                                text = strings.endpointsFrequentlyUsed.uppercase(),
+                                text = strings.endpointsFrequentlyUsed,
                                 modifier = Modifier.padding(start = 2.dp, top = 8.dp, bottom = 5.dp),
                                 color = colors.textMuted,
                                 fontSize = 10.sp,
-                                letterSpacing = 0.6.sp,
                                 fontWeight = FontWeight.Medium,
                             )
                             Row(
@@ -536,60 +588,6 @@ fun MainConnectScreen(
             }
             Spacer(modifier = Modifier.weight(1f))
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(PlexusRadius.Control))
-                        .clickable(onClick = onReliabilityClick),
-                    shape = RoundedCornerShape(PlexusRadius.Control),
-                    color = colors.surface,
-                    border = BorderStroke(1.dp, colors.border),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(9.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .background(
-                                    when (batteryOptimizationExempt) {
-                                        true -> colors.accentBrand
-                                        false -> colors.warning
-                                        null -> colors.textMuted
-                                    },
-                                    CircleShape,
-                                ),
-                        )
-                        Text(
-                            text = when (batteryOptimizationExempt) {
-                                true -> strings.reliabilityBannerOk
-                                false -> strings.reliabilityBannerLimited
-                                null -> strings.reliabilityTitle
-                            },
-                            modifier = Modifier.weight(1f),
-                            color = colors.textMuted,
-                            fontSize = PlexusTypography.Caption.fontSize,
-                            lineHeight = PlexusTypography.Caption.lineHeight,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = strings.reliabilityTitle,
-                            tint = colors.textMuted,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-            }
             if (trafficMini != null) {
                 val mini = trafficMini
                 TrafficMiniCard(
@@ -678,6 +676,7 @@ fun MainConnectScreen(
             speedTestStates = speedTestStates,
             speedTestContentDescription = strings.measureSpeed,
             speedTestProviderLabel = strings.speedTestProviderLabel,
+            speedTestFailedLabel = strings.speedTestFailedLabel,
             latencyUnknown = strings.latencyUnknown,
             onSelectEndpoint = { endpointId ->
                 endpointPickerVisible = false

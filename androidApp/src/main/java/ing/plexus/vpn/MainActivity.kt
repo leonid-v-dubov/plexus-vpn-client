@@ -662,6 +662,7 @@ class MainActivity : ComponentActivity() {
                 speedTestSizeLess = stringResource(R.string.speed_test_size_less),
                 speedTestSizeAccurate = stringResource(R.string.speed_test_size_accurate),
                 speedTestProviderLabel = stringResource(R.string.speed_test_provider_label),
+                speedTestFailedLabel = stringResource(R.string.speed_test_failed),
                 reliabilityTitle = stringResource(R.string.reliability_title),
                 reliabilityBannerOk = stringResource(R.string.reliability_banner_ok),
                 reliabilityBannerLimited = stringResource(R.string.reliability_banner_limited),
