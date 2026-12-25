@@ -338,6 +338,7 @@ fun MainConnectScreen(
                 Surface(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
+                        .padding(bottom = 7.dp)
                         .fillMaxWidth(),
                     shape = RoundedCornerShape(PlexusRadius.Control),
                     color = colors.surfaceRaised,

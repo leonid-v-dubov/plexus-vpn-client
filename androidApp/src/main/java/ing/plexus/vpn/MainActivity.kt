@@ -3665,7 +3665,20 @@ class MainActivity : ComponentActivity() {
                 } else {
                     backoffMs
                 }
-                delay(sleepMs)
+                // The backoff can reach tens of minutes, but the tunnel may
+                // recover on its own in the meantime (the user connecting
+                // another endpoint is the common case). Sleeping blind would
+                // keep refreshingSubscription true — and the spinner turning —
+                // long after the recovery, so the wait is sliced and the loop
+                // condition re-evaluated every few seconds.
+                var sleptMs = 0L
+                while (sleptMs < sleepMs && isActive && subscription != null &&
+                    snapshot.phase == ConnectionPhase.Error
+                ) {
+                    val sliceMs = (sleepMs - sleptMs).coerceAtMost(TunnelFailureRefreshPollSliceMs)
+                    delay(sliceMs)
+                    sleptMs += sliceMs
+                }
                 backoffMs = (backoffMs * 2).coerceAtMost(30 * 60_000L)
             }
             refreshingSubscription = false
@@ -4123,6 +4136,7 @@ class MainActivity : ComponentActivity() {
         private const val StateTrafficStatsVisible = "traffic_stats_visible"
         private const val EndpointPingRefreshMs = 30_000L
         private const val TunnelFailureRefreshMinBackoffMs = 60_000L
+        private const val TunnelFailureRefreshPollSliceMs = 4_000L
         private const val NightTunnelFailureRefreshMinBackoffMs = 300_000L
         private const val RelayCoverageProbeSeconds = 3_600L
         private const val SessionStatsTickIntervalMs = 1_000L
