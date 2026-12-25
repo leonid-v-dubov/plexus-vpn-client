@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -161,6 +162,7 @@ fun MainConnectScreen(
     }
     val connectEnabled = selectedEndpoint != null && selectedEndpoint.protocol != TransportProtocol.Unsupported
     var speedTestTarget by remember { mutableStateOf<String?>(null) }
+    var endpointPickerVisible by remember { mutableStateOf(false) }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -373,32 +375,67 @@ fun MainConnectScreen(
                                 }
                             }
                         }
-                        Column(
+                        // Compact selector: the main screen shows only the active
+                        // choice, the full inventory lives in the picker dialog —
+                        // a growing multi-exit list must never outgrow the screen.
+                        val selectorEndpoint = selectedEndpoint
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 240.dp)
-                                .verticalScroll(rememberScrollState()),
+                                .clip(RoundedCornerShape(PlexusRadius.Control))
+                                .clickable { endpointPickerVisible = true }
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            endpoints.forEach { endpoint ->
-                                val supported = endpoint.protocol != TransportProtocol.Unsupported
-                                EndpointRow(
-                                    endpoint = endpoint,
-                                    selected = endpoint.id == selectedEndpoint?.id,
-                                    latencyText = endpoint.latencyMs?.let { "$it ms" } ?: strings.latencyUnknown,
-                                    latencyMs = endpoint.latencyMs,
-                                    speedTestState = speedTestStates[endpoint.id] ?: SpeedTestRowState.Idle,
-                                    speedTestContentDescription = strings.measureSpeed,
-                                    speedTestProviderLabel = strings.speedTestProviderLabel,
-                                    onSpeedTestClick = { speedTestTarget = endpoint.id },
-                                    summaryText = when (endpoint.protocol) {
-                                        TransportProtocol.VlessXhttp -> strings.endpointSummaryXhttp
-                                        TransportProtocol.Unsupported -> strings.endpointUnsupported
-                                        else -> strings.endpointSummary
-                                    },
-                                    enabled = supported,
-                                    onClick = { onSelectEndpoint(endpoint.id) },
+                            if (automaticFastestEuSelected) {
+                                SpeedometerGlyph(
+                                    tint = colors.accentBrand,
+                                    needlePosition = 0.72f,
                                 )
+                            } else {
+                                selectorEndpoint?.let { endpoint ->
+                                    endpointCountryForTitle(endpoint.title)?.let { country ->
+                                        EndpointFlag(country = country)
+                                    }
+                                }
                             }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (automaticFastestEuSelected) {
+                                        strings.endpointFastestEu
+                                    } else {
+                                        selectorEndpoint?.title ?: strings.noEndpointsYet
+                                    },
+                                    color = colors.textPrimary,
+                                    fontSize = PlexusTypography.BodySmall.fontSize,
+                                    lineHeight = PlexusTypography.BodySmall.lineHeight,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (automaticFastestEuSelected && fastestEuTarget != null) {
+                                    Text(
+                                        text = fastestEuTarget.title,
+                                        color = colors.textMuted,
+                                        fontSize = PlexusTypography.Caption.fontSize,
+                                        lineHeight = PlexusTypography.Caption.lineHeight,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            Text(
+                                text = selectorEndpoint?.latencyMs?.let { "$it ms" } ?: strings.latencyUnknown,
+                                color = colors.textMuted,
+                                fontSize = PlexusTypography.Caption.fontSize,
+                                lineHeight = PlexusTypography.Caption.lineHeight,
+                            )
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowDown,
+                                contentDescription = strings.endpointsTitle,
+                                tint = colors.textMuted,
+                            )
                         }
                     }
                     if (!refreshNotice.isNullOrBlank()) {
@@ -543,6 +580,30 @@ fun MainConnectScreen(
                 )
             }
         }
+    }
+    if (endpointPickerVisible) {
+        EndpointPickerDialog(
+            title = strings.endpointsTitle,
+            closeLabel = strings.close,
+            fastestEuLabel = strings.endpointFastestEu,
+            fastestEuSelected = automaticFastestEuSelected,
+            fastestEuTarget = fastestEuTarget,
+            endpoints = endpoints,
+            selectedEndpointId = selectedEndpoint?.id,
+            speedTestStates = speedTestStates,
+            speedTestContentDescription = strings.measureSpeed,
+            speedTestProviderLabel = strings.speedTestProviderLabel,
+            latencyUnknown = strings.latencyUnknown,
+            onSelectEndpoint = { endpointId ->
+                endpointPickerVisible = false
+                onSelectEndpoint(endpointId)
+            },
+            onSpeedTestClick = { endpointId ->
+                endpointPickerVisible = false
+                speedTestTarget = endpointId
+            },
+            onDismiss = { endpointPickerVisible = false },
+        )
     }
     speedTestTarget?.let { targetId ->
         val endpoint = endpoints.firstOrNull { it.id == targetId }
