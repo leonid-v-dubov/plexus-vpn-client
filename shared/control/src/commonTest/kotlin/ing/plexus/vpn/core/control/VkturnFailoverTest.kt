@@ -68,7 +68,7 @@ class VkturnFailoverTest {
             endpoints = listOf(direct, relay, xhttp) + vkturns,
             records = emptyList(),
             preferredEndpointId = null,
-            networkKey = network,
+            networkKey = "wifi:test;cc=de",
         )
 
         val vkturnRanked = ranked.filter { TransportFailoverPolicy.isVkturnCandidateId(it.endpoint.id) }
