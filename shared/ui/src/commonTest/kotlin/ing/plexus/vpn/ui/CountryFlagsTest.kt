@@ -13,6 +13,9 @@ class CountryFlagsTest {
         assertEquals(EndpointCountry.Russia, endpointCountryForTitle("Moscow"))
         assertEquals(EndpointCountry.Russia, endpointCountryForTitle("Москва"))
         assertEquals(EndpointCountry.Russia, endpointCountryForTitle("Moskau"))
+        assertEquals(EndpointCountry.Germany, endpointCountryForTitle("Plexus Germany · phone"))
+        assertEquals(EndpointCountry.Germany, endpointCountryForTitle("Германия"))
+        assertEquals(EndpointCountry.Germany, endpointCountryForTitle("Deutschland"))
     }
 
     @Test

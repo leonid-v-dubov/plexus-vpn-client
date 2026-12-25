@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 internal enum class EndpointCountry {
     Finland,
     Russia,
+    Germany,
 }
 
 internal fun endpointCountryForTitle(title: String): EndpointCountry? {
@@ -33,6 +34,9 @@ internal fun endpointCountryForTitle(title: String): EndpointCountry? {
             "russland" in normalized ||
             "москва" in normalized ||
             "россия" in normalized -> EndpointCountry.Russia
+        "germany" in normalized ||
+            "deutschland" in normalized ||
+            "германия" in normalized -> EndpointCountry.Germany
         else -> null
     }
 }
@@ -53,6 +57,7 @@ internal fun EndpointFlag(
             when (country) {
                 EndpointCountry.Finland -> drawFinlandFlag()
                 EndpointCountry.Russia -> drawRussiaFlag()
+                EndpointCountry.Germany -> drawGermanyFlag()
             }
         }
     }
@@ -83,6 +88,20 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawRussiaFlag() {
     )
     drawRect(
         color = Color(0xFFD52B1E),
+        topLeft = Offset(0f, stripeHeight * 2f),
+        size = Size(size.width, size.height - stripeHeight * 2f),
+    )
+}
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawGermanyFlag() {
+    val stripeHeight = size.height / 3f
+    drawRect(color = Color.Black, size = Size(size.width, stripeHeight))
+    drawRect(
+        color = Color(0xFFDD0000),
+        topLeft = Offset(0f, stripeHeight),
+        size = Size(size.width, stripeHeight),
+    )
+    drawRect(
+        color = Color(0xFFFFCE00),
         topLeft = Offset(0f, stripeHeight * 2f),
         size = Size(size.width, size.height - stripeHeight * 2f),
     )
