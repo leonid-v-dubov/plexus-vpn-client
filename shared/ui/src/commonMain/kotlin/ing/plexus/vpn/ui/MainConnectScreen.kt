@@ -295,7 +295,7 @@ fun MainConnectScreen(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(44.dp))
             // The refresh-failure popup floats in this wrapper right above the
             // endpoints card, covering the active-feature pill zone. It is an
             // overlay, so the fixed layout never shifts when it appears.
@@ -326,17 +326,27 @@ fun MainConnectScreen(
                             border = BorderStroke(1.dp, colors.accentBrand.copy(alpha = 0.55f)),
                             onClick = onActiveFeatureClick,
                         ) {
-                            Text(
-                                text = activeFeatureText.orEmpty(),
+                            Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                color = colors.textMuted,
-                                fontSize = PlexusTypography.Caption.fontSize,
-                                lineHeight = PlexusTypography.Caption.lineHeight,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            )
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .background(colors.accentBrand, CircleShape),
+                                )
+                                Text(
+                                    text = activeFeatureText.orEmpty(),
+                                    modifier = Modifier.padding(start = 6.dp),
+                                    color = colors.textMuted,
+                                    fontSize = PlexusTypography.Caption.fontSize,
+                                    lineHeight = PlexusTypography.Caption.lineHeight,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                     Surface(
