@@ -210,6 +210,9 @@ class MainActivity : ComponentActivity() {
     private var registrationPolicyError by mutableStateOf(false)
     private var registrationSuccess by mutableStateOf(false)
     private var refreshError by mutableStateOf<SubscriptionError?>(null)
+    // User-dismissed refresh failure: the popup stays hidden while the same
+    // error persists, but reappears after a recovery-and-failure cycle.
+    private var dismissedRefreshError by mutableStateOf<SubscriptionError?>(null)
     private var settingsVisible by mutableStateOf(false)
     private var trafficStatsVisible by mutableStateOf(false)
     private var trafficQuarterHours by mutableStateOf<List<TrafficBucket>>(emptyList())
@@ -517,7 +520,7 @@ class MainActivity : ComponentActivity() {
             val moscow = stringResource(R.string.endpoint_moscow)
             val fallbackProfileTitle = stringResource(R.string.subscription_ready)
             val refreshFailedTemplate = stringResource(R.string.refresh_failed)
-            val refreshReason = refreshError?.let { stringResource(subscriptionErrorResource(it)) }
+            val refreshReason = refreshError?.takeIf { it != dismissedRefreshError }?.let { stringResource(subscriptionErrorResource(it)) }
             val currentSubscription = subscription
             val networkKey = networkIdentityProvider.currentNetworkKey()
             val healthByEndpoint = healthRecords
@@ -1234,6 +1237,7 @@ class MainActivity : ComponentActivity() {
                         quotaProgress = quotaProgress,
                         quotaExpiresText = quotaExpiresText,
                         refreshNotice = refreshReason?.let { String.format(refreshFailedTemplate, it) },
+                        onRefreshNoticeDismiss = { dismissedRefreshError = refreshError },
                         connectGlyph = connectGlyph,
                         activeFeatureText = activeFeatureText,
                         onActiveFeatureClick = {
@@ -1902,6 +1906,7 @@ class MainActivity : ComponentActivity() {
                     subscription = result.snapshot
                     provisionVkturnDevicePeer(result.snapshot)
                     refreshError = null
+                    dismissedRefreshError = null
                     subscriptionError = null
                     provisionSettingsError = false
                     subscriptionEditorVisible = false
@@ -3547,6 +3552,7 @@ class MainActivity : ComponentActivity() {
                 subscription = result.snapshot
                 provisionVkturnDevicePeer(result.snapshot)
                 refreshError = null
+                    dismissedRefreshError = null
                 subscriptionError = null
                 subscriptionEditorVisible = false
                 if (reconnectTunnel) {
@@ -3583,6 +3589,7 @@ class MainActivity : ComponentActivity() {
         subscriptionEditorVisible = false
         subscriptionError = null
         refreshError = null
+                    dismissedRefreshError = null
         errorMessage = null
     }
 
@@ -3626,6 +3633,7 @@ class MainActivity : ComponentActivity() {
                     subscription = result.snapshot
                     provisionVkturnDevicePeer(result.snapshot)
                     refreshError = null
+                    dismissedRefreshError = null
                     if (snapshot.phase == ConnectionPhase.Error) {
                         beginVpnConsent()
                     }
