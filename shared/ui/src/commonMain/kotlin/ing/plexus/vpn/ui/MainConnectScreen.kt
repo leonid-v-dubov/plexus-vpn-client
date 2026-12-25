@@ -379,14 +379,21 @@ fun MainConnectScreen(
                         // choice, the full inventory lives in the picker dialog —
                         // a growing multi-exit list must never outgrow the screen.
                         val selectorEndpoint = selectedEndpoint
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp)
+                                .height(1.dp)
+                                .background(colors.border.copy(alpha = 0.55f)),
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(PlexusRadius.Control))
                                 .clickable { endpointPickerVisible = true }
-                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                                .padding(vertical = 11.dp, horizontal = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             if (automaticFastestEuSelected) {
                                 SpeedometerGlyph(
@@ -396,7 +403,7 @@ fun MainConnectScreen(
                             } else {
                                 selectorEndpoint?.let { endpoint ->
                                     endpointCountryForTitle(endpoint.title)?.let { country ->
-                                        EndpointFlag(country = country)
+                                        EndpointFlag(country = country, width = 30.dp, height = 20.dp)
                                     }
                                 }
                             }
@@ -410,7 +417,7 @@ fun MainConnectScreen(
                                     color = colors.textPrimary,
                                     fontSize = PlexusTypography.BodySmall.fontSize,
                                     lineHeight = PlexusTypography.BodySmall.lineHeight,
-                                    fontWeight = FontWeight.Medium,
+                                    fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -427,14 +434,15 @@ fun MainConnectScreen(
                             }
                             Text(
                                 text = selectorEndpoint?.latencyMs?.let { "$it ms" } ?: strings.latencyUnknown,
-                                color = colors.textMuted,
+                                color = colors.textPrimary,
                                 fontSize = PlexusTypography.Caption.fontSize,
                                 lineHeight = PlexusTypography.Caption.lineHeight,
+                                fontWeight = FontWeight.Medium,
                             )
                             Icon(
                                 imageVector = Icons.Default.KeyboardArrowDown,
                                 contentDescription = strings.endpointsTitle,
-                                tint = colors.textMuted,
+                                tint = colors.accentBrand,
                             )
                         }
                     }
@@ -599,7 +607,6 @@ fun MainConnectScreen(
                 onSelectEndpoint(endpointId)
             },
             onSpeedTestClick = { endpointId ->
-                endpointPickerVisible = false
                 speedTestTarget = endpointId
             },
             onDismiss = { endpointPickerVisible = false },

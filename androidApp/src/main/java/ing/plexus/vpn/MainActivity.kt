@@ -503,6 +503,7 @@ class MainActivity : ComponentActivity() {
                 if (!entrySplashVisible) maybeShowAvailabilityPrompt()
             }
             val connectGlyph = painterResource(R.drawable.ic_connect_tunnel)
+            val splashArtwork = painterResource(R.drawable.ic_splash_artwork)
             val finland = stringResource(R.string.endpoint_finland)
             val moscow = stringResource(R.string.endpoint_moscow)
             val fallbackProfileTitle = stringResource(R.string.subscription_ready)
@@ -1511,7 +1512,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             if (entrySplashVisible) {
-                EntrySplashOverlay(tile = connectGlyph) { entrySplashVisible = false }
+                EntrySplashOverlay(artwork = splashArtwork) { entrySplashVisible = false }
             }
             }
         }

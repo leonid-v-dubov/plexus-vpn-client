@@ -45,11 +45,13 @@ internal fun endpointCountryForTitle(title: String): EndpointCountry? {
 internal fun EndpointFlag(
     country: EndpointCountry,
     modifier: Modifier = Modifier,
+    width: androidx.compose.ui.unit.Dp = 22.dp,
+    height: androidx.compose.ui.unit.Dp = 15.dp,
 ) {
     val colors = plexusSemanticColors()
     val shape = RoundedCornerShape(3.dp)
     Surface(
-        modifier = modifier.size(width = 22.dp, height = 15.dp),
+        modifier = modifier.size(width = width, height = height),
         shape = shape,
         border = BorderStroke(1.dp, colors.border),
     ) {
