@@ -1,7 +1,6 @@
 package ing.plexus.vpn.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -24,7 +23,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -52,7 +50,6 @@ fun EndpointPickerDialog(
     speedTestFailedLabel: String,
     latencyUnknown: String,
     refreshLabel: String,
-    refreshingLabel: String,
     refreshing: Boolean,
     onRefreshClick: () -> Unit,
     onSelectEndpoint: (String) -> Unit,
@@ -80,6 +77,29 @@ fun EndpointPickerDialog(
                         lineHeight = PlexusTypography.BodySmall.lineHeight,
                         fontWeight = FontWeight.SemiBold,
                     )
+                    // The subscription refresh sits in the dialog header next
+                    // to the close button — the action re-fetches exactly this
+                    // server list, so it belongs to the list's chrome rather
+                    // than the main screen.
+                    IconButton(
+                        onClick = onRefreshClick,
+                        enabled = !refreshing,
+                    ) {
+                        if (refreshing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = colors.accentPrimary,
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = refreshLabel,
+                                modifier = Modifier.size(18.dp),
+                                tint = colors.accentPrimary,
+                            )
+                        }
+                    }
                     IconButton(onClick = onDismiss) {
                         Icon(
                             imageVector = Icons.Default.Close,
@@ -147,42 +167,6 @@ fun EndpointPickerDialog(
                             onClick = { onSelectEndpoint(endpoint.id) },
                         )
                     }
-                }
-                // The subscription refresh lives inside the server list it
-                // re-fetches — a fixed dialog footer so it stays reachable no
-                // matter how far the inventory scrolls.
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp)
-                        .clip(RoundedCornerShape(PlexusRadius.Control))
-                        .clickable(enabled = !refreshing, onClick = onRefreshClick)
-                        .padding(horizontal = 10.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (refreshing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            color = colors.accentPrimary,
-                            strokeWidth = 2.dp,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = colors.accentPrimary,
-                        )
-                    }
-                    Text(
-                        text = if (refreshing) refreshingLabel else refreshLabel,
-                        color = if (refreshing) colors.textMuted else colors.accentPrimary,
-                        fontSize = PlexusTypography.Caption.fontSize,
-                        lineHeight = PlexusTypography.Caption.lineHeight,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                    )
                 }
             }
         }

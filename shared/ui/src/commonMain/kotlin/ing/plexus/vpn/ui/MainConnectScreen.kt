@@ -789,7 +789,6 @@ fun MainConnectScreen(
             speedTestFailedLabel = strings.speedTestFailedLabel,
             latencyUnknown = strings.latencyUnknown,
             refreshLabel = strings.refresh,
-            refreshingLabel = strings.refreshing,
             refreshing = refreshingSubscription,
             onRefreshClick = onRefreshSubscription,
             onSelectEndpoint = { endpointId ->
