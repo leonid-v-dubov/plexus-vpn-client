@@ -58,11 +58,7 @@ class VpnNotificationFactory(
         val locale = localized.resources.configuration.locales[0] ?: Locale.getDefault()
         val endpointTitle = snapshot.endpointTitle?.takeIf { it.isNotBlank() }
         val isoCountry = VpnNotificationCountryLookup.isoCountryCode(endpointTitle)
-        val location = when {
-            isoCountry != null -> VpnNotificationCountryLookup.displayCountry(isoCountry, locale)
-            endpointTitle != null -> endpointTitle
-            else -> localized.getString(R.string.app_name)
-        }
+        val location = endpointTitle ?: localized.getString(R.string.app_name)
         val status = statusText(localized, snapshot.phase)
         val unknown = localized.getString(R.string.latency_unknown)
         val uptimeText = stats?.uptimeSeconds?.let(VpnNotificationFormat::duration) ?: unknown
@@ -109,6 +105,7 @@ class VpnNotificationFactory(
         val vectorResource = when (isoCountry) {
             "fi" -> R.drawable.ic_flag_finland
             "ru" -> R.drawable.ic_flag_russia
+            "de" -> R.drawable.ic_flag_germany
             else -> null
         }
         if (vectorResource != null) {
