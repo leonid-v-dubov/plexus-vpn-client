@@ -195,6 +195,7 @@ object EndpointSelectionPolicy {
             .filter { it.protocol != TransportProtocol.Unsupported }
             .filter { ipv6Available != false || it.routeId != DIRECT_IPV6_ROUTE_ID }
             .filter { cfFrontedXhttpReachableFrom(it, network.country) }
+            .filter { vkturnReserveReachableFrom(it, network.country) }
             .map { endpoint ->
                 val assessment = assess(healthById[endpoint.id], config)
                 val reasons = mutableListOf<String>()
@@ -567,6 +568,26 @@ object EndpointSelectionPolicy {
         if (!cfFronted) return true
         return networkCountry != null && networkCountry != "ru"
     }
+
+    /** Whether vkturn candidates may be synthesized at all on one network.
+     * The platform layer uses this gate before adding synthetic candidates so
+     * they inflate neither the candidate window nor the attempt budget. */
+    fun vkturnReserveEligibleOnNetwork(networkKey: String): Boolean =
+        vkturnReserveCountryEligible(NetworkKeyFacts.parse(networkKey).country)
+
+    /** VKTurn is the Russia-oriented reserve: known foreign networks must not
+     * send even connect-level traffic through VK infrastructure because the
+     * Cloudflare-fronted xhttp path is their intended reserve. Unknown-country
+     * networks stay on the Russian-conservative side of the split, exactly as
+     * in the relay/v6/CF rules. */
+    private fun vkturnReserveReachableFrom(endpoint: Endpoint, networkCountry: String?): Boolean {
+        val vkturn = endpoint.protocol == TransportProtocol.AmneziaWg ||
+            TransportFailoverPolicy.isVkturnCandidateId(endpoint.id)
+        return !vkturn || vkturnReserveCountryEligible(networkCountry)
+    }
+
+    private fun vkturnReserveCountryEligible(networkCountry: String?): Boolean =
+        networkCountry == null || networkCountry == "ru"
 
     /** xhttp-reality is an additive escape transport, not the fresh-network
      * default: the established tcp-reality shape keeps its small static lead

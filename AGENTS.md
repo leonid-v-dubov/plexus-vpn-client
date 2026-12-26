@@ -274,9 +274,12 @@ do not erode those boundaries inside this repository.
   likely a Russian network hiding it - networks the family leaves the candidate
   universe entirely and vkturn is the only reserve tier there. On known foreign
   networks the same path verifies healthy and stays the last reserve. The
-  filter keys on exactly the CF family (the `XhttpFallback` route class or any
-  xhttp shape without reality camouflage): xhttp-reality direct/relay routes
-  and amnezia-vkturn candidates are never geo-filtered.
+  reciprocal rule applies to vkturn: known foreign networks drop AmneziaWG/VKTurn
+  candidates before scoring, while Russian and unknown-country networks keep
+  them, so the two reserve paths are split by geography rather than treated as
+  interchangeable. The CF filter keys on exactly the CF family (the
+  `XhttpFallback` route class or any xhttp shape without reality camouflage):
+  xhttp-reality direct/relay routes are never geo-filtered.
 - Connect retries are breadth-first across physical candidates: every candidate
   gets its first attempt before a retryable connect-level failure earns that
   endpoint's later second attempt. This keeps sibling-relay failover operational
@@ -462,13 +465,16 @@ do not erode those boundaries inside this repository.
   dwell, primary recovery probing and health evidence apply unchanged, and
   scoped per-network evidence demotes each carrier independently. Carrier
   switching lives in this failover matrix — there is deliberately no
-  in-engine cross-carrier machinery. The candidates
-  exist only while the subscription carries `#plexus-vkturn` metadata and the
-  combined gocore runtime is bundled (all access is reflection-gated — an
-  official libXray-only build never offers it). Because xray keeps the detached
-  TUN fd in vkturn mode exactly as on every other transport, the night traffic
-  limiter enforces uniformly through the same blocked-uid mechanism — no
-  candidate exclusion is needed or implemented. A vkturn start is uniform
+  in-engine cross-carrier machinery. The candidates exist only while the
+  subscription carries `#plexus-vkturn` metadata, the combined gocore runtime
+  is bundled and the active network is Russian or unknown-country; known foreign
+  networks neither synthesize them nor keep an already active vkturn tunnel —
+  the monitor force-reconnects out of that roaming shadow path (all access is
+  reflection-gated — an official libXray-only build never offers it). Because
+  xray keeps the detached TUN fd in vkturn mode exactly as on every other
+  transport, the night traffic limiter enforces uniformly through the same
+  blocked-uid mechanism — no candidate exclusion is needed or implemented.
+  A vkturn start is uniform
   with every other transport: the shim plus amneziawg netstack-socks daemon
   comes up first (the daemon points at the shim's loopback port), then xray
   starts with a compiled config whose default outbound is an auth-less socks5

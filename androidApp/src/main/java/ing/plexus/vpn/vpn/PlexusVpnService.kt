@@ -45,6 +45,7 @@ import ing.plexus.vpn.core.control.DirectReachabilityRepository
 import ing.plexus.vpn.core.control.ConnectionStateMachine
 import ing.plexus.vpn.core.control.EarlyTunnelDeathPolicy
 import ing.plexus.vpn.core.control.EndpointHealthRepository
+import ing.plexus.vpn.core.control.EndpointSelectionPolicy
 import ing.plexus.vpn.core.control.EngineStartRequest
 import ing.plexus.vpn.core.control.PassiveLivenessPolicy
 import ing.plexus.vpn.core.control.PassiveThroughputWindowCounter
@@ -629,6 +630,10 @@ class PlexusVpnService : VpnService() {
     private suspend fun vkturnCandidates(endpoints: List<Endpoint>): List<Endpoint> =
         withContext(Dispatchers.IO) {
             if (!VkturnRuntime.gocorePresent) return@withContext emptyList()
+            val networkEligible = EndpointSelectionPolicy.vkturnReserveEligibleOnNetwork(activeNetworkKey)
+            if (!networkEligible) {
+                return@withContext emptyList()
+            }
             if (!settingsStore.vkturnConsentValid(System.currentTimeMillis())) return@withContext emptyList()
             val snapshot = runCatching { EncryptedSubscriptionStore(applicationContext).load() }.getOrNull()
             if (snapshot?.vkturn == null) return@withContext emptyList()
@@ -1241,6 +1246,21 @@ class PlexusVpnService : VpnService() {
                 lastLoggedNetworkKey = activeNetworkKey
                 earlyDeathWindowStartMs = SystemClock.elapsedRealtime()
             }
+            if (endpoint.protocol == TransportProtocol.AmneziaWg &&
+                !EndpointSelectionPolicy.vkturnReserveEligibleOnNetwork(activeNetworkKey)
+            ) {
+                recoveryDiagnosticLog.basic("vkturn.geo.exit")
+                if (!reconnect(
+                        endpoint,
+                        text(R.string.status_reconnecting),
+                        reason = "vkturn-geo-exit",
+                        ignoreCurrentStickiness = true,
+                    )
+                ) {
+                    return
+                }
+                continue
+            }
             val refreshedEndpoints = storedSubscriptionEndpoints()
             if (refreshedEndpoints != null && refreshedEndpoints != activeMonitorRequest.endpoints) {
                 val decision = rebalanceDecision(activeMonitorRequest.endpoints, refreshedEndpoints)
@@ -1701,14 +1721,20 @@ class PlexusVpnService : VpnService() {
     }
 
     /** Total connect failure is the exact "everything else failed" boundary
-     *  the reserve-channel consent is contextual to: when the subscription
-     *  carries vkturn terminator material (the server publishes it only for
-     *  the explicit role grant) but no valid consent exists, the user must
-     *  decide — in the foreground dialog when the app is open, otherwise
-     *  through the high-priority notification. Ephemeral measurement tunnels
-     *  never prompt: they are not the user's connectivity. */
+     *  the reserve-channel consent is contextual to: when the active network is
+     *  Russian/unknown-country and the subscription carries vkturn terminator
+     *  material (the server publishes it only for the explicit role grant) but
+     *  no valid consent exists, the user must decide — in the foreground dialog
+     *  when the app is open, otherwise through the high-priority notification.
+     *  Ephemeral measurement tunnels never prompt: they are not the user's connectivity. */
     private fun maybePromptVkturnConsent() {
         if (ephemeralTunnel) return
+        val networkEligible = EndpointSelectionPolicy.vkturnReserveEligibleOnNetwork(
+            networkIdentityProvider.currentNetworkKey(),
+        )
+        if (!networkEligible) {
+            return
+        }
         val now = System.currentTimeMillis()
         val snapshot = runCatching { EncryptedSubscriptionStore(applicationContext).load() }.getOrNull()
         val shouldPrompt = ing.plexus.vpn.core.control.VkturnConsentPolicy.shouldPromptForConsent(

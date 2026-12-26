@@ -116,6 +116,61 @@ class EndpointSelectionPolicyTest {
     }
 
     @Test
+    fun foreignNetworksDropTheVkturnReserveFromCandidacy() {
+        val cfReserve = endpoint(
+            "cf-reserve",
+            EndpointRouteClass.XhttpFallback,
+            title = "Finland",
+            protocol = TransportProtocol.VlessXhttp,
+        )
+        val vkturn = endpoint(
+            "finland:vkturn@turn",
+            EndpointRouteClass.Unknown,
+            title = "Finland",
+            protocol = TransportProtocol.AmneziaWg,
+            server = "",
+            port = 0,
+        )
+
+        val ranked = EndpointSelectionPolicy.rank(
+            endpoints = listOf(vkturn, cfReserve),
+            records = emptyList(),
+            preferredEndpointId = null,
+            networkKey = "wifi:hotel;cc=de",
+        )
+
+        assertTrue(ranked.any { it.endpoint.id == cfReserve.id })
+        assertFalse(ranked.any { it.endpoint.id == vkturn.id })
+    }
+
+    @Test
+    fun russianAndUnknownCountryNetworksKeepTheVkturnReserveInCandidacy() {
+        val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Finland")
+        val vkturn = endpoint(
+            "finland:vkturn@turn",
+            EndpointRouteClass.Unknown,
+            title = "Finland",
+            protocol = TransportProtocol.AmneziaWg,
+            server = "",
+            port = 0,
+        )
+
+        listOf("wifi:home;cc=ru", "wifi:unlabeled").forEach { networkKey ->
+            val ranked = EndpointSelectionPolicy.rank(
+                endpoints = listOf(vkturn, direct),
+                records = emptyList(),
+                preferredEndpointId = null,
+                networkKey = networkKey,
+            )
+
+            assertTrue(
+                ranked.any { it.endpoint.id == vkturn.id },
+                "vkturn stays the RU-side reserve on $networkKey",
+            )
+        }
+    }
+
+    @Test
     fun xhttpRealitySiblingsAreNeverGeoFiltered() {
         val xhttpReality = endpoint(
             "direct-xhttp",
