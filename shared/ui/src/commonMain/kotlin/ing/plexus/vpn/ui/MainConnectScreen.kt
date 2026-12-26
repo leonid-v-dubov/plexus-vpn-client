@@ -36,9 +36,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -70,6 +68,7 @@ import ing.plexus.design.PlexusSemanticColors
 import ing.plexus.design.PlexusTypography
 import ing.plexus.vpn.core.control.ConnectionPhase
 import ing.plexus.vpn.core.control.ConnectionSnapshot
+import ing.plexus.vpn.core.control.TransportFailoverPolicy
 import ing.plexus.vpn.core.domain.Endpoint
 import ing.plexus.vpn.core.domain.TransportProtocol
 
@@ -574,28 +573,43 @@ fun MainConnectScreen(
                                 }
                             }
                             if (hasSubscription) {
+                                // Fastest-server shortcut in the refresh button's
+                                // former seat: one tap selects the automatic EU
+                                // mode (the subscription refresh itself moved
+                                // into the picker dialog). The bolt carries the
+                                // active state — lit container while the
+                                // automatic mode owns the selection.
                                 Box(
                                     modifier = Modifier
                                         .size(44.dp)
                                         .clip(selectorShape)
-                                        .background(colors.surfaceRaised)
-                                        .border(1.dp, colors.border, selectorShape)
-                                        .clickable(enabled = !refreshingSubscription, onClick = onRefreshSubscription),
+                                        .background(
+                                            if (automaticFastestEuSelected) {
+                                                colors.accentBrand.copy(alpha = 0.14f)
+                                            } else {
+                                                colors.surfaceRaised
+                                            },
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (automaticFastestEuSelected) {
+                                                colors.accentBrand.copy(alpha = 0.4f)
+                                            } else {
+                                                colors.border
+                                            },
+                                            selectorShape,
+                                        )
+                                        .clickable {
+                                            onSelectEndpoint(TransportFailoverPolicy.AutomaticFastestEuEndpointId)
+                                        },
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    if (refreshingSubscription) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(18.dp),
-                                            color = colors.accentPrimary,
-                                            strokeWidth = 2.dp,
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Default.Refresh,
-                                            contentDescription = strings.refresh,
-                                            tint = colors.accentPrimary,
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = FastestZapIcon,
+                                        contentDescription = strings.endpointFastestEu,
+                                        modifier = Modifier.size(18.dp),
+                                        tint = colors.accentBrand,
+                                    )
                                 }
                             }
                         }
@@ -733,6 +747,10 @@ fun MainConnectScreen(
             speedTestProviderLabel = strings.speedTestProviderLabel,
             speedTestFailedLabel = strings.speedTestFailedLabel,
             latencyUnknown = strings.latencyUnknown,
+            refreshLabel = strings.refresh,
+            refreshingLabel = strings.refreshing,
+            refreshing = refreshingSubscription,
+            onRefreshClick = onRefreshSubscription,
             onSelectEndpoint = { endpointId ->
                 endpointPickerVisible = false
                 onSelectEndpoint(endpointId)
@@ -841,30 +859,35 @@ private fun QuickEndpointButton(
         onClick = onClick,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             endpointCountryForTitle(endpoint.title)?.let { country ->
                 EndpointFlag(country = country)
             }
-            Text(
-                text = endpoint.title,
-                color = colors.textPrimary,
-                fontSize = PlexusTypography.Caption.fontSize,
-                lineHeight = PlexusTypography.Caption.lineHeight,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = endpoint.latencyMs?.toString() ?: "—",
-                color = endpoint.latencyMs?.let { latency ->
-                    if (latency >= 100) colors.warning else colors.accentBrand
-                } ?: colors.textMuted,
-                fontSize = PlexusTypography.Caption.fontSize,
-                lineHeight = PlexusTypography.Caption.lineHeight,
-            )
+            // Two-line meta: the city owns the top line, the ping moves under
+            // it — the rail reads as a column of compact server cards instead
+            // of a single cramped line racing the chip width.
+            Column {
+                Text(
+                    text = endpoint.title,
+                    color = colors.textPrimary,
+                    fontSize = PlexusTypography.Caption.fontSize,
+                    lineHeight = PlexusTypography.Caption.lineHeight,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = endpoint.latencyMs?.let { "$it ms" } ?: "—",
+                    color = endpoint.latencyMs?.let { latency ->
+                        if (latency >= 100) colors.warning else colors.accentBrand
+                    } ?: colors.textMuted,
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                )
+            }
         }
     }
 }
