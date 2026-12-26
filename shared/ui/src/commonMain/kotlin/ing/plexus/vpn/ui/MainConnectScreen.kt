@@ -122,6 +122,8 @@ fun MainConnectScreen(
     onSelectEndpoint: (String) -> Unit,
     onOpenSubscriptionSettings: () -> Unit,
     onRefreshSubscription: () -> Unit,
+    showConnectionRoute: Boolean = false,
+    activeRouteEndpoint: Endpoint? = null,
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -313,6 +315,12 @@ fun MainConnectScreen(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (showConnectionRoute && activeRouteEndpoint != null && snapshot.endpointId != null) {
+                ConnectionRouteCaption(
+                    endpoint = activeRouteEndpoint,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
             // Flexible gap between the hero and the content below — the second
             // half of the vertical balance split (see the spacer above the
             // hero). It never collapses below its old fixed height, so the
@@ -1046,4 +1054,82 @@ private fun PauseGlyph(tint: Color) {
             cornerRadius = corner,
         )
     }
+}
+/** Experimental admin diagnostics: the lane the tunnel actually runs on.
+ *  First line is the physical entry (host:port, entry-country flag when the
+ *  subscription publishes one) pointing at the exit; the second carries the
+ *  server route id, the transport shape and the reality decoy — the facts
+ *  that identify exactly which lane family is alive when DPI interference
+ *  is being investigated. */
+@Composable
+private fun ConnectionRouteCaption(
+    endpoint: Endpoint,
+    modifier: Modifier = Modifier,
+) {
+    val colors = plexusSemanticColors()
+    val captionSize = PlexusTypography.Caption.fontSize
+    val captionHeight = PlexusTypography.Caption.lineHeight
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            entryCountryFlag(endpoint.entryCountry)?.let { country ->
+                EndpointFlag(country = country, width = 15.dp, height = 10.dp)
+            }
+            Text(
+                text = endpoint.server + ":" + endpoint.port,
+                color = colors.textMuted,
+                fontSize = captionSize,
+                lineHeight = captionHeight,
+                maxLines = 1,
+            )
+            Text(
+                text = "→",
+                color = colors.textMuted,
+                fontSize = captionSize,
+                lineHeight = captionHeight,
+            )
+            endpointCountryForTitle(endpoint.title)?.let { country ->
+                EndpointFlag(country = country, width = 15.dp, height = 10.dp)
+            }
+            Text(
+                text = endpoint.title,
+                color = colors.textMuted,
+                fontSize = captionSize,
+                lineHeight = captionHeight,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        val transportLabel = listOfNotNull(
+            endpoint.security.takeIf { it.isNotBlank() },
+            endpoint.transport.takeIf { it.isNotBlank() },
+        ).joinToString("·")
+        val detailParts = listOfNotNull(
+            endpoint.routeId,
+            transportLabel.takeIf { it.isNotBlank() },
+            endpoint.sni?.takeIf { it.isNotBlank() },
+        )
+        if (detailParts.isNotEmpty()) {
+            Text(
+                text = detailParts.joinToString(" · "),
+                color = colors.textMuted,
+                fontSize = captionSize,
+                lineHeight = captionHeight,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+private fun entryCountryFlag(alpha2: String?): EndpointCountry? = when (alpha2) {
+    "fi" -> EndpointCountry.Finland
+    "ru" -> EndpointCountry.Russia
+    "de" -> EndpointCountry.Germany
+    else -> null
 }

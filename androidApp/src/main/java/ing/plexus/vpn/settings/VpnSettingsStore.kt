@@ -44,6 +44,8 @@ class VpnSettingsStore(context: Context) {
         nightSaverTrafficLimitEnabled = preferences.getBoolean(KeyNightSaverTrafficLimitEnabled, true),
         nightSaverAllowedApps = nightSaverAllowedApps(),
         availabilityReportingEnabled = availabilityReportingEnabled(),
+        showConnectionRoute = showConnectionRoute(),
+        experimentalRevealed = experimentalRevealed(),
     )
 
     /** Device-local manual endpoint switch statistics backing the quick-switch
@@ -637,6 +639,12 @@ class VpnSettingsStore(context: Context) {
 
     /** Whether the experimental settings section has been revealed
      *  (long-press on the version row). */
+    fun showConnectionRoute(): Boolean = preferences.getBoolean(KeyShowConnectionRoute, false)
+
+    fun setShowConnectionRoute(show: Boolean) {
+        preferences.edit().putBoolean(KeyShowConnectionRoute, show).apply()
+    }
+
     fun experimentalRevealed(): Boolean = preferences.getBoolean(KeyExperimentalRevealed, false)
 
     fun setExperimentalRevealed(revealed: Boolean) {
@@ -682,6 +690,7 @@ class VpnSettingsStore(context: Context) {
         private const val KeyVkturnConsentDeclinedAt = "vkturn_consent_declined_at"
         private const val KeyVkturnConsentPendingSince = "vkturn_consent_pending_since"
         private const val KeyExperimentalRevealed = "experimental_revealed"
+        private const val KeyShowConnectionRoute = "show_connection_route"
         private const val KeyAvailabilityReportingEnabled = "availability_reporting_enabled"
         private const val KeyAvailabilityReportingInteracted = "availability_reporting_interacted"
         private const val KeyAvailabilityPromptShownCount = "availability_prompt_shown_count"

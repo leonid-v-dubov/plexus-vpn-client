@@ -556,17 +556,18 @@ class MainActivity : ComponentActivity() {
                     activeEndpointId = activeSnapshotEndpointId,
                 )
             }.orEmpty()
+            fun localizeEndpointTitle(endpoint: Endpoint): Endpoint = when (endpoint.title.lowercase()) {
+                "finland" -> endpoint.copy(title = countryFinland)
+                "germany" -> endpoint.copy(title = countryGermany)
+                "russia" -> endpoint.copy(title = countryRussia)
+                "helsinki" -> endpoint.copy(title = cityHelsinki)
+                "frankfurt" -> endpoint.copy(title = cityFrankfurt)
+                "nuremberg" -> endpoint.copy(title = cityNuremberg)
+                "moscow" -> endpoint.copy(title = cityMoscow)
+                else -> endpoint
+            }
             val displayEndpoints = visibleEndpoints.map { endpoint ->
-                val localized = when (endpoint.title.lowercase()) {
-                    "finland" -> endpoint.copy(title = countryFinland)
-                    "germany" -> endpoint.copy(title = countryGermany)
-                    "russia" -> endpoint.copy(title = countryRussia)
-                    "helsinki" -> endpoint.copy(title = cityHelsinki)
-                    "frankfurt" -> endpoint.copy(title = cityFrankfurt)
-                    "nuremberg" -> endpoint.copy(title = cityNuremberg)
-                    "moscow" -> endpoint.copy(title = cityMoscow)
-                    else -> endpoint
-                }
+                val localized = localizeEndpointTitle(endpoint)
                 val health = healthByEndpoint[endpoint.id]
                 localized.copy(
                     health = health?.displayHealth(10) ?: localized.health,
@@ -942,6 +943,8 @@ class MainActivity : ComponentActivity() {
                 diagnosticsLogTitle = stringResource(R.string.diagnostics_log_title),
                 diagnosticsVerboseTitle = stringResource(R.string.diagnostics_verbose_title),
                 diagnosticsVerboseDescription = stringResource(R.string.diagnostics_verbose_description),
+                connectionRouteTitle = stringResource(R.string.connection_route_title),
+                connectionRouteDescription = stringResource(R.string.connection_route_description),
                 availabilityReportingTitle = stringResource(R.string.availability_reporting_title),
                 availabilityReportingDescription = stringResource(R.string.availability_reporting_description),
                 diagnosticsPrivacyDescription = stringResource(R.string.diagnostics_privacy_description),
@@ -1203,6 +1206,7 @@ class MainActivity : ComponentActivity() {
                         onNightSaverAppToggle = ::setNightSaverAppAllowed,
                         onDiagnosticsVerboseEnabledChange = ::setDiagnosticsVerboseEnabled,
                         onAvailabilityReportingEnabledChange = ::setAvailabilityReportingEnabled,
+                        onShowConnectionRouteChange = ::setShowConnectionRoute,
                         onExportDiagnostics = ::exportDiagnosticsLog,
                         onOpenTrafficStats = ::openTrafficStats,
                         feedbackState = feedbackState.copy(authenticated = authSignedIn),
@@ -1382,6 +1386,10 @@ class MainActivity : ComponentActivity() {
                             settingsVisible = true
                         },
                         onRefreshSubscription = { refreshSubscription(notifyUser = true) },
+                        showConnectionRoute = settingsState.showConnectionRoute,
+                        activeRouteEndpoint = currentSubscription?.endpoints
+                            ?.firstOrNull { it.id == snapshot.endpointId }
+                            ?.let { localizeEndpointTitle(it) },
                         onSettingsClick = {
                             settingsState = settingsState.copy(
                                 tunnelActive = snapshot.phase.isTunnelActive(),
@@ -3018,6 +3026,11 @@ class MainActivity : ComponentActivity() {
         settingsState = settingsState.copy(availabilityReportingEnabled = enabled)
     }
 
+    private fun setShowConnectionRoute(enabled: Boolean) {
+        settingsStore.setShowConnectionRoute(enabled)
+        settingsState = settingsState.copy(showConnectionRoute = enabled)
+    }
+
     private fun availabilityReporter(): AvailabilityReporter =
         AvailabilityReporter(applicationContext, settingsStore, networkIdentityProvider)
 
@@ -3855,6 +3868,7 @@ class MainActivity : ComponentActivity() {
     private fun onVersionLongClick() {
         experimentalRevealed = !experimentalRevealed
         settingsStore.setExperimentalRevealed(experimentalRevealed)
+        settingsState = settingsState.copy(experimentalRevealed = experimentalRevealed)
     }
 
     /** Revoking the consent is immediate; granting it always goes through

@@ -360,6 +360,8 @@
 <string name="availability_reporting_title">Availability statistics</string>
     <string name="availability_reporting_description">Off by default. When enabled, the app reports coarse connection evidence while you use the VPN: network type (Wi-Fi or mobile), country, carrier group, route type, whether the tunnel connected and passed traffic, failure kinds, minute-precision timestamps, aggregated seconds of working/degraded/unavailable time inside 15-minute buckets, and a coarse direct-internet baseline (ordinary, whitelist-only, absent or unknown). Reports never contain your account, device or network names, endpoint addresses, probe targets, or anything you do online. Uploads are signed in to prevent abuse, but the server stores no account reference — only a keyed pseudonym used to count distinct reporters — and deletes measurements after 35 days. When the server is unreachable, reports wait and are delivered later with their original measurement times.</string>
     <string name="diagnostics_verbose_title">Verbose logging</string>
+    <string name="connection_route_title">Connection route</string>
+    <string name="connection_route_description">Shows the active lane, entry point and exit of the tunnel on the main screen. Experimental diagnostics.</string>
     <string name="diagnostics_verbose_description">Adds detailed update-check events. Basic operational events are always kept locally.</string>
     <string name="diagnostics_privacy_description">The log contains event types, timings, sizes, versions and error classes. It does not contain subscription links, account identifiers, network names or traffic content.</string>
     <string name="diagnostics_export_title">Export diagnostic log</string>

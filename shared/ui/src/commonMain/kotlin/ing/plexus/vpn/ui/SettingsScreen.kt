@@ -116,6 +116,7 @@ fun SettingsScreen(
     onNightSaverAppToggle: (String, Boolean) -> Unit,
     onDiagnosticsVerboseEnabledChange: (Boolean) -> Unit,
     onAvailabilityReportingEnabledChange: (Boolean) -> Unit,
+    onShowConnectionRouteChange: (Boolean) -> Unit,
     onExportDiagnostics: () -> Unit,
     onOpenTrafficStats: () -> Unit,
     feedbackState: FeedbackUiState,
@@ -253,6 +254,7 @@ fun SettingsScreen(
             onBack = { onPageChange(SettingsPage.Home) },
             onDiagnosticsVerboseEnabledChange = onDiagnosticsVerboseEnabledChange,
             onAvailabilityReportingEnabledChange = onAvailabilityReportingEnabledChange,
+            onShowConnectionRouteChange = onShowConnectionRouteChange,
             onExportDiagnostics = onExportDiagnostics,
             modifier = modifier,
         )
@@ -1948,6 +1950,7 @@ private fun DiagnosticsSettingsScreen(
     onBack: () -> Unit,
     onDiagnosticsVerboseEnabledChange: (Boolean) -> Unit,
     onAvailabilityReportingEnabledChange: (Boolean) -> Unit,
+    onShowConnectionRouteChange: (Boolean) -> Unit,
     onExportDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1974,6 +1977,17 @@ private fun DiagnosticsSettingsScreen(
                 onCheckedChange = onAvailabilityReportingEnabledChange,
             )
             SettingsCaption(text = strings.availabilityReportingDescription)
+        }
+        if (state.experimentalRevealed) {
+            SettingsSection(title = null) {
+                FeatureSwitchRow(
+                    title = strings.connectionRouteTitle,
+                    checked = state.showConnectionRoute,
+                    enabled = true,
+                    onCheckedChange = onShowConnectionRouteChange,
+                )
+                SettingsCaption(text = strings.connectionRouteDescription)
+            }
         }
         SettingsSection(title = strings.diagnosticsExportTitle) {
             SettingsCaption(text = strings.diagnosticsPrivacyDescription)
