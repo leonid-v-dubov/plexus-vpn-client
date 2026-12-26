@@ -53,31 +53,23 @@ class VkturnFailoverTest {
     }
 
     @Test
-    fun `vkturn ranks last but stays inside the candidate window`() {
+    fun `vkturn ranks last inside the russian candidate window`() {
         val direct = endpoint("direct", EndpointRouteClass.Direct, title = "Moscow")
         val relay = endpoint("relay", EndpointRouteClass.MskRelay, title = "Moscow")
-        val xhttp = endpoint(
-            "xhttp",
-            EndpointRouteClass.XhttpFallback,
-            title = "Moscow",
-            protocol = TransportProtocol.VlessXhttp,
-        )
-        val vkturns = TransportFailoverPolicy.vkturnCandidates(listOf(direct, relay, xhttp))
+        val vkturns = TransportFailoverPolicy.vkturnCandidates(listOf(direct, relay))
 
         val ranked = EndpointSelectionPolicy.rank(
-            endpoints = listOf(direct, relay, xhttp) + vkturns,
+            endpoints = listOf(direct, relay) + vkturns,
             records = emptyList(),
             preferredEndpointId = null,
-            networkKey = "wifi:test;cc=de",
+            networkKey = "wifi:test;cc=ru",
         )
 
         val vkturnRanked = ranked.filter { TransportFailoverPolicy.isVkturnCandidateId(it.endpoint.id) }
         assertEquals(vkturns.map { it.id }.toSet(), vkturnRanked.map { it.endpoint.id }.toSet())
-        assertEquals(ranked.size, 5, "all five candidates keep a window seat")
-        // Both carriers rank below xhttp, and the cheaper direct path sorts
-        // deterministically ahead of the relayed one.
+        assertEquals(4, ranked.size, "both primaries and both vkturn carriers keep a window seat")
         assertTrue(ranked.indexOfFirst { TransportFailoverPolicy.isVkturnCandidateId(it.endpoint.id) } >
-            ranked.indexOfFirst { it.endpoint.id == "xhttp" })
+            ranked.indexOfFirst { it.endpoint.id == "relay" })
         assertEquals("moscow:vkturn@directudp", vkturnRanked.first().endpoint.id)
         assertEquals("moscow:vkturn@turn", vkturnRanked.last().endpoint.id)
     }
