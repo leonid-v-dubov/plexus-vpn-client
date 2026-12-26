@@ -2114,11 +2114,21 @@ class MainActivity : ComponentActivity() {
         pendingSpeedTestObservedReconnect = false
         pendingSpeedTestRestore = null
         activeSpeedTestRestore = null
+        // An interrupted measurement keeps its last live value as the row's
+        // result instead of being thrown away entirely: the live figure is a
+        // cumulative average over the bytes actually transferred (warmup
+        // excluded), so it is an honest — merely shorter — measurement. Only
+        // rows cancelled before their first live value (or while still
+        // connecting) fall back to idle.
         speedTestStates = speedTestStates.mapValues { (_, state) ->
-            if (state is SpeedTestRowState.Connecting || state is SpeedTestRowState.Measuring) {
-                SpeedTestRowState.Idle
-            } else {
-                state
+            val measuring = state as? SpeedTestRowState.Measuring
+            val measuredMbps = measuring?.mbps
+            when {
+                measuring != null && measuredMbps != null ->
+                    SpeedTestRowState.Result(measuredMbps, measuring.baselineMbps)
+                state is SpeedTestRowState.Connecting || state is SpeedTestRowState.Measuring ->
+                    SpeedTestRowState.Idle
+                else -> state
             }
         }
     }
