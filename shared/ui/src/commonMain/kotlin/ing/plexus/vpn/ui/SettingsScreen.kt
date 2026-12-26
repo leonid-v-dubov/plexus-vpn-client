@@ -351,7 +351,7 @@ private fun SettingsHomeScreen(
                 else -> strings.disabled
             }
             IconNavigationRow(
-                icon = { Icon(Icons.Default.Share, contentDescription = null, tint = plexusSemanticColors().accentBrand, modifier = Modifier.size(20.dp)) },
+                icon = { SplitArrowsGlyph(tint = plexusSemanticColors().accentBrand) },
                 title = strings.splitTunnelTitle,
                 summary = splitSummary,
                 enabled = capabilities.perAppSplitTunneling,

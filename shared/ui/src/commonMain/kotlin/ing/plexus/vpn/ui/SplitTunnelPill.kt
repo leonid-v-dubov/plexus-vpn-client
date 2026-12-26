@@ -70,12 +70,7 @@ fun SplitTunnelPill(
                 .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                imageVector = SplitPillIcons.Split,
-                contentDescription = state.contentDescription,
-                modifier = Modifier.size(14.dp),
-                tint = colors.textMuted,
-            )
+            SplitArrowsGlyph(tint = colors.textMuted, glyphSize = 14.dp)
             Spacer(modifier = Modifier.width(9.dp))
             SplitPillDivider()
             Box(
@@ -182,32 +177,6 @@ private fun SplitTunnelContourItem(
  * domains. Material iconography has no equivalents, so the paths mirror the
  * lucide originals as stroke-only vectors. */
 private object SplitPillIcons {
-    val Split: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "Split",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f,
-        ).path(
-            stroke = SolidColor(Color.Black),
-            strokeLineWidth = 2f,
-            strokeLineCap = StrokeCap.Round,
-            strokeLineJoin = StrokeJoin.Round,
-        ) {
-            // circle cx=18 cy=18 r=3, circle cx=6 cy=6 r=3, path M6 21V9a9 9 0 0 0 9 9
-            moveTo(15f, 18f)
-            arcToRelative(3f, 3f, 0f, false, false, 6f, 0f)
-            arcToRelative(3f, 3f, 0f, false, false, -6f, 0f)
-            moveTo(3f, 6f)
-            arcToRelative(3f, 3f, 0f, false, false, 6f, 0f)
-            arcToRelative(3f, 3f, 0f, false, false, -6f, 0f)
-            moveTo(6f, 21f)
-            verticalLineTo(9f)
-            arcToRelative(9f, 9f, 0f, false, false, 9f, 9f)
-        }.build()
-    }
-
     val Apps: ImageVector by lazy {
         ImageVector.Builder(
             name = "Apps",
