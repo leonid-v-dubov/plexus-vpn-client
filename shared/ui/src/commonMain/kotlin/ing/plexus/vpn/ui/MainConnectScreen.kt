@@ -515,22 +515,33 @@ fun MainConnectScreen(
                                     // so the row height never depends on the
                                     // selection (a second line used to push the
                                     // cards below down whenever fastest won).
-                                    Text(
-                                        text = if (automaticFastestEuSelected) {
-                                            fastestEuTarget?.title ?: strings.endpointFastestEu
-                                        } else {
-                                            selectorEndpoint?.title ?: strings.noEndpointsYet
-                                        },
+                                    // The title cluster owns the flexible share:
+                                    // inside it the caption takes only what it
+                                    // needs (fill=false, still ellipsis-capped),
+                                    // so the fastest badge stays glued to the city
+                                    // name instead of drifting onto the ping.
+                                    Row(
                                         modifier = Modifier.weight(1f),
-                                        color = colors.textPrimary,
-                                        fontSize = PlexusTypography.BodySmall.fontSize,
-                                        lineHeight = PlexusTypography.BodySmall.lineHeight,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (automaticFastestEuSelected && fastestEuTarget != null) {
-                                        FastestEuBadge()
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = if (automaticFastestEuSelected) {
+                                                fastestEuTarget?.title ?: strings.endpointFastestEu
+                                            } else {
+                                                selectorEndpoint?.title ?: strings.noEndpointsYet
+                                            },
+                                            modifier = Modifier.weight(1f, fill = false),
+                                            color = colors.textPrimary,
+                                            fontSize = PlexusTypography.BodySmall.fontSize,
+                                            lineHeight = PlexusTypography.BodySmall.lineHeight,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        if (automaticFastestEuSelected && fastestEuTarget != null) {
+                                            FastestEuBadge()
+                                        }
                                     }
                                     Text(
                                         text = selectorEndpoint?.latencyMs?.let { "$it ms" } ?: strings.latencyUnknown,
