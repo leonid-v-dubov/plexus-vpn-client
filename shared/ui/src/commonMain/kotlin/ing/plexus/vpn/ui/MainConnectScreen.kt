@@ -234,6 +234,13 @@ fun MainConnectScreen(
                     )
                 }
             }
+            // Vertical balance: the leftover screen height is split between
+            // the spacer above the hero and the flexible notification zone
+            // below it, so the connect button rests in the optical center of
+            // the upper area while the pill and the cards anchor to the
+            // bottom — instead of the whole composition packing to the top
+            // with dead space underneath the traffic chart.
+            Spacer(modifier = Modifier.weight(1f))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -304,14 +311,16 @@ fun MainConnectScreen(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            // Fixed-height gap between the hero and the content below. The
-            // refresh-failure notice floats INSIDE it bottom-aligned: the zone
-            // is always reserved, so the notice neither shifts the interface
-            // when it appears nor covers the split pill underneath it.
+            // Flexible gap between the hero and the content below — the second
+            // half of the vertical balance split (see the spacer above the
+            // hero). It never collapses below its old fixed height, so the
+            // refresh-failure notice still floats INSIDE it bottom-aligned
+            // without shifting the interface or covering the split pill.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(44.dp),
+                    .weight(1f)
+                    .heightIn(min = 44.dp),
                 contentAlignment = Alignment.BottomCenter,
             ) {
                 if (!refreshNotice.isNullOrBlank()) {
@@ -685,7 +694,6 @@ fun MainConnectScreen(
                     },
                 )
             }
-            Spacer(modifier = Modifier.weight(1f))
         }
         // Fallback placement only for the no-traffic-data case, where the mini
         // card (the hint's regular host) is absent from the screen.
