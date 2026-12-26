@@ -613,6 +613,20 @@ fun MainConnectScreen(
                                         modifier = Modifier.size(18.dp),
                                         tint = colors.accentBrand,
                                     )
+                                    // Tiny EU corner caption: the bolt alone
+                                    // reads as generic "fast", the caption
+                                    // pins it to the automatic EU mode like
+                                    // the badge inside the selector does.
+                                    Text(
+                                        text = "EU",
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(end = 5.dp, bottom = 4.dp),
+                                        color = colors.accentBrand,
+                                        fontSize = 7.sp,
+                                        lineHeight = 8.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
                                 }
                             }
                         }
