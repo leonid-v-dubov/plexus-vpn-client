@@ -2161,78 +2161,79 @@ class MainActivity : ComponentActivity() {
         return providerBaselineMbps.takeIf { providerBaselineNetworkKey == networkKey }
     }
 
-    /** Foreground entry-RTT refresh. Probes are skipped while the tunnel is
-     *  reconnecting or a speedtest is loading the path: those samples would
-     *  measure queueing rather than the idle latency users compare rows by. */
+    /** Foreground entry-RTT refresh. Probes are skipped only while a speedtest
+     *  is loading the path — that measurement genuinely saturates the radio.
+     *  They deliberately run through tunnel churn: reconnecting means the
+     *  tunnel is down and the direct path is nearly idle, so those samples are
+     *  honest — while pausing for churn starved the display exactly on the
+     *  flaky networks where users compare rows most. */
     private fun startEndpointPingLoop() {
         if (endpointPingJob?.isActive == true) return
         endpointPingJob = scope.launch {
+            seedEndpointPingsFromJournal()
+            var seedNetworkKey = networkIdentityProvider.currentNetworkKey()
             while (isActive) {
                 val current = subscription
+                // Entry RTTs are a property of the network they were measured
+                // on: switching wifi<->mobile invalidates every cached value,
+                // and the journal reseeds whatever the new network knows.
+                val networkKey = networkIdentityProvider.currentNetworkKey()
+                if (networkKey != seedNetworkKey) {
+                    seedNetworkKey = networkKey
+                    endpointPings = emptyMap()
+                    seedEndpointPingsFromJournal()
+                }
                 val measurementActive = speedTestStates.values.any {
                     it is SpeedTestRowState.Connecting || it is SpeedTestRowState.Measuring
                 }
-                val churning = snapshot.phase == ConnectionPhase.Selecting ||
-                    snapshot.phase == ConnectionPhase.Connecting ||
-                    snapshot.phase == ConnectionPhase.Reconnecting
-                if (current != null && !measurementActive && !churning) {
-                    val activeId = snapshot.endpointId.takeIf { snapshot.phase.isTunnelActive() }
-                    val rows = TransportFailoverPolicy.visibleEndpoints(current.endpoints, activeId)
-                    coroutineScope {
-                        rows.map { endpoint ->
-                            async {
-                                endpointPingProber.probe(endpoint)?.let { rtt ->
-                                    endpointPings = endpointPings + (endpoint.id to rtt.toInt())
-                                }
-                            }
-                        }.awaitAll()
-                    }
-                    probeRelayCoverage(current.endpoints)
+                if (current != null && !measurementActive) {
+                    probeAllEntryGroups(current.endpoints)
                 }
                 delay(EndpointPingRefreshMs)
             }
         }
     }
 
-    /** Relay ping-pool coverage. The display loop above probes only the visible
-     * rows, which collapse to one technical endpoint per exit — measuring only
-     * that preferred relay would lock the pool onto whatever the rendezvous
-     * hash picked first. Every physical relay group (entry host:port) therefore
-     * gets its own hourly measurement through one variant, because all decoy
-     * variants of a box share exactly that outer address. The cadence cap keeps
-     * this at a couple of TCP handshakes per hour per relay; groups whose
-     * evidence is missing or stale are probed on the next loop tick instead of
-     * waiting for the full hour. */
-    private suspend fun probeRelayCoverage(endpoints: List<Endpoint>) {
+    /** Probes one variant per physical entry group (host:port) and fans the
+     *  result out to every sibling variant sharing that entry. A TCP handshake
+     *  RTT is a property of the entry address — decoy and lane variants of the
+     *  same box share it exactly. Probing only the visible rows starved every
+     *  hidden variant, so each representative flip (active-wins) stranded the
+     *  row with no value at all. The sample also lands in the health journal,
+     *  which doubles as the relay-pool evidence the rendezvous selection
+     *  reads. */
+    private suspend fun probeAllEntryGroups(endpoints: List<Endpoint>) {
         val networkKey = networkIdentityProvider.currentNetworkKey()
-        val nowEpochSeconds = System.currentTimeMillis() / 1000L
-        val records = healthStore.load()
-            .filter { it.networkKey == networkKey }
-            .associateBy { it.endpointId }
-        val relayGroups = endpoints
-            .filter { it.routeClass == EndpointRouteClass.MskRelay }
+        val groups = endpoints
+            .filter { it.server.isNotBlank() && it.port in 1..65535 }
             .groupBy { it.server.lowercase() + ":" + it.port }
-        val stale = relayGroups.values.mapNotNull { group ->
-            val newestSample = group
-                .flatMap { records[it.id]?.pingSamples ?: emptyList() }
-                .maxByOrNull { it.atEpochSeconds }
-            if (newestSample != null &&
-                nowEpochSeconds - newestSample.atEpochSeconds < RelayCoverageProbeSeconds
-            ) {
-                null
-            } else {
-                group.first()
-            }
-        }
-        if (stale.isEmpty()) return
         coroutineScope {
-            stale.map { endpoint ->
+            groups.values.map { group ->
                 async {
-                    endpointPingProber.probe(endpoint)?.let { rtt ->
-                        healthRepository.recordPingSample(endpoint.id, networkKey, rtt)
+                    endpointPingProber.probe(group.first())?.let { rtt ->
+                        endpointPings = endpointPings + group.associate { it.id to rtt.toInt() }
+                        healthRepository.recordPingSample(group.first().id, networkKey, rtt)
                     }
                 }
             }.awaitAll()
+        }
+    }
+
+    /** The in-memory ping map dies with the process, but the journal's samples
+     *  are durable — seeding them back means rows render values within the
+     *  first composition instead of staying blank until the first probe cycle
+     *  completes. Only samples measured on the current network are reused. */
+    private fun seedEndpointPingsFromJournal() {
+        val networkKey = networkIdentityProvider.currentNetworkKey()
+        val seeded = healthStore.load()
+            .filter { it.networkKey == networkKey }
+            .mapNotNull { record ->
+                record.pingSamples.maxByOrNull { sample -> sample.atEpochSeconds }
+                    ?.let { newest -> record.endpointId to newest.rttMs.toInt() }
+            }
+            .toMap()
+        if (seeded.isNotEmpty()) {
+            endpointPings = endpointPings + seeded
         }
     }
 
@@ -4231,7 +4232,6 @@ class MainActivity : ComponentActivity() {
         private const val TunnelFailureRefreshMinBackoffMs = 60_000L
         private const val TunnelFailureRefreshPollSliceMs = 4_000L
         private const val NightTunnelFailureRefreshMinBackoffMs = 300_000L
-        private const val RelayCoverageProbeSeconds = 3_600L
         private const val SessionStatsTickIntervalMs = 1_000L
         private const val StateSettingsPage = "settings_page"
         private const val StateSubscriptionEditorVisible = "subscription_editor_visible"
