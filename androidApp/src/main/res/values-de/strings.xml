@@ -81,7 +81,7 @@
     <string name="subscription_ready">Abonnement installiert</string>
     <string name="refresh">Abo aktualisieren</string>
     <string name="refreshing">Wird aktualisiert…</string>
-    <string name="refresh_failed">Aktualisierung fehlgeschlagen: %1$s</string>
+    <string name="refresh_notice_connection">Abo konnte nicht aktualisiert werden — Verbindung prüfen</string>
     <string name="subscription_configs_updated">Konfigurationen aktualisiert</string>
     <string name="subscription_configs_current">Ihre Konfigurationen sind aktuell</string>
     <string name="no_subscription">Kein Abonnement installiert</string>

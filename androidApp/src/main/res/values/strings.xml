@@ -81,7 +81,7 @@
     <string name="subscription_ready">Subscription installed</string>
     <string name="refresh">Refresh subscription</string>
     <string name="refreshing">Refreshing…</string>
-    <string name="refresh_failed">Refresh failed: %1$s</string>
+    <string name="refresh_notice_connection">Couldn’t refresh the subscription — check your connection</string>
     <string name="subscription_configs_updated">Configs updated</string>
     <string name="subscription_configs_current">Your configs are up to date</string>
     <string name="no_subscription">No subscription installed</string>

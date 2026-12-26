@@ -520,8 +520,10 @@ class MainActivity : ComponentActivity() {
             val finland = stringResource(R.string.endpoint_finland)
             val moscow = stringResource(R.string.endpoint_moscow)
             val fallbackProfileTitle = stringResource(R.string.subscription_ready)
-            val refreshFailedTemplate = stringResource(R.string.refresh_failed)
-            val refreshReason = refreshError?.takeIf { it != dismissedRefreshError }?.let { stringResource(subscriptionErrorResource(it)) }
+            // The refresh notice is a complete short sentence per error class,
+            // never a template+reason composition — the composition duplicated
+            // itself ("refresh failed: failed to reach...") and wrapped badly.
+            val refreshNoticeText = refreshError?.takeIf { it != dismissedRefreshError }?.let { stringResource(refreshNoticeResource(it)) }
             val currentSubscription = subscription
             val networkKey = networkIdentityProvider.currentNetworkKey()
             val healthByEndpoint = healthRecords
@@ -1243,7 +1245,7 @@ class MainActivity : ComponentActivity() {
                         quotaText = quotaText,
                         quotaProgress = quotaProgress,
                         quotaExpiresText = quotaExpiresText,
-                        refreshNotice = refreshReason?.let { String.format(refreshFailedTemplate, it) },
+                        refreshNotice = refreshNoticeText,
                         onRefreshNoticeDismiss = { dismissedRefreshError = refreshError },
                         connectGlyph = connectGlyph,
                         splitPill = splitPillState,
@@ -3964,6 +3966,14 @@ class MainActivity : ComponentActivity() {
             routeClass = EndpointRouteClass.MskRelay,
         )
         return injected.id to listOf(injected) + usableEndpoints
+    }
+
+    private fun refreshNoticeResource(error: SubscriptionError): Int = when (error) {
+        SubscriptionError.NetworkUnavailable,
+        SubscriptionError.SecureConnectionFailed,
+        SubscriptionError.SubscriptionUnavailable,
+        -> R.string.refresh_notice_connection
+        else -> subscriptionErrorResource(error)
     }
 
     private fun subscriptionErrorResource(error: SubscriptionError): Int = when (error) {
