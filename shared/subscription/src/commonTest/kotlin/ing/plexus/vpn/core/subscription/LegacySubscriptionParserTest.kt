@@ -28,6 +28,29 @@ class LegacySubscriptionParserTest {
         "&spx=%2Fassets%2Fspider&fp=firefox#Plexus%20Finland%20%C2%B7%20Pixel"
 
     @Test
+    fun relayExitLanesDifferingOnlyByPortStayDistinctEndpoints() {
+        val mainLane = realityLink.replace("vpn.example:8443", "relay.example:443")
+            .substringBefore('#') + "&plexus-route=reality-msk#Plexus%20Helsinki"
+        val deLane = mainLane.replace("relay.example:443", "relay.example:8443")
+            .replace("plexus-route=reality-msk", "plexus-route=reality-msk-de")
+            .replace("Plexus%20Helsinki", "Plexus%20Nuremberg")
+        val result = LegacySubscriptionParser.parseEndpoints("$mainLane\n$deLane\n")
+        val success = assertIs<SubscriptionParseResult.Success>(result)
+        assertEquals(2, success.endpoints.size)
+        assertTrue(success.endpoints.any { it.routeId == "reality-msk" })
+        assertTrue(success.endpoints.any { it.routeId == "reality-msk-de" })
+    }
+
+    @Test
+    fun throttleLanePortMoveKeepsEndpointIdStable() {
+        val fast = realityLink.substringBefore('#') + "&plexus-route=reality-msk#Plexus%20Helsinki"
+        val slow = fast.replace("vpn.example:8443", "vpn.example:9443")
+        val fastParsed = assertIs<SubscriptionParseResult.Success>(LegacySubscriptionParser.parseEndpoints(fast))
+        val slowParsed = assertIs<SubscriptionParseResult.Success>(LegacySubscriptionParser.parseEndpoints(slow))
+        assertEquals(fastParsed.endpoints.single().id, slowParsed.endpoints.single().id)
+    }
+
+    @Test
     fun decodesBase64ShareLinkBody() {
         val raw = "$realityLink\n$xhttpLink\n"
         val encoded = Base64.encode(raw.encodeToByteArray())

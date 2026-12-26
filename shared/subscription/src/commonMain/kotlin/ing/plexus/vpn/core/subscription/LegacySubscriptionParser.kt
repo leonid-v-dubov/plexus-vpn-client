@@ -331,11 +331,21 @@ object LegacySubscriptionParser {
         // endpoint between the fast and slow lanes of the same host, and the
         // endpoint id must survive that transition so health history and the
         // user's manual selection are not reset twice a day. Distinct services
-        // never share host+uuid+transport parameters while differing only in port.
-        val canonical = listOf(
+        // never share host+uuid+transport parameters while differing only in port —
+        // but relay exit lanes DO exactly that: a per-exit lane is the same host,
+        // decoys and keys as the relay's main lane and differs only in port. The
+        // server-supplied route id is what separates those logical endpoints, and
+        // it is invariant across the throttle lane move, so keying on it preserves
+        // the original stability contract while keeping lane endpoints distinct.
+        val canonicalFields = mutableListOf(
             uuid, host, security, normalizedTransport, sni.orEmpty(),
             publicKey.orEmpty(), shortId.orEmpty(), flow.orEmpty(), path.orEmpty(), hostHeader.orEmpty(),
-        ).joinToString("|")
+        )
+        // Unrouted legacy links must hash byte-identically to the pre-route
+        // scheme, so the route segment joins the canonical form only when the
+        // server actually supplies one.
+        query["plexus-route"]?.lowercase()?.let(canonicalFields::add)
+        val canonical = canonicalFields.joinToString("|")
         return Endpoint(
             id = "vless-" + stableHexHash(canonical),
             title = displayTitle(fragment, host),
