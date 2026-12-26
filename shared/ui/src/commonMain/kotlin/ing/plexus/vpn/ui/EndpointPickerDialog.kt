@@ -100,6 +100,11 @@ fun EndpointPickerDialog(
                             it.title + " · " + (it.latencyMs?.let { latency -> "$latency ms" } ?: latencyUnknown)
                         } ?: latencyUnknown,
                         latencyMs = target?.latencyMs,
+                        latencyLeadingContent = target?.let { targetEndpoint ->
+                            endpointCountryForTitle(targetEndpoint.title)?.let { country ->
+                                { EndpointFlag(country = country, width = 15.dp, height = 10.dp) }
+                            }
+                        },
                         speedTestState = SpeedTestRowState.Idle,
                         speedTestContentDescription = speedTestContentDescription,
                         speedTestProviderLabel = speedTestProviderLabel,

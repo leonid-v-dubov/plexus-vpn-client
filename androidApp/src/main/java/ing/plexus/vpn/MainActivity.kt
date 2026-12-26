@@ -516,8 +516,13 @@ class MainActivity : ComponentActivity() {
             }
             val connectGlyph = painterResource(R.drawable.ic_connect_tunnel)
             val splashArtwork = painterResource(R.drawable.ic_splash_artwork)
-            val finland = stringResource(R.string.endpoint_finland)
-            val moscow = stringResource(R.string.endpoint_moscow)
+            val cityHelsinki = stringResource(R.string.endpoint_helsinki)
+            val cityFrankfurt = stringResource(R.string.endpoint_frankfurt)
+            val cityNuremberg = stringResource(R.string.endpoint_nuremberg)
+            val cityMoscow = stringResource(R.string.endpoint_moscow)
+            val countryFinland = stringResource(R.string.endpoint_finland)
+            val countryGermany = stringResource(R.string.endpoint_germany)
+            val countryRussia = stringResource(R.string.endpoint_russia)
             val fallbackProfileTitle = stringResource(R.string.subscription_ready)
             val refreshFailedTemplate = stringResource(R.string.refresh_failed)
             val refreshReason = refreshError?.takeIf { it != dismissedRefreshError }?.let { stringResource(subscriptionErrorResource(it)) }
@@ -542,8 +547,13 @@ class MainActivity : ComponentActivity() {
             }.orEmpty()
             val displayEndpoints = visibleEndpoints.map { endpoint ->
                 val localized = when (endpoint.title.lowercase()) {
-                    "finland" -> endpoint.copy(title = finland)
-                    "moscow" -> endpoint.copy(title = moscow)
+                    "finland" -> endpoint.copy(title = countryFinland)
+                    "germany" -> endpoint.copy(title = countryGermany)
+                    "russia" -> endpoint.copy(title = countryRussia)
+                    "helsinki" -> endpoint.copy(title = cityHelsinki)
+                    "frankfurt" -> endpoint.copy(title = cityFrankfurt)
+                    "nuremberg" -> endpoint.copy(title = cityNuremberg)
+                    "moscow" -> endpoint.copy(title = cityMoscow)
                     else -> endpoint
                 }
                 val health = healthByEndpoint[endpoint.id]

@@ -425,7 +425,7 @@ object LegacySubscriptionParser {
         if (decoded.isBlank()) return host
         val lower = decoded.lowercase()
         if (lower.startsWith("plexus-vless") || lower.startsWith("plexus-cf")) {
-            return if ("exit" in lower) "Moscow" else "Finland"
+            return if ("exit" in lower) "Moscow" else "Helsinki"
         }
         val firstPart = decoded.substringBefore('·').trim()
         val withoutBrand = firstPart.removePrefix("Plexus").trim()
