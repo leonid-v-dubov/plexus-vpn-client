@@ -10,6 +10,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -456,20 +458,92 @@ fun MainConnectScreen(
                             }
                         }
                     } else {
+                        // Selector row: the active endpoint box takes the width,
+                        // the subscription refresh lives in its own square button
+                        // beside it — the card needs no separate title row.
+                        val selectorEndpoint = selectedEndpoint
+                        val selectorShape = RoundedCornerShape(12.dp)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(
-                                text = strings.endpointsTitle,
-                                modifier = Modifier.weight(1f),
-                                color = colors.textMuted,
-                                fontSize = PlexusTypography.Caption.fontSize,
-                                lineHeight = PlexusTypography.Caption.lineHeight,
-                                fontWeight = FontWeight.SemiBold,
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(selectorShape)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                colors.accentBrand.copy(alpha = 0.12f),
+                                                Color.Transparent,
+                                            ),
+                                        ),
+                                    )
+                                    .border(1.dp, colors.accentBrand.copy(alpha = 0.35f), selectorShape)
+                                    .clickable { endpointPickerVisible = true }
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    if (automaticFastestEuSelected) {
+                                        SpeedometerGlyph(
+                                            tint = colors.accentBrand,
+                                            needlePosition = 0.72f,
+                                        )
+                                    } else {
+                                        selectorEndpoint?.let { endpoint ->
+                                            endpointCountryForTitle(endpoint.title)?.let { country ->
+                                                EndpointFlag(country = country, width = 30.dp, height = 20.dp)
+                                            }
+                                        }
+                                    }
+                                    // Always a single line: in fastest mode the
+                                    // concrete target joins the mode label inline,
+                                    // so the row height never depends on the
+                                    // selection (a second line used to push the
+                                    // cards below down whenever fastest won).
+                                    Text(
+                                        text = if (automaticFastestEuSelected) {
+                                            fastestEuTarget?.let { strings.endpointFastestEu + " · " + it.title }
+                                                ?: strings.endpointFastestEu
+                                        } else {
+                                            selectorEndpoint?.title ?: strings.noEndpointsYet
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                        color = colors.textPrimary,
+                                        fontSize = PlexusTypography.BodySmall.fontSize,
+                                        lineHeight = PlexusTypography.BodySmall.lineHeight,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = selectorEndpoint?.latencyMs?.let { "$it ms" } ?: strings.latencyUnknown,
+                                        color = colors.textPrimary,
+                                        fontSize = PlexusTypography.Caption.fontSize,
+                                        lineHeight = PlexusTypography.Caption.lineHeight,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.KeyboardArrowDown,
+                                        contentDescription = strings.endpointsTitle,
+                                        tint = colors.accentBrand,
+                                    )
+                                }
+                            }
                             if (hasSubscription) {
-                                IconButton(onClick = onRefreshSubscription, enabled = !refreshingSubscription) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(selectorShape)
+                                        .background(colors.surfaceRaised)
+                                        .border(1.dp, colors.border, selectorShape)
+                                        .clickable(enabled = !refreshingSubscription, onClick = onRefreshSubscription),
+                                    contentAlignment = Alignment.Center,
+                                ) {
                                     if (refreshingSubscription) {
                                         CircularProgressIndicator(
                                             modifier = Modifier.size(18.dp),
@@ -486,83 +560,6 @@ fun MainConnectScreen(
                                 }
                             }
                         }
-                        // Compact selector: the main screen shows only the active
-                        // choice, the full inventory lives in the picker dialog —
-                        // a growing multi-exit list must never outgrow the screen.
-                        val selectorEndpoint = selectedEndpoint
-                        val selectorShape = RoundedCornerShape(12.dp)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 6.dp)
-                                .clip(selectorShape)
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(
-                                            colors.accentBrand.copy(alpha = 0.12f),
-                                            Color.Transparent,
-                                        ),
-                                    ),
-                                )
-                                .border(1.dp, colors.accentBrand.copy(alpha = 0.35f), selectorShape)
-                                .clickable { endpointPickerVisible = true }
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                        ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            if (automaticFastestEuSelected) {
-                                SpeedometerGlyph(
-                                    tint = colors.accentBrand,
-                                    needlePosition = 0.72f,
-                                )
-                            } else {
-                                selectorEndpoint?.let { endpoint ->
-                                    endpointCountryForTitle(endpoint.title)?.let { country ->
-                                        EndpointFlag(country = country, width = 30.dp, height = 20.dp)
-                                    }
-                                }
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (automaticFastestEuSelected) {
-                                        strings.endpointFastestEu
-                                    } else {
-                                        selectorEndpoint?.title ?: strings.noEndpointsYet
-                                    },
-                                    color = colors.textPrimary,
-                                    fontSize = PlexusTypography.BodySmall.fontSize,
-                                    lineHeight = PlexusTypography.BodySmall.lineHeight,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (automaticFastestEuSelected && fastestEuTarget != null) {
-                                    Text(
-                                        text = fastestEuTarget.title,
-                                        color = colors.textMuted,
-                                        fontSize = PlexusTypography.Caption.fontSize,
-                                        lineHeight = PlexusTypography.Caption.lineHeight,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                            Text(
-                                text = selectorEndpoint?.latencyMs?.let { "$it ms" } ?: strings.latencyUnknown,
-                                color = colors.textPrimary,
-                                fontSize = PlexusTypography.Caption.fontSize,
-                                lineHeight = PlexusTypography.Caption.lineHeight,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Icon(
-                                imageVector = Icons.Default.KeyboardArrowDown,
-                                contentDescription = strings.endpointsTitle,
-                                tint = colors.accentBrand,
-                            )
-                        }
-                        }
                         if (quickSwitchEndpoints.isNotEmpty()) {
                             Text(
                                 text = strings.endpointsFrequentlyUsed,
@@ -571,19 +568,53 @@ fun MainConnectScreen(
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Medium,
                             )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                quickSwitchEndpoints.forEach { endpoint ->
-                                    QuickEndpointButton(
-                                        endpoint = endpoint,
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { onSelectEndpoint(endpoint.id) },
+                            // Flat scrolling rail of quick chips: natural-width
+                            // chips instead of the cramped weighted row, with
+                            // card-colored edge fades hinting the overflow.
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                val railState = rememberLazyListState()
+                                LazyRow(
+                                    state = railState,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    items(
+                                        count = quickSwitchEndpoints.size,
+                                        key = { quickSwitchEndpoints[it].id },
+                                    ) { index ->
+                                        val endpoint = quickSwitchEndpoints[index]
+                                        QuickEndpointButton(
+                                            endpoint = endpoint,
+                                            selected = endpoint.id == effectiveSelectedEndpointId,
+                                            onClick = { onSelectEndpoint(endpoint.id) },
+                                        )
+                                    }
+                                }
+                                if (railState.canScrollBackward) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.CenterStart)
+                                            .width(20.dp)
+                                            .height(40.dp)
+                                            .background(
+                                                Brush.horizontalGradient(
+                                                    listOf(colors.surface, Color.Transparent),
+                                                ),
+                                            ),
                                     )
                                 }
-                                if (quickSwitchEndpoints.size == 1) {
-                                    Spacer(modifier = Modifier.weight(1f))
+                                if (railState.canScrollForward) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.CenterEnd)
+                                            .width(20.dp)
+                                            .height(40.dp)
+                                            .background(
+                                                Brush.horizontalGradient(
+                                                    listOf(Color.Transparent, colors.surface),
+                                                ),
+                                            ),
+                                    )
                                 }
                             }
                         }
@@ -722,15 +753,18 @@ fun MainConnectScreen(
 @Composable
 private fun QuickEndpointButton(
     endpoint: Endpoint,
-    modifier: Modifier = Modifier,
+    selected: Boolean = false,
     onClick: () -> Unit,
 ) {
     val colors = plexusSemanticColors()
     Surface(
-        modifier = modifier.clip(RoundedCornerShape(PlexusRadius.Control)),
+        modifier = Modifier.clip(RoundedCornerShape(PlexusRadius.Control)),
         shape = RoundedCornerShape(PlexusRadius.Control),
-        color = colors.surfaceRaised,
-        border = BorderStroke(1.dp, colors.border),
+        color = if (selected) colors.accentBrand.copy(alpha = 0.12f) else colors.surfaceRaised,
+        border = BorderStroke(
+            1.dp,
+            if (selected) colors.accentBrand.copy(alpha = 0.5f) else colors.border,
+        ),
         onClick = onClick,
     ) {
         Row(
@@ -743,7 +777,6 @@ private fun QuickEndpointButton(
             }
             Text(
                 text = endpoint.title,
-                modifier = Modifier.weight(1f),
                 color = colors.textPrimary,
                 fontSize = PlexusTypography.Caption.fontSize,
                 lineHeight = PlexusTypography.Caption.lineHeight,
@@ -751,14 +784,14 @@ private fun QuickEndpointButton(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            endpoint.latencyMs?.let { latency ->
-                Text(
-                    text = "$latency",
-                    color = if (latency >= 100) colors.warning else colors.accentBrand,
-                    fontSize = PlexusTypography.Caption.fontSize,
-                    lineHeight = PlexusTypography.Caption.lineHeight,
-                )
-            }
+            Text(
+                text = endpoint.latencyMs?.toString() ?: "—",
+                color = endpoint.latencyMs?.let { latency ->
+                    if (latency >= 100) colors.warning else colors.accentBrand
+                } ?: colors.textMuted,
+                fontSize = PlexusTypography.Caption.fontSize,
+                lineHeight = PlexusTypography.Caption.lineHeight,
+            )
         }
     }
 }
