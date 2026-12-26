@@ -14,6 +14,11 @@ class VpnNotificationCountryLookupTest {
         assertEquals("ru", VpnNotificationCountryLookup.isoCountryCode("Moscow"))
         assertEquals("ru", VpnNotificationCountryLookup.isoCountryCode("Moskau"))
         assertEquals("ru", VpnNotificationCountryLookup.isoCountryCode("Россия"))
+        assertEquals("de", VpnNotificationCountryLookup.isoCountryCode("Frankfurt"))
+        assertEquals("de", VpnNotificationCountryLookup.isoCountryCode("Франкфурт"))
+        assertEquals("de", VpnNotificationCountryLookup.isoCountryCode("Nuremberg"))
+        assertEquals("de", VpnNotificationCountryLookup.isoCountryCode("Nürnberg"))
+        assertEquals("de", VpnNotificationCountryLookup.isoCountryCode("Нюрнберг"))
     }
 
     @Test

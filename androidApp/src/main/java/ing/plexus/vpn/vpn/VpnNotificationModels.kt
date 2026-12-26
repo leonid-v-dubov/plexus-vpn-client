@@ -100,6 +100,11 @@ object VpnNotificationCountryLookup {
         "russia" to "ru",
         "russland" to "ru",
         "россия" to "ru",
+        "frankfurt" to "de",
+        "франкфурт" to "de",
+        "nuremberg" to "de",
+        "nürnberg" to "de",
+        "нюрнберг" to "de",
     )
     private val localizedNames: List<Pair<String, String>> by lazy {
         val names = mutableListOf<Pair<String, String>>()

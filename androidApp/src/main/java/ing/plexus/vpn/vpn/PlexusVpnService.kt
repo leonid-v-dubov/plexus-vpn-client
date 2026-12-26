@@ -1843,6 +1843,11 @@ class PlexusVpnService : VpnService() {
 
     private fun localizedEndpointTitle(endpoint: Endpoint): String = when (endpoint.title.lowercase()) {
         "finland" -> text(R.string.endpoint_finland)
+        "germany" -> text(R.string.endpoint_germany)
+        "russia" -> text(R.string.endpoint_russia)
+        "helsinki" -> text(R.string.endpoint_helsinki)
+        "frankfurt" -> text(R.string.endpoint_frankfurt)
+        "nuremberg" -> text(R.string.endpoint_nuremberg)
         "moscow" -> text(R.string.endpoint_moscow)
         else -> endpoint.title
     }

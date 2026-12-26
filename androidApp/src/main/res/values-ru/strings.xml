@@ -34,6 +34,11 @@
     <string name="connection_failed">Ошибка подключения</string>
     <string name="endpoint_finland">Финляндия</string>
     <string name="endpoint_moscow">Москва</string>
+    <string name="endpoint_helsinki">Хельсинки</string>
+    <string name="endpoint_frankfurt">Франкфурт</string>
+    <string name="endpoint_nuremberg">Нюрнберг</string>
+    <string name="endpoint_germany">Германия</string>
+    <string name="endpoint_russia">Россия</string>
     <string name="endpoint_summary">Защищённый маршрут</string>
     <string name="endpoint_summary_xhttp">Защищённый маршрут через альтернативный транспорт</string>
     <string name="endpoint_unsupported">Эта точка подключения использует транспорт, который приложение пока не поддерживает</string>

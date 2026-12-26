@@ -30,6 +30,11 @@
     <string name="connection_failed">Connection failed</string>
     <string name="endpoint_finland">Finland</string>
     <string name="endpoint_moscow">Moscow</string>
+    <string name="endpoint_helsinki">Helsinki</string>
+    <string name="endpoint_frankfurt">Frankfurt</string>
+    <string name="endpoint_nuremberg">Nuremberg</string>
+    <string name="endpoint_germany">Germany</string>
+    <string name="endpoint_russia">Russia</string>
     <string name="endpoint_summary">Secure route</string>
     <string name="endpoint_summary_xhttp">Secure route through the alternate transport</string>
     <string name="endpoint_unsupported">This endpoint uses a transport the app does not support yet</string>
