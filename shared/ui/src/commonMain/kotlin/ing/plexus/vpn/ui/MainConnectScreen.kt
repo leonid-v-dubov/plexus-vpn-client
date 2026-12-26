@@ -51,6 +51,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -491,10 +494,15 @@ fun MainConnectScreen(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     if (automaticFastestEuSelected) {
-                                        SpeedometerGlyph(
-                                            tint = colors.accentBrand,
-                                            needlePosition = 0.72f,
-                                        )
+                                        val fastestCountry = fastestEuTarget?.let { endpointCountryForTitle(it.title) }
+                                        if (fastestCountry != null) {
+                                            EndpointFlag(country = fastestCountry, width = 30.dp, height = 20.dp)
+                                        } else {
+                                            SpeedometerGlyph(
+                                                tint = colors.accentBrand,
+                                                needlePosition = 0.72f,
+                                            )
+                                        }
                                     } else {
                                         selectorEndpoint?.let { endpoint ->
                                             endpointCountryForTitle(endpoint.title)?.let { country ->
@@ -509,8 +517,7 @@ fun MainConnectScreen(
                                     // cards below down whenever fastest won).
                                     Text(
                                         text = if (automaticFastestEuSelected) {
-                                            fastestEuTarget?.let { strings.endpointFastestEu + " · " + it.title }
-                                                ?: strings.endpointFastestEu
+                                            fastestEuTarget?.title ?: strings.endpointFastestEu
                                         } else {
                                             selectorEndpoint?.title ?: strings.noEndpointsYet
                                         },
@@ -522,6 +529,9 @@ fun MainConnectScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
+                                    if (automaticFastestEuSelected && fastestEuTarget != null) {
+                                        FastestEuBadge()
+                                    }
                                     Text(
                                         text = selectorEndpoint?.latencyMs?.let { "$it ms" } ?: strings.latencyUnknown,
                                         color = colors.textPrimary,
@@ -623,8 +633,6 @@ fun MainConnectScreen(
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(18.dp))
-
             if (trafficMini != null) {
                 val mini = trafficMini
                 TrafficMiniCard(
@@ -750,6 +758,60 @@ fun MainConnectScreen(
             )
         }
     }
+}
+
+// Compact auto-mode tag from the owner's mockup: lightning glyph + EU,
+// green-tinted — marks the fastest-EU automatic selection in the selector
+// without costing the row a second line.
+@Composable
+private fun FastestEuBadge() {
+    val colors = plexusSemanticColors()
+    val shape = RoundedCornerShape(6.dp)
+    Row(
+        modifier = Modifier
+            .clip(shape)
+            .background(colors.accentBrand.copy(alpha = 0.12f))
+            .border(1.dp, colors.accentBrand.copy(alpha = 0.25f), shape)
+            .padding(horizontal = 5.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Icon(
+            imageVector = FastestZapIcon,
+            contentDescription = null,
+            modifier = Modifier.size(9.dp),
+            tint = colors.accentBrand,
+        )
+        Text(
+            text = "EU",
+            color = colors.accentBrand,
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+// lucide "zap" lightning bolt, filled — material has no equivalent glyph.
+private val FastestZapIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "FastestZap",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).path(
+        fill = SolidColor(Color.Black),
+    ) {
+        moveTo(13f, 2f)
+        lineTo(3f, 14f)
+        horizontalLineToRelative(9f)
+        lineToRelative(-1f, 8f)
+        lineToRelative(10f, -12f)
+        horizontalLineToRelative(-9f)
+        lineToRelative(1f, -8f)
+        close()
+    }.build()
 }
 
 @Composable

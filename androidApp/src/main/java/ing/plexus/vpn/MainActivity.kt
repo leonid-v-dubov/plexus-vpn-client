@@ -593,7 +593,7 @@ class MainActivity : ComponentActivity() {
                 val latencyFill = candidates
                     .filter { candidate -> byUsage.none { it.id == candidate.id } }
                     .sortedBy { it.latencyMs ?: Int.MAX_VALUE }
-                (byUsage + latencyFill).distinctBy { it.id }.take(2)
+                (byUsage + latencyFill).distinctBy { it.id }
             }
             val platformLocale = LocalLocale.current.platformLocale
             val usedBytes = currentSubscription?.quota?.usedBytes
