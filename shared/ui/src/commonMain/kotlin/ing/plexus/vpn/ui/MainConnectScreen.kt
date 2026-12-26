@@ -43,10 +43,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
@@ -624,18 +627,42 @@ fun MainConnectScreen(
                             // Flat scrolling rail of quick chips: natural-width
                             // chips instead of the cramped weighted row, with
                             // card-colored edge fades hinting the overflow.
+                            // The scroll is circular per the owner mockup: once
+                            // the chips overflow the width they loop endlessly
+                            // instead of dead-ending at the last server. The
+                            // loop engages only after overflow is proven with a
+                            // single cycle — a rail that fits stays still
+                            // instead of showing duplicated chips.
                             Box(modifier = Modifier.fillMaxWidth()) {
                                 val railState = rememberLazyListState()
+                                val chipCount = quickSwitchEndpoints.size
+                                var railLoops by remember { mutableStateOf(false) }
+                                val railCycles = if (railLoops) RailLoopCycles else 1
+                                if (!railLoops) {
+                                    LaunchedEffect(chipCount) {
+                                        snapshotFlow { railState.canScrollForward }.first { it }
+                                        railLoops = true
+                                    }
+                                } else {
+                                    // Jump into the middle cycle only after the
+                                    // looped item count is composed — identical
+                                    // cycles make the jump invisible.
+                                    LaunchedEffect(Unit) {
+                                        railState.scrollToItem(chipCount * (RailLoopCycles / 2))
+                                    }
+                                }
                                 LazyRow(
                                     state = railState,
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     items(
-                                        count = quickSwitchEndpoints.size,
-                                        key = { quickSwitchEndpoints[it].id },
+                                        count = chipCount * railCycles,
+                                        key = { index ->
+                                            quickSwitchEndpoints[index % chipCount].id + "@" + (index / chipCount)
+                                        },
                                     ) { index ->
-                                        val endpoint = quickSwitchEndpoints[index]
+                                        val endpoint = quickSwitchEndpoints[index % chipCount]
                                         QuickEndpointButton(
                                             endpoint = endpoint,
                                             selected = endpoint.id == effectiveSelectedEndpointId,
@@ -818,6 +845,11 @@ private fun FastestEuBadge() {
         )
     }
 }
+
+// Quick-rail circular scroll depth: enough identical cycles that neither
+// end is reachable by realistic swiping or flinging — the rail feels
+// endless without a true wrap-around layout.
+private const val RailLoopCycles = 100
 
 // lucide "zap" lightning bolt, filled — material has no equivalent glyph.
 private val FastestZapIcon: ImageVector by lazy {
