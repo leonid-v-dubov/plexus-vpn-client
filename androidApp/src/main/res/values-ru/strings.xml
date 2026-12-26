@@ -222,9 +222,7 @@
     <string name="settings_subscription">Подписка</string>
     <string name="manage_subscription">Изменить подписку</string>
     <string name="enabled">Включено</string>
-    <string name="disabled">Выключено</string>
-    <string name="split_tunnel_active_short">Сплит-туннель включён</string>
-    <string name="kill_switch_active_short">Kill switch включён</string>
+    <string name="disabled">Выключено</string>    <string name="kill_switch_active_short">Kill switch включён</string>
     <string name="degraded">Соединение нестабильно</string>
     <string name="health_good">Хорошо</string>
     <string name="health_degraded">Деградировало</string>
@@ -427,9 +425,7 @@
     <string name="alwayson_hint_body">Когда система останавливает приложение, туннель гаснет и трафик идёт напрямую. «Постоянный VPN» это исправляет — блокировка необязательна.</string>
     <string name="alwayson_hint_action">Как включить</string>
     <string name="alwayson_hint_dismiss">Скрыть подсказку</string>
-    <string name="reliability_always_on_description">«Постоянный VPN» заставляет сам Android перезапускать туннель после того, как система остановила приложение, — без него восстановление ждёт собственного планировщика приложения, который OEM-режимы экономии могут надолго задерживать. «Блокировать соединения без VPN» дополнительно исключает прямой трафик в момент перезапуска ценой короткой паузы в связи.</string>
-    <string name="reliability_banner_ok">Фоновая работа разрешена</string>
-    <string name="reliability_banner_limited">Фоновая работа ограничена</string>
+    <string name="reliability_always_on_description">«Постоянный VPN» заставляет сам Android перезапускать туннель после того, как система остановила приложение, — без него восстановление ждёт собственного планировщика приложения, который OEM-режимы экономии могут надолго задерживать. «Блокировать соединения без VPN» дополнительно исключает прямой трафик в момент перезапуска ценой короткой паузы в связи.</string>    <string name="reliability_banner_limited">Фоновая работа ограничена</string>
     <string name="settings_support_diagnostics">Поддержка и диагностика</string>
     <string name="sign_out_confirm_title">Выйти?</string>
     <string name="sign_out_confirm_body">VPN-профиль и сессия входа будут удалены с этого устройства.</string>
@@ -445,6 +441,8 @@
     <string name="vkturn_consent_notification_channel_name">Оповещения о связи</string>
     <string name="vkturn_consent_notification_title">Все подключения не удались</string>
     <string name="vkturn_consent_notification_text">Доступен резервный канал. Нажмите, чтобы изучить риски и решить.</string>
+    <string name="split_pill_mode_except">кроме</string>
+    <string name="split_pill_mode_only">только</string>
     <string name="split_tunnel_tab_apps">Приложения</string>
     <string name="split_tunnel_tab_domains">Домены</string>
     <string name="split_tunnel_sync_on">Синхр. вкл</string>

@@ -88,6 +88,8 @@ fun MainConnectScreen(
     refreshNotice: String?,
     onRefreshNoticeDismiss: () -> Unit = {},
     connectGlyph: Painter,
+    splitPill: SplitTunnelPillState,
+    onSplitPillClick: () -> Unit = {},
     activeFeatureText: String?,
     onActiveFeatureClick: () -> Unit = {},
     sessionStats: SessionStatsUiState?,
@@ -297,39 +299,39 @@ fun MainConnectScreen(
             )
             Spacer(modifier = Modifier.height(44.dp))
             // The refresh-failure popup floats in this wrapper right above the
-            // endpoints card, covering the active-feature pill zone. It is an
-            // overlay, so the fixed layout never shifts when it appears.
+            // endpoints card, covering the status-pill zone. It is an overlay,
+            // so appearing never shifts the rows beneath it.
             Box(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-            Box(
+            Column(
                 modifier = Modifier
-                    .height(33.dp)
-                    .padding(top = 10.dp)
+                    .padding(top = 8.dp)
                     .fillMaxWidth(),
-                contentAlignment = Alignment.TopCenter,
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                // The active-feature pill and the background-work pill share
-                // this zone side by side — both are compact status+entry
-                // chips of the same visual rank, so they split the width
-                // evenly like the quick-switch row below does.
-                val hasFeaturePill = !activeFeatureText.isNullOrBlank()
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (hasFeaturePill) {
-                        Surface(
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(PlexusRadius.Pill),
-                            color = colors.surfaceRaised,
-                            border = BorderStroke(1.dp, colors.accentBrand.copy(alpha = 0.55f)),
-                            onClick = onActiveFeatureClick,
-                        ) {
+                // Condition notifications live ABOVE the split pill as plain
+                // dot+text lines — no pill chrome: they belong to the
+                // notification family (persistent type — they stay while the
+                // underlying condition holds), not to the status-pill family.
+                // The background-work warning appears only while battery
+                // optimization actually restricts background operation.
+                val hasFeatureNotice = !activeFeatureText.isNullOrBlank()
+                val showReliabilityNotice = batteryOptimizationExempt == false
+                if (hasFeatureNotice || showReliabilityNotice) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (hasFeatureNotice) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(PlexusRadius.Small))
+                                    .clickable(onClick = onActiveFeatureClick)
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -348,48 +350,40 @@ fun MainConnectScreen(
                                 )
                             }
                         }
-                    }
-                    Surface(
-                        modifier = if (hasFeaturePill) Modifier.weight(1f) else Modifier,
-                        shape = RoundedCornerShape(PlexusRadius.Pill),
-                        color = colors.surfaceRaised,
-                        border = BorderStroke(1.dp, colors.border),
-                        onClick = onReliabilityClick,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            Box(
+                        if (showReliabilityNotice) {
+                            Row(
                                 modifier = Modifier
-                                    .size(6.dp)
-                                    .background(
-                                        when (batteryOptimizationExempt) {
-                                            true -> colors.accentBrand
-                                            false -> colors.warning
-                                            null -> colors.textMuted
-                                        },
-                                        CircleShape,
-                                    ),
-                            )
-                            Text(
-                                text = when (batteryOptimizationExempt) {
-                                    true -> strings.reliabilityBannerOk
-                                    false -> strings.reliabilityBannerLimited
-                                    null -> strings.reliabilityTitle
-                                },
-                                modifier = Modifier.padding(start = 6.dp),
-                                color = colors.textMuted,
-                                fontSize = PlexusTypography.Caption.fontSize,
-                                lineHeight = PlexusTypography.Caption.lineHeight,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                                    .clip(RoundedCornerShape(PlexusRadius.Small))
+                                    .clickable(onClick = onReliabilityClick)
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .background(colors.warning, CircleShape),
+                                )
+                                Text(
+                                    text = strings.reliabilityBannerLimited,
+                                    modifier = Modifier.padding(start = 6.dp),
+                                    color = colors.textMuted,
+                                    fontSize = PlexusTypography.Caption.fontSize,
+                                    lineHeight = PlexusTypography.Caption.lineHeight,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
+                // The always-visible split-tunnel pill stretches to the card
+                // width below it: each contour segment centers in its half.
+                SplitTunnelPill(
+                    state = splitPill,
+                    onClick = onSplitPillClick,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
 
             // Spacer matching the card's top padding, so the popup bottom

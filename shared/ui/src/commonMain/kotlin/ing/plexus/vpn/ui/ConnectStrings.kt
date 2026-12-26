@@ -47,7 +47,6 @@ data class ConnectScreenStrings(
     val speedTestProviderLabel: String,
     val speedTestFailedLabel: String,
     val reliabilityTitle: String,
-    val reliabilityBannerOk: String,
     val reliabilityBannerLimited: String,
     val alwaysOnHintTitle: String,
     val alwaysOnHintBody: String,

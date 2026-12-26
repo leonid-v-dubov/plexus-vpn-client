@@ -138,6 +138,7 @@ import ing.plexus.vpn.ui.TrafficMiniUiState
 import ing.plexus.vpn.ui.TrafficStatsScreen
 import ing.plexus.vpn.ui.TrafficStatsStrings
 import ing.plexus.vpn.ui.VpnSettingsUiState
+import ing.plexus.vpn.ui.SplitTunnelPillState
 import ing.plexus.vpn.vpn.NightSaverController
 import ing.plexus.vpn.vpn.PendingTunnelStart
 import ing.plexus.vpn.vpn.PlexusVpnService
@@ -664,7 +665,6 @@ class MainActivity : ComponentActivity() {
                 speedTestProviderLabel = stringResource(R.string.speed_test_provider_label),
                 speedTestFailedLabel = stringResource(R.string.speed_test_failed),
                 reliabilityTitle = stringResource(R.string.reliability_title),
-                reliabilityBannerOk = stringResource(R.string.reliability_banner_ok),
                 reliabilityBannerLimited = stringResource(R.string.reliability_banner_limited),
                 alwaysOnHintTitle = stringResource(R.string.alwayson_hint_title),
                 alwaysOnHintBody = stringResource(R.string.alwayson_hint_body),
@@ -1038,13 +1038,19 @@ class MainActivity : ComponentActivity() {
                 } else {
                     null
                 },
-                if (settingsState.splitTunnelEnabled && settingsState.splitTunnelExclusions.isNotEmpty()) {
-                    stringResource(R.string.split_tunnel_active_short)
-                } else {
-                    null
-                },
                 if (settingsState.killSwitchEnabled) stringResource(R.string.kill_switch_active_short) else null,
             ).joinToString(" · ").ifBlank { null }
+            val splitPillState = SplitTunnelPillState(
+                appsActive = settingsState.splitTunnelAppsEnabled,
+                appsMode = settingsState.splitTunnelAppsMode,
+                domainsActive = settingsState.splitTunnelDomainsEnabled,
+                domainsMode = settingsState.splitTunnelDomainsMode,
+                appsLabel = stringResource(R.string.split_tunnel_tab_apps),
+                domainsLabel = stringResource(R.string.split_tunnel_tab_domains),
+                excludeBadge = stringResource(R.string.split_pill_mode_except),
+                includeBadge = stringResource(R.string.split_pill_mode_only),
+                contentDescription = stringResource(R.string.split_tunnel_title),
+            )
             PlexusVpnTheme(themeMode = settingsState.themeMode) {
                 val forcedSignIn = subscription == null && (!authSignedIn || authFailed || provisionFailed)
                 val requestedSignIn = signInRequested && !authSignedIn
@@ -1240,10 +1246,22 @@ class MainActivity : ComponentActivity() {
                         refreshNotice = refreshReason?.let { String.format(refreshFailedTemplate, it) },
                         onRefreshNoticeDismiss = { dismissedRefreshError = refreshError },
                         connectGlyph = connectGlyph,
+                        splitPill = splitPillState,
+                        onSplitPillClick = {
+                            settingsState = settingsState.copy(
+                                tunnelActive = snapshot.phase.isTunnelActive(),
+                                hardLockdownEnabled = currentHardLockdownState(),
+                                alwaysOnEnabled = currentAlwaysOnState(),
+                                batteryOptimizationExempt = batteryOptimizationExempt,
+                            )
+                            settingsPage = SettingsPage.SplitTunneling
+                            settingsRootPage = SettingsPage.SplitTunneling
+                            settingsVisible = true
+                        },
                         activeFeatureText = activeFeatureText,
                         onActiveFeatureClick = {
-                            val targetPage = if (settingsState.splitTunnelEnabled) {
-                                SettingsPage.SplitTunneling
+                            val targetPage = if (settingsState.killSwitchEnabled) {
+                                SettingsPage.KillSwitch
                             } else {
                                 SettingsPage.Reliability
                             }

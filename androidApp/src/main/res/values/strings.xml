@@ -214,9 +214,7 @@
     <string name="settings_subscription">Subscription</string>
     <string name="manage_subscription">Change subscription</string>
     <string name="enabled">Enabled</string>
-    <string name="disabled">Disabled</string>
-    <string name="split_tunnel_active_short">Split tunneling on</string>
-    <string name="kill_switch_active_short">Kill switch on</string>
+    <string name="disabled">Disabled</string>    <string name="kill_switch_active_short">Kill switch on</string>
     <string name="degraded">Connection unstable</string>
     <string name="health_good">Good</string>
     <string name="health_degraded">Degraded</string>
@@ -419,9 +417,7 @@
     <string name="alwayson_hint_body">When the system stops the app, the tunnel stays down and traffic goes direct. Always-on VPN fixes this — blocking is optional.</string>
     <string name="alwayson_hint_action">How to enable</string>
     <string name="alwayson_hint_dismiss">Dismiss hint</string>
-    <string name="reliability_always_on_description">Always-on VPN makes Android itself restart the tunnel after the system stops the app — without it, restoration waits for the app\'s own scheduler, which OEM idle modes can delay heavily. "Block connections without VPN" additionally stops traffic from going direct during the restart gap, at the cost of a short connectivity pause.</string>
-    <string name="reliability_banner_ok">Background operation unrestricted</string>
-    <string name="reliability_banner_limited">Background operation restricted</string>
+    <string name="reliability_always_on_description">Always-on VPN makes Android itself restart the tunnel after the system stops the app — without it, restoration waits for the app\'s own scheduler, which OEM idle modes can delay heavily. "Block connections without VPN" additionally stops traffic from going direct during the restart gap, at the cost of a short connectivity pause.</string>    <string name="reliability_banner_limited">Background operation restricted</string>
     <string name="settings_support_diagnostics">Support &amp; diagnostics</string>
     <string name="sign_out_confirm_title">Sign out?</string>
     <string name="sign_out_confirm_body">The VPN profile and sign-in session are removed from this device.</string>
@@ -437,6 +433,8 @@
     <string name="vkturn_consent_notification_channel_name">Connectivity alerts</string>
     <string name="vkturn_consent_notification_title">All connections failed</string>
     <string name="vkturn_consent_notification_text">A reserve channel is available. Tap to review its risks and decide.</string>
+    <string name="split_pill_mode_except">except</string>
+    <string name="split_pill_mode_only">only</string>
     <string name="split_tunnel_tab_apps">Apps</string>
     <string name="split_tunnel_tab_domains">Domains</string>
     <string name="split_tunnel_sync_on">Sync on</string>
