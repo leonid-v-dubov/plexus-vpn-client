@@ -46,6 +46,34 @@ class VpnSettingsStore(context: Context) {
         availabilityReportingEnabled = availabilityReportingEnabled(),
     )
 
+    /** Device-local manual endpoint switch statistics backing the quick-switch
+     * row on the main screen. Counts never sync across devices: they describe
+     * habits on this device only. Manual concrete selections are counted, the
+     * automatic mode id is not. */
+    fun recordEndpointUse(endpointId: String) {
+        val counts = endpointUsageCounts().toMutableMap()
+        counts[endpointId] = (counts[endpointId] ?: 0) + 1
+        val serialized = counts.entries
+            .sortedByDescending { it.value }
+            .take(12)
+            .joinToString(";") { "${it.key}:${it.value}" }
+        preferences.edit().putString(KeyEndpointUseCounts, serialized).apply()
+    }
+
+    fun endpointUsageCounts(): Map<String, Int> =
+        preferences.getString(KeyEndpointUseCounts, null)
+            ?.split(";")
+            ?.mapNotNull { entry ->
+                val parts = entry.split(":")
+                if (parts.size == 2) {
+                    parts[0] to (parts[1].toIntOrNull() ?: return@mapNotNull null)
+                } else {
+                    null
+                }
+            }
+            ?.toMap()
+            .orEmpty()
+
     fun setThemeMode(mode: PlexusThemeMode) {
         preferences.edit().putString(KeyThemeMode, mode.name).apply()
     }
@@ -618,6 +646,7 @@ class VpnSettingsStore(context: Context) {
     companion object {
         private const val PreferencesName = "vpn_settings"
         private const val KeyThemeMode = "theme_mode"
+        private const val KeyEndpointUseCounts = "endpoint_use_counts"
         private const val KeyLanguage = "language"
         private const val KeySplitTunnelEnabled = "split_tunnel_enabled"
         private const val KeySplitTunnelAppsEnabled = "split_tunnel_apps_enabled"

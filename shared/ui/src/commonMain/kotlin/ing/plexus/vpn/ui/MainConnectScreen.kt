@@ -8,6 +8,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -47,6 +48,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -57,6 +59,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import ing.plexus.design.PlexusRadius
 import ing.plexus.design.PlexusSemanticColors
 import ing.plexus.design.PlexusTypography
@@ -71,6 +74,7 @@ fun MainConnectScreen(
     snapshot: ConnectionSnapshot,
     errorMessage: String?,
     endpoints: List<Endpoint>,
+    quickSwitchEndpoints: List<Endpoint> = emptyList(),
     selectedEndpointId: String?,
     automaticFastestEuSelected: Boolean,
     automaticFastestEuTargetId: String?,
@@ -82,8 +86,10 @@ fun MainConnectScreen(
     quotaExpiresText: String?,
     trafficAxisLabels: List<String>? = null,
     refreshNotice: String?,
+    onRefreshNoticeDismiss: () -> Unit = {},
     connectGlyph: Painter,
     activeFeatureText: String?,
+    onActiveFeatureClick: () -> Unit = {},
     sessionStats: SessionStatsUiState?,
     trafficMini: TrafficMiniUiState?,
     onTrafficClick: () -> Unit,
@@ -289,38 +295,149 @@ fun MainConnectScreen(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(44.dp))
+            // The refresh-failure popup floats in this wrapper right above the
+            // endpoints card, covering the active-feature pill zone. It is an
+            // overlay, so the fixed layout never shifts when it appears.
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier
                     .height(33.dp)
-                    .padding(top = 10.dp),
+                    .padding(top = 10.dp)
+                    .fillMaxWidth(),
                 contentAlignment = Alignment.TopCenter,
             ) {
-                if (!activeFeatureText.isNullOrBlank()) {
+                // The active-feature pill and the background-work pill share
+                // this zone side by side — both are compact status+entry
+                // chips of the same visual rank, so they split the width
+                // evenly like the quick-switch row below does.
+                val hasFeaturePill = !activeFeatureText.isNullOrBlank()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (hasFeaturePill) {
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(PlexusRadius.Pill),
+                            color = colors.surfaceRaised,
+                            border = BorderStroke(1.dp, colors.accentBrand.copy(alpha = 0.55f)),
+                            onClick = onActiveFeatureClick,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .background(colors.accentBrand, CircleShape),
+                                )
+                                Text(
+                                    text = activeFeatureText.orEmpty(),
+                                    modifier = Modifier.padding(start = 6.dp),
+                                    color = colors.textMuted,
+                                    fontSize = PlexusTypography.Caption.fontSize,
+                                    lineHeight = PlexusTypography.Caption.lineHeight,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
                     Surface(
+                        modifier = if (hasFeaturePill) Modifier.weight(1f) else Modifier,
                         shape = RoundedCornerShape(PlexusRadius.Pill),
                         color = colors.surfaceRaised,
-                        border = BorderStroke(1.dp, colors.accentBrand.copy(alpha = 0.55f)),
+                        border = BorderStroke(1.dp, colors.border),
+                        onClick = onReliabilityClick,
                     ) {
-                        Text(
-                            text = activeFeatureText,
+                        Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            color = colors.textMuted,
-                            fontSize = PlexusTypography.Caption.fontSize,
-                            lineHeight = PlexusTypography.Caption.lineHeight,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .background(
+                                        when (batteryOptimizationExempt) {
+                                            true -> colors.accentBrand
+                                            false -> colors.warning
+                                            null -> colors.textMuted
+                                        },
+                                        CircleShape,
+                                    ),
+                            )
+                            Text(
+                                text = when (batteryOptimizationExempt) {
+                                    true -> strings.reliabilityBannerOk
+                                    false -> strings.reliabilityBannerLimited
+                                    null -> strings.reliabilityTitle
+                                },
+                                modifier = Modifier.padding(start = 6.dp),
+                                color = colors.textMuted,
+                                fontSize = PlexusTypography.Caption.fontSize,
+                                lineHeight = PlexusTypography.Caption.lineHeight,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
 
+            // Spacer matching the card's top padding, so the popup bottom
+            // lands exactly on the card's top edge.
+            Spacer(modifier = Modifier.height(14.dp))
+                }
+
+            if (!refreshNotice.isNullOrBlank()) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 7.dp)
+                        .fillMaxWidth(),
+                    shape = RoundedCornerShape(PlexusRadius.Control),
+                    color = colors.surfaceRaised,
+                    border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.6f)),
+                    shadowElevation = 8.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = refreshNotice,
+                            modifier = Modifier.weight(1f),
+                            color = colors.warning,
+                            fontSize = PlexusTypography.Caption.fontSize,
+                            lineHeight = PlexusTypography.Caption.lineHeight,
+                        )
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = strings.close,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(PlexusRadius.Pill))
+                                .clickable(onClick = onRefreshNoticeDismiss)
+                                .padding(8.dp)
+                                .size(16.dp),
+                            tint = colors.textMuted,
+                        )
+                    }
+                }
+            }
+            }
 
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 14.dp, bottom = 14.dp),
+                    .padding(bottom = 14.dp),
                 shape = RoundedCornerShape(PlexusRadius.Card),
                 color = colors.surface,
                 border = BorderStroke(1.dp, colors.border),
@@ -379,14 +496,27 @@ fun MainConnectScreen(
                         // choice, the full inventory lives in the picker dialog —
                         // a growing multi-exit list must never outgrow the screen.
                         val selectorEndpoint = selectedEndpoint
-                        Row(
+                        val selectorShape = RoundedCornerShape(12.dp)
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(PlexusRadius.Control))
+                                .padding(top = 6.dp)
+                                .clip(selectorShape)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            colors.accentBrand.copy(alpha = 0.12f),
+                                            Color.Transparent,
+                                        ),
+                                    ),
+                                )
+                                .border(1.dp, colors.accentBrand.copy(alpha = 0.35f), selectorShape)
                                 .clickable { endpointPickerVisible = true }
-                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                        ) {
+                        Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             if (automaticFastestEuSelected) {
                                 SpeedometerGlyph(
@@ -396,7 +526,7 @@ fun MainConnectScreen(
                             } else {
                                 selectorEndpoint?.let { endpoint ->
                                     endpointCountryForTitle(endpoint.title)?.let { country ->
-                                        EndpointFlag(country = country)
+                                        EndpointFlag(country = country, width = 30.dp, height = 20.dp)
                                     }
                                 }
                             }
@@ -410,7 +540,7 @@ fun MainConnectScreen(
                                     color = colors.textPrimary,
                                     fontSize = PlexusTypography.BodySmall.fontSize,
                                     lineHeight = PlexusTypography.BodySmall.lineHeight,
-                                    fontWeight = FontWeight.Medium,
+                                    fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -427,84 +557,47 @@ fun MainConnectScreen(
                             }
                             Text(
                                 text = selectorEndpoint?.latencyMs?.let { "$it ms" } ?: strings.latencyUnknown,
-                                color = colors.textMuted,
+                                color = colors.textPrimary,
                                 fontSize = PlexusTypography.Caption.fontSize,
                                 lineHeight = PlexusTypography.Caption.lineHeight,
+                                fontWeight = FontWeight.Medium,
                             )
                             Icon(
                                 imageVector = Icons.Default.KeyboardArrowDown,
                                 contentDescription = strings.endpointsTitle,
-                                tint = colors.textMuted,
+                                tint = colors.accentBrand,
                             )
                         }
-                    }
-                    if (!refreshNotice.isNullOrBlank()) {
-                        Text(
-                            text = refreshNotice,
-                            modifier = Modifier.padding(top = 6.dp),
-                            color = colors.warning,
-                            fontSize = PlexusTypography.Caption.fontSize,
-                            lineHeight = PlexusTypography.Caption.lineHeight,
-                        )
+                        }
+                        if (quickSwitchEndpoints.isNotEmpty()) {
+                            Text(
+                                text = strings.endpointsFrequentlyUsed,
+                                modifier = Modifier.padding(start = 2.dp, top = 8.dp, bottom = 5.dp),
+                                color = colors.textMuted,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                quickSwitchEndpoints.forEach { endpoint ->
+                                    QuickEndpointButton(
+                                        endpoint = endpoint,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { onSelectEndpoint(endpoint.id) },
+                                    )
+                                }
+                                if (quickSwitchEndpoints.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
                     }
                 }
             }
-            Spacer(modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.height(18.dp))
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(PlexusRadius.Control))
-                        .clickable(onClick = onReliabilityClick),
-                    shape = RoundedCornerShape(PlexusRadius.Control),
-                    color = colors.surface,
-                    border = BorderStroke(1.dp, colors.border),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(9.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .background(
-                                    when (batteryOptimizationExempt) {
-                                        true -> colors.accentBrand
-                                        false -> colors.warning
-                                        null -> colors.textMuted
-                                    },
-                                    CircleShape,
-                                ),
-                        )
-                        Text(
-                            text = when (batteryOptimizationExempt) {
-                                true -> strings.reliabilityBannerOk
-                                false -> strings.reliabilityBannerLimited
-                                null -> strings.reliabilityTitle
-                            },
-                            modifier = Modifier.weight(1f),
-                            color = colors.textMuted,
-                            fontSize = PlexusTypography.Caption.fontSize,
-                            lineHeight = PlexusTypography.Caption.lineHeight,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = strings.reliabilityTitle,
-                            tint = colors.textMuted,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-            }
             if (trafficMini != null) {
                 val mini = trafficMini
                 TrafficMiniCard(
@@ -539,6 +632,7 @@ fun MainConnectScreen(
                     },
                 )
             }
+            Spacer(modifier = Modifier.weight(1f))
             if (!errorMessage.isNullOrBlank()) {
                 Surface(
                     modifier = Modifier
@@ -593,13 +687,13 @@ fun MainConnectScreen(
             speedTestStates = speedTestStates,
             speedTestContentDescription = strings.measureSpeed,
             speedTestProviderLabel = strings.speedTestProviderLabel,
+            speedTestFailedLabel = strings.speedTestFailedLabel,
             latencyUnknown = strings.latencyUnknown,
             onSelectEndpoint = { endpointId ->
                 endpointPickerVisible = false
                 onSelectEndpoint(endpointId)
             },
             onSpeedTestClick = { endpointId ->
-                endpointPickerVisible = false
                 speedTestTarget = endpointId
             },
             onDismiss = { endpointPickerVisible = false },
@@ -627,6 +721,50 @@ fun MainConnectScreen(
                 },
                 onDismiss = { speedTestTarget = null },
             )
+        }
+    }
+}
+
+@Composable
+private fun QuickEndpointButton(
+    endpoint: Endpoint,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val colors = plexusSemanticColors()
+    Surface(
+        modifier = modifier.clip(RoundedCornerShape(PlexusRadius.Control)),
+        shape = RoundedCornerShape(PlexusRadius.Control),
+        color = colors.surfaceRaised,
+        border = BorderStroke(1.dp, colors.border),
+        onClick = onClick,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            endpointCountryForTitle(endpoint.title)?.let { country ->
+                EndpointFlag(country = country)
+            }
+            Text(
+                text = endpoint.title,
+                modifier = Modifier.weight(1f),
+                color = colors.textPrimary,
+                fontSize = PlexusTypography.Caption.fontSize,
+                lineHeight = PlexusTypography.Caption.lineHeight,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            endpoint.latencyMs?.let { latency ->
+                Text(
+                    text = "$latency",
+                    color = if (latency >= 100) colors.warning else colors.accentBrand,
+                    fontSize = PlexusTypography.Caption.fontSize,
+                    lineHeight = PlexusTypography.Caption.lineHeight,
+                )
+            }
         }
     }
 }

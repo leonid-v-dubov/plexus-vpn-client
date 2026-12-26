@@ -66,6 +66,7 @@
     <string name="subscription_auto_refresh_label">Automatische Aktualisierung</string>
     <string name="subscription_auto_refresh_every_hours">alle %1$d Std.</string>
     <string name="endpoints_title">Endpunkte</string>
+    <string name="endpoints_frequently_used">Häufig verwendet</string>
     <string name="endpoint_fastest_eu">Schnellster in der EU</string>
     <string name="no_endpoints_yet">Endpunkte erscheinen hier, nachdem das Abonnement aktualisiert wurde.</string>
     <string name="subscription_input_title">Geben Sie Ihren Plexus-Abonnementlink ein</string>
@@ -293,6 +294,7 @@
     <string name="speed_test_size_less">Weniger Daten</string>
     <string name="speed_test_size_accurate">Genauer</string>
     <string name="speed_test_provider_label">Direkt</string>
+    <string name="speed_test_failed">Fehler</string>
     <string name="appearance_caption">Personalisierung</string>
     <string name="vpn_features_caption">Sicherheit</string>
     <string name="subscription_caption">Tarif</string>

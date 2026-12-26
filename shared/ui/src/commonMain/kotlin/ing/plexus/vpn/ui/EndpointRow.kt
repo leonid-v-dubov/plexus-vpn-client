@@ -38,6 +38,7 @@ fun EndpointRow(
     speedTestState: SpeedTestRowState,
     speedTestContentDescription: String,
     speedTestProviderLabel: String,
+    speedTestFailedLabel: String,
     onSpeedTestClick: () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -104,6 +105,7 @@ fun EndpointRow(
                     enabled = enabled,
                     contentDescription = speedTestContentDescription,
                     providerLabel = speedTestProviderLabel,
+                    failedLabel = speedTestFailedLabel,
                     onClick = onSpeedTestClick,
                 )
             }

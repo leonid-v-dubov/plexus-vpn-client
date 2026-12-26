@@ -39,7 +39,7 @@
     <string name="endpoint_unsupported">Эта точка подключения использует транспорт, который приложение пока не поддерживает</string>
     <string name="health_unknown">Неизвестно</string>
     <string name="latency_unknown">—</string>
-    <string name="session_uptime_label">Аптайм</string>
+    <string name="session_uptime_label">Время работы</string>
     <string name="traffic_title">Трафик</string>
     <string name="traffic_mini_title">Трафик за 24 ч</string>
     <string name="traffic_vpn_label">Через VPN</string>
@@ -70,6 +70,7 @@
     <string name="subscription_auto_refresh_label">Автообновление</string>
     <string name="subscription_auto_refresh_every_hours">каждые %1$d ч</string>
     <string name="endpoints_title">Точки подключения</string>
+    <string name="endpoints_frequently_used">Часто используемые</string>
     <string name="endpoint_fastest_eu">Самый быстрый в EU</string>
     <string name="no_endpoints_yet">Точки подключения появятся здесь после обновления подписки.</string>
     <string name="subscription_input_title">Введите ссылку на подписку Plexus</string>
@@ -301,6 +302,7 @@
     <string name="speed_test_size_less">Меньше данных</string>
     <string name="speed_test_size_accurate">Точнее</string>
     <string name="speed_test_provider_label">Напрямую</string>
+    <string name="speed_test_failed">Сбой</string>
     <string name="appearance_caption">Персонализация</string>
     <string name="vpn_features_caption">Безопасность</string>
     <string name="subscription_caption">Тариф</string>

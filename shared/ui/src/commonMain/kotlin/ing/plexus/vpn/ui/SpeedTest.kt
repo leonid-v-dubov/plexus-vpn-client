@@ -86,6 +86,7 @@ fun SpeedTestAction(
     enabled: Boolean,
     contentDescription: String,
     providerLabel: String,
+    failedLabel: String = "-",
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -155,7 +156,7 @@ fun SpeedTestAction(
                     needlePosition = 0f,
                 )
                 Text(
-                    text = "-",
+                    text = failedLabel,
                     color = colors.error,
                     fontSize = PlexusTypography.Caption.fontSize,
                     lineHeight = PlexusTypography.Caption.lineHeight,

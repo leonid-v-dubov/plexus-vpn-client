@@ -210,6 +210,9 @@ class MainActivity : ComponentActivity() {
     private var registrationPolicyError by mutableStateOf(false)
     private var registrationSuccess by mutableStateOf(false)
     private var refreshError by mutableStateOf<SubscriptionError?>(null)
+    // User-dismissed refresh failure: the popup stays hidden while the same
+    // error persists, but reappears after a recovery-and-failure cycle.
+    private var dismissedRefreshError by mutableStateOf<SubscriptionError?>(null)
     private var settingsVisible by mutableStateOf(false)
     private var trafficStatsVisible by mutableStateOf(false)
     private var trafficQuarterHours by mutableStateOf<List<TrafficBucket>>(emptyList())
@@ -219,6 +222,7 @@ class MainActivity : ComponentActivity() {
     private val trafficStatsStore by lazy { TrafficStatsStore.getInstance(applicationContext) }
     private var entrySplashVisible by mutableStateOf(false)
     private var settingsPage by mutableStateOf(SettingsPage.Home)
+    private var settingsRootPage by mutableStateOf(SettingsPage.Home)
     private var settingsState by mutableStateOf(VpnSettingsUiState())
     private var batteryOptimizationExempt by mutableStateOf<Boolean?>(null)
     private var alwaysOnHintVisible by mutableStateOf(false)
@@ -244,6 +248,7 @@ class MainActivity : ComponentActivity() {
     private var networkCountryIso by mutableStateOf<String?>(null)
     private var speedTestStates by mutableStateOf<Map<String, SpeedTestRowState>>(emptyMap())
     private var speedTestSizeBytes by mutableStateOf(DefaultSpeedTestBytes)
+    private var endpointUsageVersion by mutableStateOf(0)
     private var pendingSpeedTestEndpointId: String? = null
     private var pendingSpeedTestObservedReconnect = false
     private var pendingSpeedTestRestore: SpeedTestRestore? = null
@@ -322,6 +327,9 @@ class MainActivity : ComponentActivity() {
         settingsVisible = savedInstanceState?.getBoolean(StateSettingsVisible, false) ?: false
         trafficStatsVisible = savedInstanceState?.getBoolean(StateTrafficStatsVisible, false) ?: false
         settingsPage = savedInstanceState?.getString(StateSettingsPage)
+            ?.let { runCatching { SettingsPage.valueOf(it) }.getOrNull() }
+            ?: SettingsPage.Home
+        settingsRootPage = savedInstanceState?.getString(StateSettingsRootPage)
             ?.let { runCatching { SettingsPage.valueOf(it) }.getOrNull() }
             ?: SettingsPage.Home
         subscriptionEditorVisible = savedInstanceState?.getBoolean(StateSubscriptionEditorVisible, false) ?: false
@@ -478,11 +486,15 @@ class MainActivity : ComponentActivity() {
             }
             BackHandler(enabled = settingsVisible || trafficStatsVisible) {
                 if (trafficStatsVisible) {
+                    // Traffic stats float above whatever opened them: settings
+                    // stay mounted underneath, so closing lands back in the
+                    // settings tree for settings-originated opens and on the
+                    // main screen for main-originated ones.
                     trafficStatsVisible = false
-                } else if (settingsPage == SettingsPage.Home) {
+                } else if (settingsPage == settingsRootPage) {
                     settingsVisible = false
                 } else {
-                    settingsPage = SettingsPage.Home
+                    settingsPage = settingsRootPage
                     subscriptionEditorVisible = false
                 }
             }
@@ -503,11 +515,12 @@ class MainActivity : ComponentActivity() {
                 if (!entrySplashVisible) maybeShowAvailabilityPrompt()
             }
             val connectGlyph = painterResource(R.drawable.ic_connect_tunnel)
+            val splashArtwork = painterResource(R.drawable.ic_splash_artwork)
             val finland = stringResource(R.string.endpoint_finland)
             val moscow = stringResource(R.string.endpoint_moscow)
             val fallbackProfileTitle = stringResource(R.string.subscription_ready)
             val refreshFailedTemplate = stringResource(R.string.refresh_failed)
-            val refreshReason = refreshError?.let { stringResource(subscriptionErrorResource(it)) }
+            val refreshReason = refreshError?.takeIf { it != dismissedRefreshError }?.let { stringResource(subscriptionErrorResource(it)) }
             val currentSubscription = subscription
             val networkKey = networkIdentityProvider.currentNetworkKey()
             val healthByEndpoint = healthRecords
@@ -556,6 +569,19 @@ class MainActivity : ComponentActivity() {
                 } else {
                     selectionPlan?.preferredEndpointId
                 }
+            val quickSwitchEndpoints = endpointUsageVersion.let {
+                val counts = settingsStore.endpointUsageCounts()
+                val candidates = displayEndpoints.filter {
+                    it.protocol != TransportProtocol.Unsupported && it.id != uiSelectedEndpointId
+                }
+                val byUsage = candidates
+                    .filter { (counts[it.id] ?: 0) > 0 }
+                    .sortedByDescending { counts[it.id] ?: 0 }
+                val latencyFill = candidates
+                    .filter { candidate -> byUsage.none { it.id == candidate.id } }
+                    .sortedBy { it.latencyMs ?: Int.MAX_VALUE }
+                (byUsage + latencyFill).distinctBy { it.id }.take(2)
+            }
             val platformLocale = LocalLocale.current.platformLocale
             val usedBytes = currentSubscription?.quota?.usedBytes
             val totalBytes = currentSubscription?.quota?.totalBytes
@@ -620,6 +646,7 @@ class MainActivity : ComponentActivity() {
                 sessionUploadLabel = stringResource(R.string.session_upload_label),
                 endpointsTitle = stringResource(R.string.endpoints_title),
                 endpointFastestEu = stringResource(R.string.endpoint_fastest_eu),
+                endpointsFrequentlyUsed = stringResource(R.string.endpoints_frequently_used),
                 noEndpointsYet = stringResource(R.string.no_endpoints_yet),
                 importSubscription = stringResource(R.string.import_subscription),
                 subscriptionReady = stringResource(R.string.subscription_ready),
@@ -635,6 +662,7 @@ class MainActivity : ComponentActivity() {
                 speedTestSizeLess = stringResource(R.string.speed_test_size_less),
                 speedTestSizeAccurate = stringResource(R.string.speed_test_size_accurate),
                 speedTestProviderLabel = stringResource(R.string.speed_test_provider_label),
+                speedTestFailedLabel = stringResource(R.string.speed_test_failed),
                 reliabilityTitle = stringResource(R.string.reliability_title),
                 reliabilityBannerOk = stringResource(R.string.reliability_banner_ok),
                 reliabilityBannerLimited = stringResource(R.string.reliability_banner_limited),
@@ -1171,8 +1199,19 @@ class MainActivity : ComponentActivity() {
                         onSignOut = ::signOutAndWipeLocalProfile,
                         page = settingsPage,
                         onPageChange = { page ->
-                            settingsPage = page
-                            if (page != SettingsPage.Subscription) subscriptionEditorVisible = false
+                            if (page == SettingsPage.Home && settingsRootPage != SettingsPage.Home &&
+                                settingsPage == settingsRootPage
+                            ) {
+                                // A shortcut-entered settings session (feature pill,
+                                // reliability banner) is rooted at its detail page:
+                                // backing out of the root leaves the settings instead
+                                // of teleporting the user into a home screen they
+                                // never entered through.
+                                settingsVisible = false
+                            } else {
+                                settingsPage = page
+                                if (page != SettingsPage.Subscription) subscriptionEditorVisible = false
+                            }
                         },
                         homeScrollState = settingsHomeScrollState,
                         versionText = "Plexus VPN " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")",
@@ -1188,6 +1227,7 @@ class MainActivity : ComponentActivity() {
                         snapshot = snapshot,
                         errorMessage = errorMessage,
                         endpoints = displayEndpoints,
+                        quickSwitchEndpoints = quickSwitchEndpoints,
                         selectedEndpointId = uiSelectedEndpointId,
                         automaticFastestEuSelected = automaticFastestEuSelected,
                         automaticFastestEuTargetId = automaticFastestEuTarget?.id,
@@ -1198,8 +1238,25 @@ class MainActivity : ComponentActivity() {
                         quotaProgress = quotaProgress,
                         quotaExpiresText = quotaExpiresText,
                         refreshNotice = refreshReason?.let { String.format(refreshFailedTemplate, it) },
+                        onRefreshNoticeDismiss = { dismissedRefreshError = refreshError },
                         connectGlyph = connectGlyph,
                         activeFeatureText = activeFeatureText,
+                        onActiveFeatureClick = {
+                            val targetPage = if (settingsState.splitTunnelEnabled) {
+                                SettingsPage.SplitTunneling
+                            } else {
+                                SettingsPage.Reliability
+                            }
+                            settingsState = settingsState.copy(
+                                tunnelActive = snapshot.phase.isTunnelActive(),
+                                hardLockdownEnabled = currentHardLockdownState(),
+                                alwaysOnEnabled = currentAlwaysOnState(),
+                                batteryOptimizationExempt = batteryOptimizationExempt,
+                            )
+                            settingsPage = targetPage
+                            settingsRootPage = targetPage
+                            settingsVisible = true
+                        },
                         sessionStats = sessionStats,
                         trafficAxisLabels = trafficNowSec.let { nowSec ->
                             listOf(-24L, -18L, -12L, -6L, 0L).map { offsetHours ->
@@ -1237,6 +1294,7 @@ class MainActivity : ComponentActivity() {
                                 batteryOptimizationExempt = batteryOptimizationExempt,
                             )
                             settingsPage = SettingsPage.Reliability
+                            settingsRootPage = SettingsPage.Reliability
                             settingsVisible = true
                         },
                         alwaysOnHintVisible = alwaysOnHintVisible,
@@ -1249,6 +1307,7 @@ class MainActivity : ComponentActivity() {
                                 batteryOptimizationExempt = batteryOptimizationExempt,
                             )
                             settingsPage = SettingsPage.Reliability
+                            settingsRootPage = SettingsPage.Reliability
                             settingsVisible = true
                         },
                         onAlwaysOnHintDismiss = ::noteAlwaysOnHintInteraction,
@@ -1274,9 +1333,10 @@ class MainActivity : ComponentActivity() {
                             null
                         },
                         onPauseClick = { showPauseDialog = true },
-                        onSelectEndpoint = ::selectEndpoint,
+                        onSelectEndpoint = { selectEndpoint(it, userInitiated = true) },
                         onOpenSubscriptionSettings = {
                             settingsPage = SettingsPage.Subscription
+                            settingsRootPage = SettingsPage.Subscription
                             // The account-driven Get-configuration action is the primary
                             // path now — land on the choice view, not the URL editor.
                             subscriptionEditorVisible = false
@@ -1292,6 +1352,7 @@ class MainActivity : ComponentActivity() {
                                 batteryOptimizationExempt = batteryOptimizationExempt,
                             )
                             settingsPage = SettingsPage.Home
+                            settingsRootPage = SettingsPage.Home
                             settingsVisible = true
                         },
                     )
@@ -1511,7 +1572,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             if (entrySplashVisible) {
-                EntrySplashOverlay(tile = connectGlyph) { entrySplashVisible = false }
+                EntrySplashOverlay(artwork = splashArtwork) { entrySplashVisible = false }
             }
             }
         }
@@ -1604,6 +1665,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(StateSettingsVisible, settingsVisible)
+        outState.putString(StateSettingsRootPage, settingsRootPage.name)
         outState.putBoolean(StateTrafficStatsVisible, trafficStatsVisible)
         outState.putString(StateSettingsPage, settingsPage.name)
         outState.putBoolean(StateSubscriptionEditorVisible, subscriptionEditorVisible)
@@ -1845,6 +1907,7 @@ class MainActivity : ComponentActivity() {
                     subscription = result.snapshot
                     provisionVkturnDevicePeer(result.snapshot)
                     refreshError = null
+                    dismissedRefreshError = null
                     subscriptionError = null
                     provisionSettingsError = false
                     subscriptionEditorVisible = false
@@ -2189,7 +2252,11 @@ class MainActivity : ComponentActivity() {
             ?: plan.endpoints.firstOrNull()
     }
 
-    private fun selectEndpoint(endpointId: String, invalidateSpeedTest: Boolean = true) {
+    private fun selectEndpoint(
+        endpointId: String,
+        invalidateSpeedTest: Boolean = true,
+        userInitiated: Boolean = false,
+    ) {
         if (invalidateSpeedTest) cancelSpeedTestMeasurement()
         val current = subscription
         val resolvedEndpointId = if (endpointId == TransportFailoverPolicy.AutomaticFastestEuEndpointId && current != null) {
@@ -2206,8 +2273,24 @@ class MainActivity : ComponentActivity() {
             snapshot.endpointId != resolvedEndpointId &&
             !sameLogicalExit(snapshot.endpointId, resolvedEndpointId)
         subscription = repository.selectEndpoint(endpointId)
+        if (endpointId != TransportFailoverPolicy.AutomaticFastestEuEndpointId) {
+            settingsStore.recordEndpointUse(endpointId)
+            endpointUsageVersion++
+        }
         errorMessage = null
-        if (restartTunnel) connectTunnel()
+        if (restartTunnel) {
+            connectTunnel()
+        } else if (userInitiated && !snapshot.phase.isTunnelActive()) {
+            // A deliberate tap on an endpoint is connect intent: in Error/Idle
+            // nothing restarts the tunnel by itself, so the tap must mirror the
+            // hero button's disclosure/consent flow instead of only storing the
+            // selection. Internal restore paths never pass userInitiated.
+            if (!vpnDisclosureAccepted()) {
+                showVpnDisclosure = true
+            } else {
+                beginVpnConsent()
+            }
+        }
     }
 
     private fun setThemeMode(mode: PlexusThemeMode) {
@@ -3486,6 +3569,7 @@ class MainActivity : ComponentActivity() {
                 subscription = result.snapshot
                 provisionVkturnDevicePeer(result.snapshot)
                 refreshError = null
+                    dismissedRefreshError = null
                 subscriptionError = null
                 subscriptionEditorVisible = false
                 if (reconnectTunnel) {
@@ -3522,6 +3606,7 @@ class MainActivity : ComponentActivity() {
         subscriptionEditorVisible = false
         subscriptionError = null
         refreshError = null
+                    dismissedRefreshError = null
         errorMessage = null
     }
 
@@ -3565,6 +3650,7 @@ class MainActivity : ComponentActivity() {
                     subscription = result.snapshot
                     provisionVkturnDevicePeer(result.snapshot)
                     refreshError = null
+                    dismissedRefreshError = null
                     if (snapshot.phase == ConnectionPhase.Error) {
                         beginVpnConsent()
                     }
@@ -3580,7 +3666,20 @@ class MainActivity : ComponentActivity() {
                 } else {
                     backoffMs
                 }
-                delay(sleepMs)
+                // The backoff can reach tens of minutes, but the tunnel may
+                // recover on its own in the meantime (the user connecting
+                // another endpoint is the common case). Sleeping blind would
+                // keep refreshingSubscription true — and the spinner turning —
+                // long after the recovery, so the wait is sliced and the loop
+                // condition re-evaluated every few seconds.
+                var sleptMs = 0L
+                while (sleptMs < sleepMs && isActive && subscription != null &&
+                    snapshot.phase == ConnectionPhase.Error
+                ) {
+                    val sliceMs = (sleepMs - sleptMs).coerceAtMost(TunnelFailureRefreshPollSliceMs)
+                    delay(sliceMs)
+                    sleptMs += sliceMs
+                }
                 backoffMs = (backoffMs * 2).coerceAtMost(30 * 60_000L)
             }
             refreshingSubscription = false
@@ -3980,7 +4079,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openTrafficStats() {
-        settingsVisible = false
         trafficStatsVisible = true
         refreshTrafficStats()
     }
@@ -4035,9 +4133,11 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val StateSettingsVisible = "settings_visible"
+        private const val StateSettingsRootPage = "settings_root_page"
         private const val StateTrafficStatsVisible = "traffic_stats_visible"
         private const val EndpointPingRefreshMs = 30_000L
         private const val TunnelFailureRefreshMinBackoffMs = 60_000L
+        private const val TunnelFailureRefreshPollSliceMs = 4_000L
         private const val NightTunnelFailureRefreshMinBackoffMs = 300_000L
         private const val RelayCoverageProbeSeconds = 3_600L
         private const val SessionStatsTickIntervalMs = 1_000L
