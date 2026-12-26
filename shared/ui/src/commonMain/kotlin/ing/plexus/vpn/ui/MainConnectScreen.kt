@@ -171,7 +171,9 @@ fun MainConnectScreen(
         paused -> pausedUntilText.orEmpty()
         snapshot.phase == ConnectionPhase.Connecting || snapshot.phase == ConnectionPhase.Reconnecting ||
             snapshot.phase == ConnectionPhase.Selecting -> ""
-        else -> snapshot.detail.orEmpty()
+        // Client-side failures (consent denied, no endpoints) never reach the
+        // service snapshot — they surface only through errorMessage.
+        else -> snapshot.detail.orEmpty().ifBlank { errorMessage.orEmpty() }
     }
     val connectEnabled = selectedEndpoint != null && selectedEndpoint.protocol != TransportProtocol.Unsupported
     var speedTestTarget by remember { mutableStateOf<String?>(null) }
@@ -302,10 +304,52 @@ fun MainConnectScreen(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(modifier = Modifier.height(44.dp))
-            // The refresh-failure popup floats in this wrapper right above the
-            // endpoints card, covering the status-pill zone. It is an overlay,
-            // so appearing never shifts the rows beneath it.
+            // Fixed-height gap between the hero and the content below. The
+            // refresh-failure notice floats INSIDE it bottom-aligned: the zone
+            // is always reserved, so the notice neither shifts the interface
+            // when it appears nor covers the split pill underneath it.
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                if (!refreshNotice.isNullOrBlank()) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 2.dp),
+                        shape = RoundedCornerShape(PlexusRadius.Control),
+                        color = colors.surfaceRaised,
+                        border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.6f)),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = refreshNotice,
+                                modifier = Modifier.weight(1f),
+                                color = colors.warning,
+                                fontSize = PlexusTypography.Caption.fontSize,
+                                lineHeight = PlexusTypography.Caption.lineHeight,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = strings.close,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(PlexusRadius.Pill))
+                                    .clickable(onClick = onRefreshNoticeDismiss)
+                                    .padding(6.dp)
+                                    .size(16.dp),
+                                tint = colors.textMuted,
+                            )
+                        }
+                    }
+                }
+            }
             Box(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.fillMaxWidth()) {
             Column(
@@ -320,43 +364,6 @@ fun MainConnectScreen(
                 // underlying condition holds), not to the status-pill family.
                 // The background-work warning appears only while battery
                 // optimization actually restricts background operation.
-                // The refresh-failure notice is the persistent-error member of
-                // the notification family: it lives IN THE FLOW at the top of
-                // the notification zone — the old floating overlay covered the
-                // always-visible split pill whenever the notice was up.
-                if (!refreshNotice.isNullOrBlank()) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 6.dp),
-                        shape = RoundedCornerShape(PlexusRadius.Control),
-                        color = colors.surfaceRaised,
-                        border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.6f)),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = refreshNotice,
-                                modifier = Modifier.weight(1f),
-                                color = colors.warning,
-                                fontSize = PlexusTypography.Caption.fontSize,
-                                lineHeight = PlexusTypography.Caption.lineHeight,
-                            )
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = strings.close,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(PlexusRadius.Pill))
-                                    .clickable(onClick = onRefreshNoticeDismiss)
-                                    .padding(8.dp)
-                                    .size(16.dp),
-                                tint = colors.textMuted,
-                            )
-                        }
-                    }
-                }
                 val hasFeatureNotice = !activeFeatureText.isNullOrBlank()
                 val showReliabilityNotice = batteryOptimizationExempt == false
                 if (hasFeatureNotice || showReliabilityNotice) {
@@ -679,23 +686,6 @@ fun MainConnectScreen(
                 )
             }
             Spacer(modifier = Modifier.weight(1f))
-            if (!errorMessage.isNullOrBlank()) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 24.dp),
-                    shape = RoundedCornerShape(PlexusRadius.Control),
-                    color = colors.errorTint,
-                ) {
-                    Text(
-                        text = errorMessage,
-                        modifier = Modifier.padding(12.dp),
-                        color = colors.error,
-                        fontSize = PlexusTypography.BodySmall.fontSize,
-                        lineHeight = PlexusTypography.BodySmall.lineHeight,
-                    )
-                }
-            }
         }
         // Fallback placement only for the no-traffic-data case, where the mini
         // card (the hint's regular host) is absent from the screen.
