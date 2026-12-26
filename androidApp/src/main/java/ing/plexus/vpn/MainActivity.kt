@@ -471,6 +471,14 @@ class MainActivity : ComponentActivity() {
                 when (serviceSnapshot.phase) {
                     ConnectionPhase.Connected -> {
                         errorMessage = null
+                        // A working tunnel proves the network is back, so a
+                        // leftover network-class refresh notice is stale noise.
+                        // Account/content-class errors survive: a connect on
+                        // cached endpoints says nothing about the account.
+                        if (refreshError?.let { isNetworkClassRefreshError(it) } == true) {
+                            refreshError = null
+                            dismissedRefreshError = null
+                        }
                     }
                     ConnectionPhase.Error -> {
                         errorMessage = connectErrorText(serviceSnapshot.error, serviceSnapshot.failureClass)
@@ -3710,7 +3718,12 @@ class MainActivity : ComponentActivity() {
                     }
                     break
                 }
-                refreshError = result.error
+                // A network-class failure of this background cascade only
+                // echoes the tunnel failure that triggered it — the user
+                // already sees the network is dead, and the routine refresh
+                // cadence (server-driven, floor 24h) owns staleness. Only
+                // account/content-class errors carry independent information.
+                refreshError = result.error?.takeUnless { isNetworkClassRefreshError(it) }
                 if (result.error == SubscriptionError.NoSubscription) {
                     subscription = null
                     break
@@ -3755,7 +3768,12 @@ class MainActivity : ComponentActivity() {
                 provisionVkturnDevicePeer(refreshed)
                 reconcileSplitTunnelSync()
             }
-            refreshError = result.error
+            // Network-class noise is surfaced only when the user asked for
+            // the refresh themselves — background attempts (the daily cadence)
+            // fail silently because there is nothing actionable in them.
+            refreshError = result.error?.takeUnless {
+                !notifyUser && isNetworkClassRefreshError(it)
+            }
             if (result.error == SubscriptionError.NoSubscription) {
                 subscription = null
             }
@@ -4000,6 +4018,18 @@ class MainActivity : ComponentActivity() {
             routeClass = EndpointRouteClass.MskRelay,
         )
         return injected.id to listOf(injected) + usableEndpoints
+    }
+
+    /** Errors whose only content is "the network did not cooperate". They are
+     *  meaningful when the user explicitly asked for a refresh, but pure noise
+     *  when raised by background machinery during a tunnel failure — the dead
+     *  tunnel already communicates exactly the same fact. */
+    private fun isNetworkClassRefreshError(error: SubscriptionError): Boolean = when (error) {
+        SubscriptionError.NetworkUnavailable,
+        SubscriptionError.SecureConnectionFailed,
+        SubscriptionError.SubscriptionUnavailable,
+        -> true
+        else -> false
     }
 
     private fun refreshNoticeResource(error: SubscriptionError): Int = when (error) {
