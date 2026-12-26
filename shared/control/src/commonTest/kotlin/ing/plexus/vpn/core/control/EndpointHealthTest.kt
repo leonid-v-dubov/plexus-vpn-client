@@ -88,6 +88,41 @@ class EndpointHealthTest {
         assertEquals(7, store.appendedEvents.size)
     }
     @Test
+    fun newestPingRttMsByEndpointSeedsDisplayPerNetwork() {
+        val store = MemoryHealthStore()
+        var now = 100L
+        val health = EndpointHealthRepository(store, nowEpochSeconds = { now })
+
+        health.recordPingSample("endpoint-a", "wifi:home", 31)
+        now += 30
+        health.recordPingSample("endpoint-a", "wifi:home", 27)
+        health.recordPingSample("endpoint-b", "wifi:home", 55)
+        health.recordPingSample("endpoint-c", "cellular:ru", 90)
+
+        val seeded = health.newestPingRttMsByEndpoint("wifi:home")
+
+        assertEquals(mapOf("endpoint-a" to 27L, "endpoint-b" to 55L), seeded)
+        assertTrue(health.newestPingRttMsByEndpoint("wifi:other").isEmpty())
+        assertEquals(mapOf("endpoint-c" to 90L), health.newestPingRttMsByEndpoint("cellular:ru"))
+    }
+
+    @Test
+    fun newestPingRttMsByEndpointSurvivesJournalReplay() {
+        val store = MemoryHealthStore()
+        var now = 100L
+        val writer = EndpointHealthRepository(store, nowEpochSeconds = { now })
+        writer.recordPingSample("endpoint-a", "wifi:home", 31)
+        now += 30
+        writer.recordPingSample("endpoint-a", "wifi:home", 27)
+
+        // A fresh repository over the same journal replays what the process
+        // restart would see: the seeded display value must survive death.
+        val restarted = EndpointHealthRepository(store, nowEpochSeconds = { now })
+
+        assertEquals(mapOf("endpoint-a" to 27L), restarted.newestPingRttMsByEndpoint("wifi:home"))
+    }
+
+    @Test
     fun localRoutingAbsenceIsNotEndpointEvidence() {
         val store = MemoryHealthStore()
         var now = 0L

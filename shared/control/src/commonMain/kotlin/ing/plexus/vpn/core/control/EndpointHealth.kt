@@ -455,6 +455,19 @@ class EndpointHealthRepository(
 
     fun all(): List<EndpointHealthRecord> = records.values.toList()
 
+    /** Newest persisted entry-RTT per endpoint on the given network. Display
+     * rows seed from this so a process restart shows the last measured latency
+     * immediately instead of a dash until the first fresh probe round lands;
+     * the foreground ping loop overwrites the seeded values within seconds. */
+    fun newestPingRttMsByEndpoint(networkKey: String): Map<String, Long> =
+        records.values
+            .filter { it.networkKey == networkKey }
+            .mapNotNull { record ->
+                val newest = record.pingSamples.maxByOrNull { sample -> sample.atEpochSeconds }
+                newest?.let { sample -> record.endpointId to sample.rttMs }
+            }
+            .toMap()
+
     private fun record(
         endpointId: String,
         networkKey: String,

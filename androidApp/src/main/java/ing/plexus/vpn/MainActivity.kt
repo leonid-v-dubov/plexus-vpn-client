@@ -256,6 +256,7 @@ class MainActivity : ComponentActivity() {
     private var activeSpeedTestRestore: SpeedTestRestore? = null
     private var speedTestJob: kotlinx.coroutines.Job? = null
     private var endpointPings by mutableStateOf<Map<String, Int>>(emptyMap())
+    private var endpointPingSeededNetworkKey: String? = null
     private var endpointPingJob: kotlinx.coroutines.Job? = null
     private val endpointPingProber = EndpointPingProber()
     private var providerBaselineMbps by mutableStateOf<Double?>(null)
@@ -2115,11 +2116,25 @@ class MainActivity : ComponentActivity() {
 
     /** Foreground entry-RTT refresh. Probes are skipped while the tunnel is
      *  reconnecting or a speedtest is loading the path: those samples would
-     *  measure queueing rather than the idle latency users compare rows by. */
+     *  measure queueing rather than the idle latency users compare rows by.
+     *
+     *  Latencies belong to the physical network they were measured on, so a
+     *  network change reseeds the display from that network's persisted
+     *  journal samples instead of showing foreign-network values — and a
+     *  process restart opens with the last measured latencies already in
+     *  place rather than a column of dashes. Fresh probes overwrite the
+     *  seeded values within seconds of the first tick. */
     private fun startEndpointPingLoop() {
         if (endpointPingJob?.isActive == true) return
         endpointPingJob = scope.launch {
             while (isActive) {
+                val networkKey = networkIdentityProvider.currentNetworkKey()
+                if (networkKey != endpointPingSeededNetworkKey) {
+                    endpointPingSeededNetworkKey = networkKey
+                    healthRepository.reloadFromStore()
+                    endpointPings = healthRepository.newestPingRttMsByEndpoint(networkKey)
+                        .mapValues { entry -> entry.value.toInt() }
+                }
                 val current = subscription
                 val measurementActive = speedTestStates.values.any {
                     it is SpeedTestRowState.Connecting || it is SpeedTestRowState.Measuring
@@ -2134,6 +2149,7 @@ class MainActivity : ComponentActivity() {
                         rows.map { endpoint ->
                             async {
                                 endpointPingProber.probe(endpoint)?.let { rtt ->
+                                    persistDisplayPingSample(endpoint.id, networkKey, rtt)
                                     endpointPings = endpointPings + (endpoint.id to rtt.toInt())
                                 }
                             }
@@ -2144,6 +2160,20 @@ class MainActivity : ComponentActivity() {
                 delay(EndpointPingRefreshMs)
             }
         }
+    }
+
+    /** Display probes persist at a capped cadence: the in-memory map refreshes
+     *  every loop tick, while the journal copy exists only to seed the display
+     *  after process death or a network switch — finer granularity adds no
+     *  display value but would multiply journal churn. The cap reads the
+     *  persisted record itself, so it survives process restarts and composes
+     *  with relay-coverage writes of the same entry. */
+    private fun persistDisplayPingSample(endpointId: String, networkKey: String, rttMs: Long) {
+        val newestPersistedAt = healthRepository.recordFor(endpointId, networkKey)
+            ?.pingSamples?.maxByOrNull { it.atEpochSeconds }?.atEpochSeconds
+        val nowEpochSeconds = System.currentTimeMillis() / 1000L
+        if (newestPersistedAt != null && nowEpochSeconds - newestPersistedAt < DisplayPingPersistSeconds) return
+        healthRepository.recordPingSample(endpointId, networkKey, rttMs)
     }
 
     /** Relay ping-pool coverage. The display loop above probes only the visible
@@ -4136,6 +4166,7 @@ class MainActivity : ComponentActivity() {
         private const val StateSettingsRootPage = "settings_root_page"
         private const val StateTrafficStatsVisible = "traffic_stats_visible"
         private const val EndpointPingRefreshMs = 30_000L
+        private const val DisplayPingPersistSeconds = 600L
         private const val TunnelFailureRefreshMinBackoffMs = 60_000L
         private const val TunnelFailureRefreshPollSliceMs = 4_000L
         private const val NightTunnelFailureRefreshMinBackoffMs = 300_000L
