@@ -317,6 +317,43 @@ fun MainConnectScreen(
                 // underlying condition holds), not to the status-pill family.
                 // The background-work warning appears only while battery
                 // optimization actually restricts background operation.
+                // The refresh-failure notice is the persistent-error member of
+                // the notification family: it lives IN THE FLOW at the top of
+                // the notification zone — the old floating overlay covered the
+                // always-visible split pill whenever the notice was up.
+                if (!refreshNotice.isNullOrBlank()) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp),
+                        shape = RoundedCornerShape(PlexusRadius.Control),
+                        color = colors.surfaceRaised,
+                        border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.6f)),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = refreshNotice,
+                                modifier = Modifier.weight(1f),
+                                color = colors.warning,
+                                fontSize = PlexusTypography.Caption.fontSize,
+                                lineHeight = PlexusTypography.Caption.lineHeight,
+                            )
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = strings.close,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(PlexusRadius.Pill))
+                                    .clickable(onClick = onRefreshNoticeDismiss)
+                                    .padding(8.dp)
+                                    .size(16.dp),
+                                tint = colors.textMuted,
+                            )
+                        }
+                    }
+                }
                 val hasFeatureNotice = !activeFeatureText.isNullOrBlank()
                 val showReliabilityNotice = batteryOptimizationExempt == false
                 if (hasFeatureNotice || showReliabilityNotice) {
@@ -393,41 +430,6 @@ fun MainConnectScreen(
             Spacer(modifier = Modifier.height(14.dp))
                 }
 
-            if (!refreshNotice.isNullOrBlank()) {
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 7.dp)
-                        .fillMaxWidth(),
-                    shape = RoundedCornerShape(PlexusRadius.Control),
-                    color = colors.surfaceRaised,
-                    border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.6f)),
-                    shadowElevation = 8.dp,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = refreshNotice,
-                            modifier = Modifier.weight(1f),
-                            color = colors.warning,
-                            fontSize = PlexusTypography.Caption.fontSize,
-                            lineHeight = PlexusTypography.Caption.lineHeight,
-                        )
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = strings.close,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(PlexusRadius.Pill))
-                                .clickable(onClick = onRefreshNoticeDismiss)
-                                .padding(8.dp)
-                                .size(16.dp),
-                            tint = colors.textMuted,
-                        )
-                    }
-                }
-            }
             }
 
             Surface(
