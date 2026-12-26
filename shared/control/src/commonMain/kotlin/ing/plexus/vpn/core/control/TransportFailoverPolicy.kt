@@ -1,6 +1,7 @@
 package ing.plexus.vpn.core.control
 
 import ing.plexus.vpn.core.domain.Endpoint
+import ing.plexus.vpn.core.domain.EndpointHealth
 import ing.plexus.vpn.core.domain.EndpointRouteClass
 import ing.plexus.vpn.core.domain.EndpointSelectionIds
 import ing.plexus.vpn.core.domain.TransportProtocol
@@ -103,14 +104,31 @@ object TransportFailoverPolicy {
             .filter { it.protocol != TransportProtocol.Unsupported }
             .filterNot { isRussianExitTitle(it.title) }
         if (europeanRows.isEmpty()) return null
-        return europeanRows
+        // Entry latency says nothing about reachability: a DPI-killed exit
+        // still completes TCP handshakes with excellent RTT (the kill lands
+        // after the handshake), so the raw ping winner can be a chronically
+        // failing server. An exit steps aside only when the health journal
+        // considers EVERY one of its transport variants down — a dead direct
+        // entry must not exile an exit whose relay variant still connects.
+        // Unless all European exits are down, where a sick exit still beats
+        // no exit at all.
+        val europeanEndpoints = endpoints
+            .filter { it.protocol != TransportProtocol.Unsupported }
+            .filterNot { isRussianExitTitle(it.title) }
+        val fullyDownExitKeys = europeanEndpoints
+            .groupBy(::exitKey)
+            .filterValues { variants -> variants.isNotEmpty() && variants.all { it.health == EndpointHealth.Down } }
+            .keys
+        val reachableRows = europeanRows.filterNot { exitKey(it) in fullyDownExitKeys }
+        val rows = reachableRows.ifEmpty { europeanRows }
+        return rows
             .mapNotNull { endpoint ->
                 val latency = latencyByEndpointId[endpoint.id] ?: endpoint.latencyMs
                 latency?.let { endpoint to it }
             }
             .minByOrNull { (_, latency) -> latency }
             ?.first
-            ?: europeanRows.first()
+            ?: rows.first()
     }
 
     /** Whether an endpoint id belongs to a synthetic vkturn fallback

@@ -571,7 +571,7 @@ class MainActivity : ComponentActivity() {
                 TransportFailoverPolicy.AutomaticFastestEuEndpointId
             val automaticFastestEuTarget = currentSubscription?.let {
                 TransportFailoverPolicy.fastestEuropeanExit(
-                    endpoints = it.endpoints,
+                    endpoints = healthMergedEndpoints(it.endpoints),
                     activeEndpointId = activeSnapshotEndpointId,
                     latencyByEndpointId = endpointPings,
                 )
@@ -2264,11 +2264,25 @@ class MainActivity : ComponentActivity() {
         providerBaselineController?.cancel()
     }
 
+    /** Endpoints carrying the current network's display health (same merge the
+     *  compose pass renders by), so the fastest-exit policy can step around
+     *  rows the health journal currently considers down. */
+    private fun healthMergedEndpoints(endpoints: List<Endpoint>): List<Endpoint> {
+        val networkKey = networkIdentityProvider.currentNetworkKey()
+        val byEndpoint = healthRecords
+            .filter { it.networkKey == networkKey }
+            .associateBy { it.endpointId }
+        return endpoints.map { endpoint ->
+            val health = byEndpoint[endpoint.id]?.displayHealth(10) ?: return@map endpoint
+            endpoint.copy(health = health)
+        }
+    }
+
     private fun selectedEndpoint(): Endpoint? {
         val current = subscription ?: return null
         if (current.selectedEndpointId == TransportFailoverPolicy.AutomaticFastestEuEndpointId) {
             TransportFailoverPolicy.fastestEuropeanExit(
-                endpoints = current.endpoints,
+                endpoints = healthMergedEndpoints(current.endpoints),
                 activeEndpointId = snapshot.endpointId.takeIf { snapshot.phase.isTunnelActive() },
                 latencyByEndpointId = endpointPings,
             )?.let { return it }
@@ -2291,7 +2305,7 @@ class MainActivity : ComponentActivity() {
         val current = subscription
         val resolvedEndpointId = if (endpointId == TransportFailoverPolicy.AutomaticFastestEuEndpointId && current != null) {
             TransportFailoverPolicy.fastestEuropeanExit(
-                endpoints = current.endpoints,
+                endpoints = healthMergedEndpoints(current.endpoints),
                 activeEndpointId = snapshot.endpointId.takeIf { snapshot.phase.isTunnelActive() },
                 latencyByEndpointId = endpointPings,
             )?.id

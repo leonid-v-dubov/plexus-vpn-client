@@ -1,6 +1,7 @@
 package ing.plexus.vpn.core.control
 
 import ing.plexus.vpn.core.domain.Endpoint
+import ing.plexus.vpn.core.domain.EndpointHealth
 import ing.plexus.vpn.core.domain.EndpointRouteClass
 import ing.plexus.vpn.core.domain.TransportProtocol
 import kotlin.test.Test
@@ -219,6 +220,50 @@ class TransportFailoverPolicyTest {
         assertEquals(finland.id, resolved?.id)
     }
 
+    @Test
+    fun automaticEuropeanExitStepsAroundAFullyDownExitDespiteItsLowerPing() {
+        val finland = endpoint("finland", "Finland", TransportProtocol.VlessReality)
+        val sick = endpoint("sick", "Nuremberg", TransportProtocol.VlessReality, health = EndpointHealth.Down)
+        val sickRelay = endpoint("sick-relay", "Nuremberg", TransportProtocol.VlessReality, health = EndpointHealth.Down)
+
+        val resolved = TransportFailoverPolicy.fastestEuropeanExit(
+            endpoints = listOf(finland, sick, sickRelay),
+            activeEndpointId = null,
+            latencyByEndpointId = mapOf(finland.id to 84, sick.id to 20, sickRelay.id to 25),
+        )
+
+        assertEquals(finland.id, resolved?.id)
+    }
+
+    @Test
+    fun automaticEuropeanExitKeepsAnExitWhoseRelayVariantStillLives() {
+        val finland = endpoint("finland", "Finland", TransportProtocol.VlessReality)
+        val directDown = endpoint("nbg-direct", "Nuremberg", TransportProtocol.VlessReality, health = EndpointHealth.Down)
+        val relayAlive = endpoint("nbg-relay", "Nuremberg", TransportProtocol.VlessReality, health = EndpointHealth.Unknown)
+
+        val resolved = TransportFailoverPolicy.fastestEuropeanExit(
+            endpoints = listOf(finland, directDown, relayAlive),
+            activeEndpointId = null,
+            latencyByEndpointId = mapOf(finland.id to 84, directDown.id to 20, relayAlive.id to 30),
+        )
+
+        assertEquals(directDown.id, resolved?.id)
+    }
+
+    @Test
+    fun automaticEuropeanExitFallsBackToSickExitsWhenEveryEuropeanExitIsDown() {
+        val finland = endpoint("finland", "Finland", TransportProtocol.VlessReality, health = EndpointHealth.Down)
+        val sick = endpoint("sick", "Nuremberg", TransportProtocol.VlessReality, health = EndpointHealth.Down)
+
+        val resolved = TransportFailoverPolicy.fastestEuropeanExit(
+            endpoints = listOf(finland, sick),
+            activeEndpointId = null,
+            latencyByEndpointId = mapOf(finland.id to 84, sick.id to 20),
+        )
+
+        assertEquals(sick.id, resolved?.id)
+    }
+
     private fun endpoint(
         id: String,
         title: String,
@@ -226,6 +271,7 @@ class TransportFailoverPolicyTest {
         routeClass: EndpointRouteClass = EndpointRouteClass.Unknown,
         security: String = "",
         transport: String = "",
+        health: EndpointHealth = EndpointHealth.Unknown,
     ) = Endpoint(
         id = id,
         title = title,
@@ -236,5 +282,6 @@ class TransportFailoverPolicyTest {
         security = security,
         transport = transport,
         routeClass = routeClass,
+        health = health,
     )
 }
