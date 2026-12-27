@@ -594,9 +594,21 @@ class MainActivity : ComponentActivity() {
             val displayEndpoints = visibleEndpoints.map { endpoint ->
                 val localized = localizeEndpointTitle(endpoint)
                 val health = healthByEndpoint[endpoint.id]
+                val entryPing = endpointPings[endpoint.id]
+                val laneLeg = endpoint.laneLatencyMs
                 localized.copy(
                     health = health?.displayHealth(10) ?: localized.health,
-                    latencyMs = endpointPings[endpoint.id],
+                    // Relay rows carry the server path-quality probe of the
+                    // relay→exit lane in laneLatencyMs — a full HTTPS round trip
+                    // through the uplink, not a network RTT. The entry handshake
+                    // ping alone is the RTT to the Moscow relay, so their sum is
+                    // the honest path-quality figure for comparing exits; it is
+                    // an estimate for ordering, not a measured RTT. Direct
+                    // routes keep the plain ping.
+                    latencyMs = when {
+                        entryPing != null && laneLeg != null -> entryPing + laneLeg
+                        else -> entryPing
+                    },
                 )
             }
             val activeVisibleEndpointId = activeSnapshotEndpointId

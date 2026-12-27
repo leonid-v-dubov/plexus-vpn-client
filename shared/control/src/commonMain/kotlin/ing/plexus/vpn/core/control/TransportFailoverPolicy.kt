@@ -148,21 +148,56 @@ object TransportFailoverPolicy {
             .groupBy(::exitKey)
             .filterValues { variants -> variants.isNotEmpty() && variants.all { it.health == EndpointHealth.Down } }
             .keys
-        val reachableRows = europeanRows.filterNot { exitKey(it) in fullyDownExitKeys }
-        val rows = reachableRows.ifEmpty { europeanRows }
+        // Symmetric server-side evidence: an exit whose every primary variant
+        // carries the damped lane-down verdict is degraded as a whole and
+        // steps aside for any exit with a healthy measured path — the per-variant
+        // filtering inside metricFor alone would still let its latency compete
+        // numerically and a degraded exit could beat a healthy one.
+        val fullyLaneDownExitKeys = europeanEndpoints
+            .groupBy(::exitKey)
+            .filterValues { variants ->
+                val primaries = variants.filter { isPrimaryTransport(it) }
+                primaries.isNotEmpty() && primaries.all { it.laneDown }
+            }
+            .keys
+        // Degradation tiers stay ordered in the fallback: a lane-down exit is
+        // damped degradation evidence and still beats a locally dead one, so
+        // when every exit is lane-down the comparison restores them — but
+        // never the locally down ones, which only return when literally every
+        // exit is down.
+        val liveRows = europeanRows.filterNot { exitKey(it) in fullyDownExitKeys }
+        val rows = liveRows
+            .filterNot { exitKey(it) in fullyLaneDownExitKeys }
+            .ifEmpty { liveRows }
+            .ifEmpty { europeanRows }
 
         fun metricFor(row: Endpoint): Int? {
-            val candidates = europeanEndpoints
+            val variants = europeanEndpoints
                 .filter { exitKey(it) == exitKey(row) }
                 .filter { isPrimaryTransport(it) }
                 .filter { it.health != EndpointHealth.Down }
+            // Within a surviving exit the lane-down variants still step aside
+            // for their healthier siblings — a partially degraded exit is
+            // represented by the lane a connect would actually prefer.
+            val laneHealthy = variants.filterNot { it.laneDown }
+            val candidates = (laneHealthy.ifEmpty { variants })
                 .mapNotNull { variant ->
                     when (variant.routeClass) {
                         EndpointRouteClass.MskRelay -> {
                             val endToEnd = endToEndLatencyByEndpointId[variant.id]
                             val entry = latencyByEndpointId[variant.id] ?: variant.latencyMs
+                            val laneLeg = variant.laneLatencyMs
                             when {
                                 endToEnd != null -> endToEnd
+                                entry != null && laneLeg != null ->
+                                    // server path-quality probe of the lane
+                                    // (full HTTPS round trip, not a network
+                                    // RTT) plus the local entry handshake:
+                                    // a monotone ordering estimate for a lane
+                                    // that never carried a tunnel yet — locally
+                                    // measured end-to-end tunnel evidence above
+                                    // always outranks it when it exists
+                                    entry + laneLeg
                                 entry != null -> entry + RelayColdStartPenaltyMs
                                 else -> null
                             }

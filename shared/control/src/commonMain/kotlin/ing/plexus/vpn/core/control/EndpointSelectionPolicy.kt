@@ -25,6 +25,11 @@ object EndpointSelectionPolicy {
         val hysteresisMargin: Int = 24,
         val throughputDemotionPenalty: Int = 72,
         val qualityDemotionPenalty: Int = 72,
+        /** Server-published lane hysteresis verdict. Stronger than local
+         * quality demotion because it is damped minute-scale evidence measured
+         * on the exact user path — but not a hard exclusion: when every relay
+         * lane is down the fleet still needs a best-effort candidate. */
+        val laneDownPenalty: Int = 90,
         val qualityEvidenceTtlSeconds: Long = TunnelQualityPolicy.SelectionEvidenceTtlSeconds,
         val earlyDeathEscalationPaths: Int = EarlyTunnelDeathPolicy.EscalationDistinctPaths,
         val earlyDeathEvidenceWindowSeconds: Long = EarlyTunnelDeathPolicy.EscalationEvidenceWindowSeconds,
@@ -274,6 +279,10 @@ object EndpointSelectionPolicy {
                 if (qualityDemoted) {
                     score -= config.qualityDemotionPenalty
                     reasons += "quality:-${config.qualityDemotionPenalty}"
+                }
+                if (endpoint.laneDown) {
+                    score -= config.laneDownPenalty
+                    reasons += "lane-down:-${config.laneDownPenalty}"
                 }
                 ScoredEndpoint(
                     endpoint = endpoint,
