@@ -452,6 +452,7 @@ class PlexusVpnService : VpnService() {
                     publishSessionStats()
                     publishState()
                     scheduleNetworkShapeEvaluation()
+                    TunnelStateBus.publishVerificationLatency(null)
                     monitorLoop(request, startGeneration, result.latencyMs)
                 }
                 is ConnectRunResult.Failure -> finishConnectFailure(result, startGeneration)
@@ -1436,6 +1437,7 @@ class PlexusVpnService : VpnService() {
                     val latencyMs = probe.latencyMs
                     if (latencyMs != null) {
                         qualityProbeLatencyMs = latencyMs
+                        TunnelStateBus.publishVerificationLatency(latencyMs)
                         val qualityNowMs = SystemClock.elapsedRealtime()
                         val key = qualityKey(endpoint, activeNetworkKey)
                         val baselineMs = qualityBaselineLatenciesMs[key]
@@ -2014,6 +2016,7 @@ class PlexusVpnService : VpnService() {
         connectJob?.cancel()
         connectedEndpoint = null
         closeTunnelAvoidingWedgedImplementation()
+        TunnelStateBus.publishVerificationLatency(null)
         stateMachine.stopped(endpointId, stateMachine.snapshot.endpointTitle)
         clearSessionStats()
         publishState()
@@ -2194,6 +2197,7 @@ class PlexusVpnService : VpnService() {
         }
         if (!inFlight) return
         connectedEndpoint = null
+        TunnelStateBus.publishVerificationLatency(null)
         stateMachine.stopped(endpointId, stateMachine.snapshot.endpointTitle)
         publishState()
     }

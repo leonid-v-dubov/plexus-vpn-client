@@ -124,6 +124,7 @@ fun MainConnectScreen(
     onRefreshSubscription: () -> Unit,
     showConnectionRoute: Boolean = false,
     activeRouteEndpoint: Endpoint? = null,
+    activeRouteLatencyMs: Long? = null,
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -318,6 +319,7 @@ fun MainConnectScreen(
             if (showConnectionRoute && activeRouteEndpoint != null && snapshot.endpointId != null) {
                 ConnectionRouteCaption(
                     endpoint = activeRouteEndpoint,
+                    latencyMs = activeRouteLatencyMs,
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
@@ -1064,6 +1066,7 @@ private fun PauseGlyph(tint: Color) {
 @Composable
 private fun ConnectionRouteCaption(
     endpoint: Endpoint,
+    latencyMs: Long? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = plexusSemanticColors()
@@ -1104,6 +1107,15 @@ private fun ConnectionRouteCaption(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (latencyMs != null) {
+                Text(
+                    text = "· " + latencyMs + " ms",
+                    color = colors.textMuted,
+                    fontSize = captionSize,
+                    lineHeight = captionHeight,
+                    maxLines = 1,
+                )
+            }
         }
         val transportLabel = listOfNotNull(
             endpoint.security.takeIf { it.isNotBlank() },

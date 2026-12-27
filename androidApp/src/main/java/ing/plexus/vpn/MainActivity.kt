@@ -267,6 +267,7 @@ class MainActivity : ComponentActivity() {
     private var diagnosticsExportInProgress = false
     private var bearerMigrationInProgress = false
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var verificationLatencyMs by mutableStateOf<Long?>(null)
     private var sessionStatsBaseline by mutableStateOf<TunnelSessionStatsBaseline?>(null)
     private var sessionStats by mutableStateOf<SessionStatsUiState?>(null)
     private var sessionProxyCounters by mutableStateOf<XrayOutboundMetrics.Counters?>(null)
@@ -418,6 +419,12 @@ class MainActivity : ComponentActivity() {
                 syncSessionStatsTicker()
             }
         }
+        TunnelStateBus.verificationLatencyListener = { latencyMs ->
+            mainHandler.post {
+                verificationLatencyMs = latencyMs
+            }
+        }
+        verificationLatencyMs = TunnelStateBus.verificationLatencyMs
         TunnelStateBus.listener = { serviceSnapshot ->
             mainHandler.post {
                 val phaseBeforeUpdate = snapshot.phase
@@ -1398,6 +1405,12 @@ class MainActivity : ComponentActivity() {
                         activeRouteEndpoint = currentSubscription?.endpoints
                             ?.firstOrNull { it.id == snapshot.endpointId }
                             ?.let { localizeEndpointTitle(it) },
+                        // Live verification latency is honest only while the
+                        // tunnel verifiably carries traffic — in transitional
+                        // phases a stale sample would describe a dead lane.
+                        activeRouteLatencyMs = verificationLatencyMs?.takeIf {
+                            snapshot.phase == ConnectionPhase.Connected || snapshot.phase == ConnectionPhase.Degraded
+                        },
                         onSettingsClick = {
                             settingsState = settingsState.copy(
                                 tunnelActive = snapshot.phase.isTunnelActive(),
