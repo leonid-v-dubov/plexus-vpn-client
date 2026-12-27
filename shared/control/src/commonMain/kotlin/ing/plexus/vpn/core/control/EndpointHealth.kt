@@ -69,6 +69,29 @@ data class EndpointPingSample(
     val rttMs: Long,
 )
 
+/** Display-side windowing of entry-RTT samples. RTT is a floor property:
+ * the honest value of a path is its least-queued measurement, while every
+ * sample above the floor is contamination — mostly the user's own tunnel
+ * traffic queuing on the same radio. Reporting the instantaneous cycle made
+ * picker values jump exactly when the tunnel connected, because the radio
+ * got busy for reasons unrelated to any server's quality. The windowed
+ * minimum converges to the path's true propagation latency and stays stable
+ * under load — the same reason BBR estimates paths by windowed min-RTT —
+ * while genuine degradation still surfaces because confirming samples stop
+ * arriving and the old minimum expires out of the window. Selection reads
+ * the same values, which is correct there too: lanes should be compared by
+ * uncontaminated path properties, not by who got probed during a quiet
+ * second. */
+object PingWindowPolicy {
+    const val WindowSeconds = 10L * 60L
+
+    fun trimmed(samples: List<EndpointPingSample>, nowEpochSeconds: Long): List<EndpointPingSample> =
+        samples.filter { nowEpochSeconds - it.atEpochSeconds < WindowSeconds }
+
+    fun windowedMinMs(samples: List<EndpointPingSample>, nowEpochSeconds: Long): Long? =
+        trimmed(samples, nowEpochSeconds).minOfOrNull { it.rttMs }
+}
+
 @Serializable
 data class EndpointHealthRecord(
     val endpointId: String,

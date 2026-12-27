@@ -66,6 +66,8 @@ import ing.plexus.vpn.core.api.AppUpdateArtifact
 import ing.plexus.vpn.core.api.SubscriptionApi
 import ing.plexus.vpn.core.control.ConnectFailureClass
 import ing.plexus.vpn.core.control.ConnectionPhase
+import ing.plexus.vpn.core.control.EndpointPingSample
+import ing.plexus.vpn.core.control.PingWindowPolicy
 import ing.plexus.vpn.core.control.ConnectionSnapshot
 import ing.plexus.vpn.core.control.ConnectionStateMachine
 import ing.plexus.vpn.core.control.EndpointHealthRecord
@@ -258,6 +260,13 @@ class MainActivity : ComponentActivity() {
     private var activeSpeedTestRestore: SpeedTestRestore? = null
     private var speedTestJob: kotlinx.coroutines.Job? = null
     private var endpointPings by mutableStateOf<Map<String, Int>>(emptyMap())
+    /** Per-entry sliding sample windows behind the displayed ping values —
+     *  keyed by host:port group, fed by the probe loop and seeded from the
+     *  journal. The display never reads raw cycle results: it reads the
+     *  windowed minimum, so connecting the tunnel (and loading the radio)
+     *  no longer makes every server's number jump for reasons unrelated to
+     *  server quality. */
+    private val endpointPingWindows = mutableMapOf<String, List<EndpointPingSample>>()
     private var endpointPingJob: kotlinx.coroutines.Job? = null
     private val endpointPingProber = EndpointPingProber()
     private var providerBaselineMbps by mutableStateOf<Double?>(null)
@@ -2199,8 +2208,7 @@ class MainActivity : ComponentActivity() {
     private fun startEndpointPingLoop() {
         if (endpointPingJob?.isActive == true) return
         endpointPingJob = scope.launch {
-            seedEndpointPingsFromJournal()
-            var seedNetworkKey = networkIdentityProvider.currentNetworkKey()
+            var seedNetworkKey: String? = null
             while (isActive) {
                 val current = subscription
                 // Entry RTTs are a property of the network they were measured
@@ -2208,9 +2216,12 @@ class MainActivity : ComponentActivity() {
                 // and the journal reseeds whatever the new network knows.
                 val networkKey = networkIdentityProvider.currentNetworkKey()
                 if (networkKey != seedNetworkKey) {
-                    seedNetworkKey = networkKey
                     endpointPings = emptyMap()
-                    seedEndpointPingsFromJournal()
+                    endpointPingWindows.clear()
+                    if (current != null) {
+                        seedEndpointPingsFromJournal(current.endpoints)
+                        seedNetworkKey = networkKey
+                    }
                 }
                 val measurementActive = speedTestStates.values.any {
                     it is SpeedTestRowState.Connecting || it is SpeedTestRowState.Measuring
@@ -2237,10 +2248,30 @@ class MainActivity : ComponentActivity() {
             .filter { it.server.isNotBlank() && it.port in 1..65535 }
             .groupBy { it.server.lowercase() + ":" + it.port }
         coroutineScope {
-            groups.values.map { group ->
+            groups.entries.map { (key, group) ->
                 async {
-                    endpointPingProber.probe(group.first())?.let { rtt ->
-                        endpointPings = endpointPings + group.associate { it.id to rtt.toInt() }
+                    val rtt = endpointPingProber.probe(group.first())
+                    val nowSec = System.currentTimeMillis() / 1000L
+                    val window = endpointPingWindows[key].orEmpty().let { existing ->
+                        if (rtt != null) {
+                            existing + EndpointPingSample(nowSec, rtt)
+                        } else {
+                            existing
+                        }
+                    }
+                    val trimmed = PingWindowPolicy.trimmed(window, nowSec)
+                    endpointPingWindows[key] = trimmed
+                    val minMs = trimmed.minOfOrNull { it.rttMs }?.toInt()
+                    // A group whose samples all expired — persistent probe
+                    // failure outliving the window — loses its value rather
+                    // than displaying a stale one. Honest absence beats a
+                    // number the path can no longer confirm.
+                    endpointPings = if (minMs != null) {
+                        endpointPings + group.associate { it.id to minMs }
+                    } else {
+                        endpointPings - group.map { it.id }.toSet()
+                    }
+                    if (rtt != null) {
                         healthRepository.recordPingSample(group.first().id, networkKey, rtt)
                     }
                 }
@@ -2252,18 +2283,32 @@ class MainActivity : ComponentActivity() {
      *  are durable — seeding them back means rows render values within the
      *  first composition instead of staying blank until the first probe cycle
      *  completes. Only samples measured on the current network are reused. */
-    private fun seedEndpointPingsFromJournal() {
+    /** Seeds the sliding windows — and through them the displayed values —
+     *  from the journal's durable samples. Grouping mirrors the probe loop:
+     *  variants of one host:port entry share the window exactly like they
+     *  share fresh probe results, so lanes the journal knows only through
+     *  their group's representative still render within the first
+     *  composition. Only samples measured on the current network are reused. */
+    private fun seedEndpointPingsFromJournal(endpoints: List<Endpoint>) {
         val networkKey = networkIdentityProvider.currentNetworkKey()
-        val seeded = healthStore.load()
+        val nowSec = System.currentTimeMillis() / 1000L
+        val samplesByEndpoint = healthStore.load()
             .filter { it.networkKey == networkKey }
-            .mapNotNull { record ->
-                record.pingSamples.maxByOrNull { sample -> sample.atEpochSeconds }
-                    ?.let { newest -> record.endpointId to newest.rttMs.toInt() }
+            .associate { it.endpointId to it.pingSamples }
+        if (samplesByEndpoint.isEmpty()) return
+        endpoints
+            .filter { it.server.isNotBlank() && it.port in 1..65535 }
+            .groupBy { it.server.lowercase() + ":" + it.port }
+            .forEach { (key, group) ->
+                val trimmed = PingWindowPolicy.trimmed(
+                    group.flatMap { samplesByEndpoint[it.id].orEmpty() },
+                    nowSec,
+                )
+                if (trimmed.isEmpty()) return@forEach
+                endpointPingWindows[key] = trimmed
+                val minMs = trimmed.minOf { it.rttMs }.toInt()
+                endpointPings = endpointPings + group.associate { it.id to minMs }
             }
-            .toMap()
-        if (seeded.isNotEmpty()) {
-            endpointPings = endpointPings + seeded
-        }
     }
 
     private fun registerProviderBaselineNetworkCallback() {
