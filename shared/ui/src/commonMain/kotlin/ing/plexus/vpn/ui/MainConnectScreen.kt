@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -473,10 +474,10 @@ fun MainConnectScreen(
                 color = colors.surface,
                 border = BorderStroke(1.dp, colors.border),
             ) {
-                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                Column(modifier = Modifier.padding(vertical = 10.dp)) {
                     if (endpoints.isEmpty()) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
@@ -499,7 +500,7 @@ fun MainConnectScreen(
                         val selectorEndpoint = selectedEndpoint
                         val selectorShape = RoundedCornerShape(12.dp)
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
@@ -643,13 +644,6 @@ fun MainConnectScreen(
                             }
                         }
                         if (quickSwitchEndpoints.isNotEmpty()) {
-                            Text(
-                                text = strings.endpointsFrequentlyUsed,
-                                modifier = Modifier.padding(start = 2.dp, top = 8.dp, bottom = 5.dp),
-                                color = colors.textMuted,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
                             // Flat scrolling rail of quick chips: natural-width
                             // chips instead of the cramped weighted row, with
                             // card-colored edge fades hinting the overflow.
@@ -659,7 +653,7 @@ fun MainConnectScreen(
                             // loop engages only after overflow is proven with a
                             // single cycle — a rail that fits stays still
                             // instead of showing duplicated chips.
-                            Box(modifier = Modifier.fillMaxWidth()) {
+                            Box(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
                                 val railState = rememberLazyListState()
                                 val chipCount = quickSwitchEndpoints.size
                                 var railLoops by remember { mutableStateOf(false) }
@@ -681,6 +675,10 @@ fun MainConnectScreen(
                                     state = railState,
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    // The resting inset mirrors the card's
+                                    // padding, but as content padding — chips
+                                    // scroll edge-to-edge under the fades.
+                                    contentPadding = PaddingValues(horizontal = 12.dp),
                                 ) {
                                     items(
                                         count = chipCount * railCycles,
