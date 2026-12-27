@@ -2,6 +2,7 @@ package ing.plexus.vpn.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -18,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -57,12 +59,20 @@ fun SplitTunnelPill(
     modifier: Modifier = Modifier,
 ) {
     val colors = plexusSemanticColors()
+    // The material clickable Surface overload enforces the 48dp minimum
+    // interactive component size as LAYOUT space: at the pill's natural
+    // height (~34dp) that centers the visual inside taller bounds and leaves
+    // ~7dp of invisible dead space above and below it, silently inflating
+    // every surrounding visual gap. A plain Surface plus a foundation
+    // clickable keeps the layout exactly as tall as the pill looks.
+    val shape = RoundedCornerShape(PlexusRadius.Pill)
     Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(PlexusRadius.Pill),
+        modifier = modifier
+            .clip(shape)
+            .clickable(onClick = onClick),
+        shape = shape,
         color = colors.surfaceRaised,
         border = BorderStroke(1.dp, colors.border),
-        onClick = onClick,
     ) {
         Row(
             modifier = Modifier

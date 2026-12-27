@@ -338,8 +338,7 @@ fun MainConnectScreen(
                 if (!refreshNotice.isNullOrBlank()) {
                     Surface(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 2.dp),
+                            .fillMaxWidth(),
                         shape = RoundedCornerShape(PlexusRadius.Control),
                         color = colors.surfaceRaised,
                         border = BorderStroke(1.dp, colors.warning.copy(alpha = 0.6f)),
@@ -375,7 +374,10 @@ fun MainConnectScreen(
                 Column(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier
-                    .padding(top = 8.dp)
+                    // Inter-module rhythm: the visual gap between the refresh
+                    // notice above and the split pill equals the spacer below
+                    // the pill and the endpoint card's bottom padding (14dp).
+                    .padding(top = 14.dp)
                     .fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
