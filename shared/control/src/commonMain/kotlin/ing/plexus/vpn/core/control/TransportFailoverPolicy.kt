@@ -190,9 +190,13 @@ object TransportFailoverPolicy {
                             when {
                                 endToEnd != null -> endToEnd
                                 entry != null && laneLeg != null ->
-                                    // server-measured relay→exit leg plus the
-                                    // local entry RTT: the honest full path for
-                                    // a lane that never carried a tunnel yet
+                                    // server path-quality probe of the lane
+                                    // (full HTTPS round trip, not a network
+                                    // RTT) plus the local entry handshake:
+                                    // a monotone ordering estimate for a lane
+                                    // that never carried a tunnel yet — locally
+                                    // measured end-to-end tunnel evidence above
+                                    // always outranks it when it exists
                                     entry + laneLeg
                                 entry != null -> entry + RelayColdStartPenaltyMs
                                 else -> null

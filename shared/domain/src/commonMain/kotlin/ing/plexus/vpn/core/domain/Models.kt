@@ -55,13 +55,15 @@ data class Endpoint(
      *  heuristics; null for pre-marker subscriptions and non-relay routes.
      *  Local ordering input only — never transmitted anywhere. */
     val entryCountry: String? = null,
-    /** Server-measured latency of the relay→exit leg (`plexus-lane-ms`):
-     * the relay probes its own uplink once a minute through the exact path
-     * user traffic rides. Combined with the locally measured entry RTT this
-     * yields the honest full-path latency — the entry-only handshake time
-     * alone is meaningless for relayed routes. Null for direct routes,
-     * pre-probe subscriptions and relays without lane telemetry. Local
-     * display/selection input only — never transmitted. */
+    /** Server path-quality probe of the relay→exit lane (`plexus-lane-ms`):
+     * the relay times a full HTTPS request through the exact uplink user
+     * traffic rides — several round trips plus target processing, not a
+     * network RTT. Summed with the locally measured entry handshake time it
+     * is a monotone path-quality estimate: honest for ordering exits and for
+     * the user-facing comparison, but it is not a measured RTT and is never
+     * presented as one. Null for direct routes, pre-probe subscriptions and
+     * relays without lane telemetry. Local display/selection input only —
+     * never transmitted. */
     val laneLatencyMs: Int? = null,
     /** Server-published hysteresis verdict that this route's lane is degraded
      * (`plexus-lane-down=1`). The damped server evidence already arrives as a
