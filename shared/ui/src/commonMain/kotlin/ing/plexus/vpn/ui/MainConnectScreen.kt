@@ -654,8 +654,29 @@ fun MainConnectScreen(
                             // single cycle — a rail that fits stays still
                             // instead of showing duplicated chips.
                             Box(modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                                val railState = rememberLazyListState()
                                 val chipCount = quickSwitchEndpoints.size
+                                if (chipCount in 1..RailMaxFillChips) {
+                                    // Few enough chips to divide the width
+                                    // evenly: no scroll at all, every chip
+                                    // stretches to its equal share so the
+                                    // rail never shows dead space — a single
+                                    // server fills the whole width.
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        quickSwitchEndpoints.forEach { endpoint ->
+                                            QuickEndpointButton(
+                                                endpoint = endpoint,
+                                                selected = endpoint.id == effectiveSelectedEndpointId,
+                                                onClick = { onSelectEndpoint(endpoint.id) },
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
+                                    }
+                                    return@Box
+                                }
+                                val railState = rememberLazyListState()
                                 var railLoops by remember { mutableStateOf(false) }
                                 val railCycles = if (railLoops) RailLoopCycles else 1
                                 if (!railLoops) {
@@ -874,6 +895,11 @@ private fun FastestEuBadge() {
 // endless without a true wrap-around layout.
 private const val RailLoopCycles = 100
 
+/** Up to this many quick chips the rail divides its width evenly between
+ *  them instead of scrolling — a single chip fills the whole row so no
+ *  dead space ever shows. Beyond it chips go natural-width and scroll. */
+private const val RailMaxFillChips = 3
+
 // lucide "zap" lightning bolt, filled — material has no equivalent glyph.
 private val FastestZapIcon: ImageVector by lazy {
     ImageVector.Builder(
@@ -901,10 +927,11 @@ private fun QuickEndpointButton(
     endpoint: Endpoint,
     selected: Boolean = false,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = plexusSemanticColors()
     Surface(
-        modifier = Modifier.clip(RoundedCornerShape(PlexusRadius.Control)),
+        modifier = modifier.clip(RoundedCornerShape(PlexusRadius.Control)),
         shape = RoundedCornerShape(PlexusRadius.Control),
         color = if (selected) colors.accentBrand.copy(alpha = 0.12f) else colors.surfaceRaised,
         border = BorderStroke(
