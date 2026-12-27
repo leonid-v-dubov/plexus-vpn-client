@@ -233,6 +233,42 @@ class EndpointHealthTest {
     }
 }
 
+class EndToEndLatencyPolicyTest {
+
+    @Test
+    fun windowedMinUsesOnlySuccessfulLatenciesInsideTheWindow() {
+        val now = 1_000_000L
+        val record = EndpointHealthRecord(
+            endpointId = "relay",
+            networkKey = "net",
+            events = listOf(
+                EndpointHealthEvent(now - 100, HealthEventKind.PassiveVerification, success = true, latencyMs = 220),
+                EndpointHealthEvent(now - 200, HealthEventKind.PassiveVerification, success = true, latencyMs = 48),
+                EndpointHealthEvent(now - 300, HealthEventKind.PassiveVerification, success = false, latencyMs = null),
+                // Outside the six-hour window — must not pull the floor down.
+                EndpointHealthEvent(now - 7L * 60L * 60L, HealthEventKind.PassiveVerification, success = true, latencyMs = 12),
+            ),
+        )
+
+        assertEquals(48L, EndToEndLatencyPolicy.windowedMinMs(record, now))
+    }
+
+    @Test
+    fun windowedMinIsNullWithoutUsableEvidence() {
+        val now = 1_000_000L
+        val failuresOnly = EndpointHealthRecord(
+            endpointId = "relay",
+            networkKey = "net",
+            events = listOf(
+                EndpointHealthEvent(now - 100, HealthEventKind.PassiveVerification, success = false),
+            ),
+        )
+
+        assertEquals(null, EndToEndLatencyPolicy.windowedMinMs(failuresOnly, now))
+        assertEquals(null, EndToEndLatencyPolicy.windowedMinMs(null, now))
+    }
+}
+
 class MemoryHealthStore(
     private val windowSize: Int = EndpointHealthRepository.DefaultWindowSize,
     private val throughputConfig: ThroughputEvidenceConfig = ThroughputEvidenceConfig(),

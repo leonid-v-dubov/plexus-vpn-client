@@ -92,6 +92,27 @@ object PingWindowPolicy {
         trimmed(samples, nowEpochSeconds).minOfOrNull { it.rttMs }
 }
 
+/** Windowed minimum of the journal's through-tunnel verification latencies —
+ * the only honest end-to-end evidence a relayed lane can have, since its
+ * handshake ping covers just the visible first leg. RTT is a floor property
+ * here exactly like at entry level: every sample above the floor is the
+ * user's own tunnel traffic queuing on the radio, so the windowed minimum
+ * converges to the propagation latency of the path. The window is far wider
+ * than the entry-ping one because evidence is expensive — quality probes run
+ * on a minutes-long cadence and only while connected — and because records
+ * are already per-network, so aged samples do not mix paths across carriers. */
+object EndToEndLatencyPolicy {
+    const val WindowSeconds = 6L * 60L * 60L
+
+    fun windowedMinMs(record: EndpointHealthRecord?, nowEpochSeconds: Long): Long? {
+        if (record == null) return null
+        return record.events
+            .filter { it.success && it.latencyMs != null && it.latencyMs > 0L }
+            .filter { nowEpochSeconds - it.atEpochSeconds < WindowSeconds }
+            .minOfOrNull { it.latencyMs!! }
+    }
+}
+
 @Serializable
 data class EndpointHealthRecord(
     val endpointId: String,

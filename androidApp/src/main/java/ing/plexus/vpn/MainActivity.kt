@@ -67,6 +67,7 @@ import ing.plexus.vpn.core.api.SubscriptionApi
 import ing.plexus.vpn.core.control.ConnectFailureClass
 import ing.plexus.vpn.core.control.ConnectionPhase
 import ing.plexus.vpn.core.control.EndpointPingSample
+import ing.plexus.vpn.core.control.EndToEndLatencyPolicy
 import ing.plexus.vpn.core.control.PingWindowPolicy
 import ing.plexus.vpn.core.control.ConnectionSnapshot
 import ing.plexus.vpn.core.control.ConnectionStateMachine
@@ -607,6 +608,7 @@ class MainActivity : ComponentActivity() {
                     endpoints = healthMergedEndpoints(it.endpoints),
                     activeEndpointId = activeSnapshotEndpointId,
                     latencyByEndpointId = endpointPings,
+                endToEndLatencyByEndpointId = endToEndLatencies(),
                 )
             }
             val uiSelectedEndpointId = activeVisibleEndpointId
@@ -2371,6 +2373,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Journal end-to-end latencies for the current network, keyed by the
+     *  endpoint that actually carried each tunnel. Relay lanes have no other
+     *  honest latency evidence — their handshake ping covers only the visible
+     *  first leg — so the automatic exit selection compares them by this
+     *  windowed minimum of through-tunnel verification measurements. */
+    private fun endToEndLatencies(): Map<String, Int> {
+        val networkKey = networkIdentityProvider.currentNetworkKey()
+        val nowSec = System.currentTimeMillis() / 1000L
+        return healthRecords
+            .filter { it.networkKey == networkKey }
+            .mapNotNull { record ->
+                EndToEndLatencyPolicy.windowedMinMs(record, nowSec)
+                    ?.let { record.endpointId to it.toInt() }
+            }
+            .toMap()
+    }
+
     private fun selectedEndpoint(): Endpoint? {
         val current = subscription ?: return null
         if (current.selectedEndpointId == TransportFailoverPolicy.AutomaticFastestEuEndpointId) {
@@ -2378,6 +2397,7 @@ class MainActivity : ComponentActivity() {
                 endpoints = healthMergedEndpoints(current.endpoints),
                 activeEndpointId = snapshot.endpointId.takeIf { snapshot.phase.isTunnelActive() },
                 latencyByEndpointId = endpointPings,
+                endToEndLatencyByEndpointId = endToEndLatencies(),
             )?.let { return it }
         }
         val plan = TransportFailoverPolicy.plan(
@@ -2401,6 +2421,7 @@ class MainActivity : ComponentActivity() {
                 endpoints = healthMergedEndpoints(current.endpoints),
                 activeEndpointId = snapshot.endpointId.takeIf { snapshot.phase.isTunnelActive() },
                 latencyByEndpointId = endpointPings,
+                endToEndLatencyByEndpointId = endToEndLatencies(),
             )?.id
         } else {
             endpointId
