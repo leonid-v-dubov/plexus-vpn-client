@@ -55,6 +55,19 @@ data class Endpoint(
      *  heuristics; null for pre-marker subscriptions and non-relay routes.
      *  Local ordering input only — never transmitted anywhere. */
     val entryCountry: String? = null,
+    /** Server-measured latency of the relay→exit leg (`plexus-lane-ms`):
+     * the relay probes its own uplink once a minute through the exact path
+     * user traffic rides. Combined with the locally measured entry RTT this
+     * yields the honest full-path latency — the entry-only handshake time
+     * alone is meaningless for relayed routes. Null for direct routes,
+     * pre-probe subscriptions and relays without lane telemetry. Local
+     * display/selection input only — never transmitted. */
+    val laneLatencyMs: Int? = null,
+    /** Server-published hysteresis verdict that this route's lane is degraded
+     * (`plexus-lane-down=1`). The damped server evidence already arrives as a
+     * lowered routePriority; this marker lets the client treat the path as a
+     * last-resort candidate regardless of local evidence freshness. */
+    val laneDown: Boolean = false,
 )
 
 /** Local endpoint-selection sentinel ids persisted inside subscription

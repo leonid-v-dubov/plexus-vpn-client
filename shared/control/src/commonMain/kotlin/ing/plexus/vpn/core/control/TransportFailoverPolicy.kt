@@ -152,17 +152,28 @@ object TransportFailoverPolicy {
         val rows = reachableRows.ifEmpty { europeanRows }
 
         fun metricFor(row: Endpoint): Int? {
-            val candidates = europeanEndpoints
+            val variants = europeanEndpoints
                 .filter { exitKey(it) == exitKey(row) }
                 .filter { isPrimaryTransport(it) }
                 .filter { it.health != EndpointHealth.Down }
+            // The server-hysteresis lane verdict steps a variant aside exactly
+            // like local down evidence — but when every variant of the exit is
+            // lane-down, a damped-degraded exit still beats no exit at all.
+            val laneHealthy = variants.filterNot { it.laneDown }
+            val candidates = (laneHealthy.ifEmpty { variants })
                 .mapNotNull { variant ->
                     when (variant.routeClass) {
                         EndpointRouteClass.MskRelay -> {
                             val endToEnd = endToEndLatencyByEndpointId[variant.id]
                             val entry = latencyByEndpointId[variant.id] ?: variant.latencyMs
+                            val laneLeg = variant.laneLatencyMs
                             when {
                                 endToEnd != null -> endToEnd
+                                entry != null && laneLeg != null ->
+                                    // server-measured relay→exit leg plus the
+                                    // local entry RTT: the honest full path for
+                                    // a lane that never carried a tunnel yet
+                                    entry + laneLeg
                                 entry != null -> entry + RelayColdStartPenaltyMs
                                 else -> null
                             }

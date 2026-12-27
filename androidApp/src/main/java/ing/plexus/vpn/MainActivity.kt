@@ -594,9 +594,18 @@ class MainActivity : ComponentActivity() {
             val displayEndpoints = visibleEndpoints.map { endpoint ->
                 val localized = localizeEndpointTitle(endpoint)
                 val health = healthByEndpoint[endpoint.id]
+                val entryPing = endpointPings[endpoint.id]
                 localized.copy(
                     health = health?.displayHealth(10) ?: localized.health,
-                    latencyMs = endpointPings[endpoint.id],
+                    // Relay rows carry the server-measured relay→exit leg in
+                    // laneLatencyMs; the entry handshake ping alone is the RTT
+                    // to the Moscow relay, not the exit. The honest full-path
+                    // figure is their sum — direct routes keep the plain ping.
+                    latencyMs = when {
+                        entryPing != null && endpoint.laneLatencyMs != null ->
+                            entryPing + endpoint.laneLatencyMs
+                        else -> entryPing
+                    },
                 )
             }
             val activeVisibleEndpointId = activeSnapshotEndpointId

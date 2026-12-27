@@ -355,6 +355,60 @@ class TransportFailoverPolicyTest {
         assertEquals(frankfurt.id, switched?.id)
     }
 
+    @Test
+    fun fastestExitPrefersTheLaneWithTheBetterServerMeasuredLeg() {
+        // Two Finland relay lanes, equal entry RTT: the server-measured
+        // relay→exit leg decides — without it both fall back to the same cold
+        // start penalty and the comparison is a coin toss.
+        val nearLane = endpoint("relay-near", "Finland", TransportProtocol.VlessReality,
+            EndpointRouteClass.MskRelay, laneLatencyMs = 60)
+        val farLane = endpoint("relay-far", "Finland", TransportProtocol.VlessReality,
+            EndpointRouteClass.MskRelay, laneLatencyMs = 250)
+        val germany = endpoint("germany-relay", "Germany", TransportProtocol.VlessReality,
+            EndpointRouteClass.MskRelay, laneLatencyMs = 70)
+        val endpoints = listOf(nearLane, farLane, germany)
+        val pings = mapOf("relay-near" to 20, "relay-far" to 20, "germany-relay" to 20)
+
+        val visibleRows = TransportFailoverPolicy.visibleEndpoints(endpoints, null)
+        assertEquals(2, visibleRows.size, "each logical exit renders one row")
+
+        // the Finland row metric is the best variant's full path: 20+60=80
+        val best = TransportFailoverPolicy.fastestEuropeanExit(
+            endpoints = endpoints,
+            activeEndpointId = null,
+            latencyByEndpointId = pings,
+        )
+        assertEquals("Finland", best?.title, "80ms full path beats Germany's 90ms")
+    }
+
+    @Test
+    fun laneDownVariantStepsAsideForTheHealthySibling() {
+        val sickLane = endpoint("relay-sick", "Finland", TransportProtocol.VlessReality,
+            EndpointRouteClass.MskRelay, laneLatencyMs = 40, laneDown = true)
+        val healthyLane = endpoint("relay-healthy", "Finland", TransportProtocol.VlessReality,
+            EndpointRouteClass.MskRelay, laneLatencyMs = 120)
+        val endpoints = listOf(sickLane, healthyLane)
+        val pings = mapOf("relay-sick" to 15, "relay-healthy" to 15)
+
+        val best = TransportFailoverPolicy.fastestEuropeanExit(
+            endpoints = endpoints,
+            activeEndpointId = null,
+            latencyByEndpointId = pings,
+        )
+        assertEquals("Finland", best?.title)
+        // the row metric must come from the healthy lane: 15+120=135, not the sick 15+40=55
+        val germany = endpoint("germany-relay", "Germany", TransportProtocol.VlessReality,
+            EndpointRouteClass.MskRelay, laneLatencyMs = 100)
+        val withChallenger = endpoints + germany
+        val bestWithChallenger = TransportFailoverPolicy.fastestEuropeanExit(
+            endpoints = withChallenger,
+            activeEndpointId = null,
+            latencyByEndpointId = pings + ("germany-relay" to 15),
+        )
+        assertEquals("Germany", bestWithChallenger?.title,
+            "Germany 15+100=115 beats Finland's healthy-lane 135 — the sick lane's fake-fast 55 must not win")
+    }
+
     private fun endpoint(
         id: String,
         title: String,
@@ -363,6 +417,8 @@ class TransportFailoverPolicyTest {
         security: String = "",
         transport: String = "",
         health: EndpointHealth = EndpointHealth.Unknown,
+        laneLatencyMs: Int? = null,
+        laneDown: Boolean = false,
     ) = Endpoint(
         id = id,
         title = title,
@@ -374,5 +430,7 @@ class TransportFailoverPolicyTest {
         transport = transport,
         routeClass = routeClass,
         health = health,
+        laneLatencyMs = laneLatencyMs,
+        laneDown = laneDown,
     )
 }
