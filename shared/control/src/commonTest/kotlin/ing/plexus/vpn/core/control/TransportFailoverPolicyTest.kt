@@ -448,6 +448,26 @@ class TransportFailoverPolicyTest {
         assertEquals("Finland", best?.title, "all-degraded fleet still compares by the honest metric")
     }
 
+    @Test
+    fun laneDownFallbackStillOutranksLocallyDownExits() {
+        // Finland lane-down but reachable, Germany locally down: the degraded
+        // lane wins the degraded-only fleet comparison, the dead exit does not
+        // come back just because everything is degraded.
+        val sickFin = endpoint("fin-sick", "Finland", TransportProtocol.VlessReality,
+            EndpointRouteClass.MskRelay, laneLatencyMs = 20, laneDown = true)
+        val deadGer = endpoint("ger-dead", "Germany", TransportProtocol.VlessReality,
+            EndpointRouteClass.MskRelay, health = EndpointHealth.Down, laneLatencyMs = 15,
+            laneDown = true)
+        val endpoints = listOf(sickFin, deadGer)
+
+        val best = TransportFailoverPolicy.fastestEuropeanExit(
+            endpoints = endpoints,
+            activeEndpointId = null,
+            latencyByEndpointId = mapOf("fin-sick" to 10, "ger-dead" to 10),
+        )
+        assertEquals("Finland", best?.title)
+    }
+
     private fun endpoint(
         id: String,
         title: String,

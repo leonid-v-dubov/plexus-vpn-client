@@ -160,10 +160,16 @@ object TransportFailoverPolicy {
                 primaries.isNotEmpty() && primaries.all { it.laneDown }
             }
             .keys
-        val reachableRows = europeanRows
-            .filterNot { exitKey(it) in fullyDownExitKeys }
+        // Degradation tiers stay ordered in the fallback: a lane-down exit is
+        // damped degradation evidence and still beats a locally dead one, so
+        // when every exit is lane-down the comparison restores them — but
+        // never the locally down ones, which only return when literally every
+        // exit is down.
+        val liveRows = europeanRows.filterNot { exitKey(it) in fullyDownExitKeys }
+        val rows = liveRows
             .filterNot { exitKey(it) in fullyLaneDownExitKeys }
-        val rows = reachableRows.ifEmpty { europeanRows }
+            .ifEmpty { liveRows }
+            .ifEmpty { europeanRows }
 
         fun metricFor(row: Endpoint): Int? {
             val variants = europeanEndpoints
