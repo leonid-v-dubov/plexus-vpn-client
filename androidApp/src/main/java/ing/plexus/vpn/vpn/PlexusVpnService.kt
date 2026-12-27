@@ -453,6 +453,7 @@ class PlexusVpnService : VpnService() {
                     publishSessionStats()
                     publishState()
                     scheduleNetworkShapeEvaluation()
+                    TunnelStateBus.publishVerificationLatency(null)
                     monitorLoop(request, startGeneration, result.latencyMs)
                 }
                 is ConnectRunResult.Failure -> finishConnectFailure(result, startGeneration)
@@ -1456,6 +1457,7 @@ class PlexusVpnService : VpnService() {
                     val latencyMs = probe.latencyMs
                     if (latencyMs != null) {
                         qualityProbeLatencyMs = latencyMs
+                        TunnelStateBus.publishVerificationLatency(latencyMs)
                         val qualityNowMs = SystemClock.elapsedRealtime()
                         val key = qualityKey(endpoint, activeNetworkKey)
                         val baselineMs = qualityBaselineLatenciesMs[key]
@@ -1869,6 +1871,11 @@ class PlexusVpnService : VpnService() {
 
     private fun localizedEndpointTitle(endpoint: Endpoint): String = when (endpoint.title.lowercase()) {
         "finland" -> text(R.string.endpoint_finland)
+        "germany" -> text(R.string.endpoint_germany)
+        "russia" -> text(R.string.endpoint_russia)
+        "helsinki" -> text(R.string.endpoint_helsinki)
+        "frankfurt" -> text(R.string.endpoint_frankfurt)
+        "nuremberg" -> text(R.string.endpoint_nuremberg)
         "moscow" -> text(R.string.endpoint_moscow)
         else -> endpoint.title
     }
@@ -2035,6 +2042,7 @@ class PlexusVpnService : VpnService() {
         connectJob?.cancel()
         connectedEndpoint = null
         closeTunnelAvoidingWedgedImplementation()
+        TunnelStateBus.publishVerificationLatency(null)
         stateMachine.stopped(endpointId, stateMachine.snapshot.endpointTitle)
         clearSessionStats()
         publishState()
@@ -2215,6 +2223,7 @@ class PlexusVpnService : VpnService() {
         }
         if (!inFlight) return
         connectedEndpoint = null
+        TunnelStateBus.publishVerificationLatency(null)
         stateMachine.stopped(endpointId, stateMachine.snapshot.endpointTitle)
         publishState()
     }

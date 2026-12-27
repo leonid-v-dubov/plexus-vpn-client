@@ -1,14 +1,13 @@
 package ing.plexus.vpn.vkturn
 
 import android.content.Context
-import android.net.ConnectivityManager
 import android.net.Network
-import android.net.NetworkCapabilities
 import ing.plexus.vpn.api.AndroidSubscriptionTransport
 import ing.plexus.vpn.core.api.SubscriptionTransportFailureKind
 import ing.plexus.vpn.core.api.SubscriptionTransportResult
 import ing.plexus.vpn.core.api.VkturnMintTransport
 import ing.plexus.vpn.core.api.VkturnPeerApi
+import ing.plexus.vpn.net.PhysicalNetwork
 import ing.plexus.vpn.core.config.VkturnShimConfig
 import ing.plexus.vpn.core.config.VkturnShimConfig.VkturnCarrier
 import ing.plexus.vpn.core.control.ConnectFailureClass
@@ -66,23 +65,9 @@ object VkturnRuntime {
     val gocorePresent: Boolean get() = GocoreRuntime.present
 
     /** The physical network all vkturn control-plane traffic (peer mint,
-     *  credential harvest) must ride: the first WIFI/CELLULAR network that is
-     *  not a VPN. Null means control-plane work is refused — a tunnel-bound
-     *  mint or harvest would loop back into our own interface. */
-    fun underlyingNetwork(context: Context): Network? {
-        val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return null
-        val physical = connectivity.allNetworks.filter { network ->
-            val capabilities = connectivity.getNetworkCapabilities(network) ?: return@filter false
-            !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-                (
-                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-                    )
-        }
-        return physical.firstOrNull { network ->
-            connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
-        } ?: physical.firstOrNull()
-    }
+     *  credential harvest) must ride — a tunnel-bound mint or harvest would
+     *  loop back into our own interface. */
+    fun underlyingNetwork(context: Context): Network? = PhysicalNetwork.resolve(context)
 
     fun mintTransport(context: Context): VkturnMintTransport =
         mintTransport(underlyingNetwork(context))

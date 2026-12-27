@@ -7,12 +7,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -46,6 +49,9 @@ fun EndpointPickerDialog(
     speedTestProviderLabel: String,
     speedTestFailedLabel: String,
     latencyUnknown: String,
+    refreshLabel: String,
+    refreshing: Boolean,
+    onRefreshClick: () -> Unit,
     onSelectEndpoint: (String) -> Unit,
     onSpeedTestClick: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -71,6 +77,29 @@ fun EndpointPickerDialog(
                         lineHeight = PlexusTypography.BodySmall.lineHeight,
                         fontWeight = FontWeight.SemiBold,
                     )
+                    // The subscription refresh sits in the dialog header next
+                    // to the close button — the action re-fetches exactly this
+                    // server list, so it belongs to the list's chrome rather
+                    // than the main screen.
+                    IconButton(
+                        onClick = onRefreshClick,
+                        enabled = !refreshing,
+                    ) {
+                        if (refreshing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = colors.accentPrimary,
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = refreshLabel,
+                                modifier = Modifier.size(18.dp),
+                                tint = colors.accentPrimary,
+                            )
+                        }
+                    }
                     IconButton(onClick = onDismiss) {
                         Icon(
                             imageVector = Icons.Default.Close,
@@ -100,6 +129,11 @@ fun EndpointPickerDialog(
                             it.title + " · " + (it.latencyMs?.let { latency -> "$latency ms" } ?: latencyUnknown)
                         } ?: latencyUnknown,
                         latencyMs = target?.latencyMs,
+                        latencyLeadingContent = target?.let { targetEndpoint ->
+                            endpointCountryForTitle(targetEndpoint.title)?.let { country ->
+                                { EndpointFlag(country = country, width = 15.dp, height = 10.dp) }
+                            }
+                        },
                         speedTestState = SpeedTestRowState.Idle,
                         speedTestContentDescription = speedTestContentDescription,
                         speedTestProviderLabel = speedTestProviderLabel,

@@ -45,6 +45,7 @@ fun EndpointRow(
     enabled: Boolean = true,
     showSpeedTest: Boolean = true,
     leadingContent: (@Composable () -> Unit)? = null,
+    latencyLeadingContent: (@Composable () -> Unit)? = null,
 ) {
     val colors = plexusSemanticColors()
     Surface(
@@ -91,13 +92,19 @@ fun EndpointRow(
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                 )
-                Text(
-                    text = latencyText,
-                    color = latencyColor(colors, latencyMs, endpoint.health),
-                    fontSize = PlexusTypography.Caption.fontSize,
-                    lineHeight = PlexusTypography.Caption.lineHeight,
-                    maxLines = 2,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    latencyLeadingContent?.invoke()
+                    Text(
+                        text = latencyText,
+                        color = latencyColor(colors, latencyMs, endpoint.health),
+                        fontSize = PlexusTypography.Caption.fontSize,
+                        lineHeight = PlexusTypography.Caption.lineHeight,
+                        maxLines = 2,
+                    )
+                }
             }
             if (showSpeedTest) {
                 SpeedTestAction(

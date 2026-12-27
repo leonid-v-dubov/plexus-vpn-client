@@ -1,6 +1,7 @@
 package ing.plexus.vpn.core.control
 
 import ing.plexus.vpn.core.domain.Endpoint
+import ing.plexus.vpn.core.domain.EndpointHealth
 import ing.plexus.vpn.core.domain.EndpointRouteClass
 import ing.plexus.vpn.core.domain.EndpointSelectionIds
 import ing.plexus.vpn.core.domain.TransportProtocol
@@ -90,27 +91,110 @@ object TransportFailoverPolicy {
             "москва" in normalized || "россия" in normalized
     }
 
-    /** Resolves the automatic EU row to the fastest measured non-Russian
-     * logical exit. Measured rows win over unmeasured ones; with no evidence
-     * the first stable row keeps behavior deterministic. The input map carries
-     * foreground RTT measurements by visible row id. */
+    /** Prior cost of the invisible second leg for a relay lane that has never
+     *  been connected: entry RTT measures only client→relay, while the
+     *  relay→exit leg is server-side geography the probe cannot see. 45ms is
+     *  the typical Moscow→EU leg of the fleet; erring high is deliberate —
+     *  overestimating a cold relay merely preserves the direct preference the
+     *  fleet already had, while underestimating would flip users onto paths
+     *  that have never proven themselves. Once a lane has been connected its
+     *  journal end-to-end evidence replaces this prior entirely. */
+    const val RelayColdStartPenaltyMs = 45
+
+    /** Default switching margin for the automatic row: the incumbent exit
+     *  keeps the selection unless a challenger beats it by more than this.
+     *  Metrics are windowed minimums, so they rarely flap — but without a
+     *  margin a couple of milliseconds of noise would send successive
+     *  connect-time resolutions to different exits. */
+    const val FastestHysteresisMarginMs = 15
+
+    /** Resolves the automatic EU row to the fastest honestly-measured
+     * non-Russian logical exit. The row metric is the best latency estimate
+     * across the exit's variant family, where each lane contributes by what
+     * its measurement can honestly say: a direct entry terminates on the exit
+     * itself, so its handshake RTT is end-to-end propagation — but only while
+     * the health journal does not consider the lane down, because a DPI-killed
+     * lane still completes TCP handshakes with excellent RTT (the kill lands
+     * after the handshake) and would otherwise win every comparison while
+     * being useless. A relay lane's handshake RTT covers only the visible
+     * first leg, so it counts at the journal's windowed end-to-end evidence
+     * once the lane has carried a tunnel, or at entry RTT plus
+     * [RelayColdStartPenaltyMs] before that. Rows whose family offers no
+     * honest evidence at all stay out of the comparison rather than winning
+     * it by absence. */
     fun fastestEuropeanExit(
         endpoints: List<Endpoint>,
         activeEndpointId: String?,
         latencyByEndpointId: Map<String, Int>,
+        endToEndLatencyByEndpointId: Map<String, Int> = emptyMap(),
+        hysteresisMarginMs: Int = FastestHysteresisMarginMs,
     ): Endpoint? {
         val europeanRows = visibleEndpoints(endpoints, activeEndpointId)
             .filter { it.protocol != TransportProtocol.Unsupported }
             .filterNot { isRussianExitTitle(it.title) }
         if (europeanRows.isEmpty()) return null
-        return europeanRows
-            .mapNotNull { endpoint ->
-                val latency = latencyByEndpointId[endpoint.id] ?: endpoint.latencyMs
-                latency?.let { endpoint to it }
+        // Entry latency says nothing about reachability: a DPI-killed exit
+        // still completes TCP handshakes with excellent RTT (the kill lands
+        // after the handshake), so the raw ping winner can be a chronically
+        // failing server. An exit steps aside only when the health journal
+        // considers EVERY one of its transport variants down — a dead direct
+        // entry must not exile an exit whose relay variant still connects.
+        // Unless all European exits are down, where a sick exit still beats
+        // no exit at all.
+        val europeanEndpoints = endpoints
+            .filter { it.protocol != TransportProtocol.Unsupported }
+            .filterNot { isRussianExitTitle(it.title) }
+        val fullyDownExitKeys = europeanEndpoints
+            .groupBy(::exitKey)
+            .filterValues { variants -> variants.isNotEmpty() && variants.all { it.health == EndpointHealth.Down } }
+            .keys
+        val reachableRows = europeanRows.filterNot { exitKey(it) in fullyDownExitKeys }
+        val rows = reachableRows.ifEmpty { europeanRows }
+
+        fun metricFor(row: Endpoint): Int? {
+            val candidates = europeanEndpoints
+                .filter { exitKey(it) == exitKey(row) }
+                .filter { isPrimaryTransport(it) }
+                .filter { it.health != EndpointHealth.Down }
+                .mapNotNull { variant ->
+                    when (variant.routeClass) {
+                        EndpointRouteClass.MskRelay -> {
+                            val endToEnd = endToEndLatencyByEndpointId[variant.id]
+                            val entry = latencyByEndpointId[variant.id] ?: variant.latencyMs
+                            when {
+                                endToEnd != null -> endToEnd
+                                entry != null -> entry + RelayColdStartPenaltyMs
+                                else -> null
+                            }
+                        }
+                        else -> latencyByEndpointId[variant.id] ?: variant.latencyMs
+                    }
+                }
+            return candidates.minOrNull()
+        }
+
+        val best = rows
+            .mapNotNull { row -> metricFor(row)?.let { row to it } }
+            .minByOrNull { (_, metric) -> metric }
+            ?: return rows.first()
+        // Hysteresis against the incumbent exit: noise must not move the user
+        // between exits across successive connect-time resolutions. The
+        // incumbent compares by the same honest family metric, so a genuinely
+        // faster challenger still wins once it clears the margin.
+        val activeKey = activeEndpointId
+            ?.let { id -> endpoints.firstOrNull { it.id == id } }
+            ?.let(::exitKey)
+        if (activeKey != null) {
+            val incumbent = rows.firstOrNull { exitKey(it) == activeKey }
+            val incumbentMetric = incumbent?.let(::metricFor)
+            if (incumbent != null && incumbentMetric != null &&
+                exitKey(best.first) != activeKey &&
+                incumbentMetric <= best.second + hysteresisMarginMs
+            ) {
+                return incumbent
             }
-            .minByOrNull { (_, latency) -> latency }
-            ?.first
-            ?: europeanRows.first()
+        }
+        return best.first
     }
 
     /** Whether an endpoint id belongs to a synthetic vkturn fallback

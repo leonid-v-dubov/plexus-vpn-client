@@ -55,7 +55,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.core.content.FileProvider
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.view.WindowInsetsControllerCompat
-import ing.plexus.vpn.api.AndroidSubscriptionTransport
+import ing.plexus.vpn.api.DualPathSubscriptionTransport
 import ing.plexus.vpn.auth.AltchaSolver
 import ing.plexus.vpn.auth.EncryptedAuthStore
 import ing.plexus.vpn.auth.RegistrationScreen
@@ -66,6 +66,9 @@ import ing.plexus.vpn.core.api.AppUpdateArtifact
 import ing.plexus.vpn.core.api.SubscriptionApi
 import ing.plexus.vpn.core.control.ConnectFailureClass
 import ing.plexus.vpn.core.control.ConnectionPhase
+import ing.plexus.vpn.core.control.EndpointPingSample
+import ing.plexus.vpn.core.control.EndToEndLatencyPolicy
+import ing.plexus.vpn.core.control.PingWindowPolicy
 import ing.plexus.vpn.core.control.ConnectionSnapshot
 import ing.plexus.vpn.core.control.ConnectionStateMachine
 import ing.plexus.vpn.core.control.EndpointHealthRecord
@@ -86,6 +89,7 @@ import ing.plexus.vpn.core.subscription.LegacySubscriptionRepository
 import ing.plexus.vpn.core.subscription.SubscriptionError
 import ing.plexus.vpn.core.subscription.SubscriptionOperationResult
 import ing.plexus.vpn.diagnostics.DiagnosticLog
+import ing.plexus.vpn.net.PhysicalNetwork
 import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
 import ing.plexus.vpn.net.DataSubscriptionTelephony
 import ing.plexus.vpn.net.EndpointPingProber
@@ -138,6 +142,7 @@ import ing.plexus.vpn.ui.TrafficMiniUiState
 import ing.plexus.vpn.ui.TrafficStatsScreen
 import ing.plexus.vpn.ui.TrafficStatsStrings
 import ing.plexus.vpn.ui.VpnSettingsUiState
+import ing.plexus.vpn.ui.SplitTunnelPillState
 import ing.plexus.vpn.vpn.NightSaverController
 import ing.plexus.vpn.vpn.PendingTunnelStart
 import ing.plexus.vpn.vpn.PlexusVpnService
@@ -256,6 +261,13 @@ class MainActivity : ComponentActivity() {
     private var activeSpeedTestRestore: SpeedTestRestore? = null
     private var speedTestJob: kotlinx.coroutines.Job? = null
     private var endpointPings by mutableStateOf<Map<String, Int>>(emptyMap())
+    /** Per-entry sliding sample windows behind the displayed ping values —
+     *  keyed by host:port group, fed by the probe loop and seeded from the
+     *  journal. The display never reads raw cycle results: it reads the
+     *  windowed minimum, so connecting the tunnel (and loading the radio)
+     *  no longer makes every server's number jump for reasons unrelated to
+     *  server quality. */
+    private val endpointPingWindows = mutableMapOf<String, List<EndpointPingSample>>()
     private var endpointPingJob: kotlinx.coroutines.Job? = null
     private val endpointPingProber = EndpointPingProber()
     private var providerBaselineMbps by mutableStateOf<Double?>(null)
@@ -265,6 +277,7 @@ class MainActivity : ComponentActivity() {
     private var diagnosticsExportInProgress = false
     private var bearerMigrationInProgress = false
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var verificationLatencyMs by mutableStateOf<Long?>(null)
     private var sessionStatsBaseline by mutableStateOf<TunnelSessionStatsBaseline?>(null)
     private var sessionStats by mutableStateOf<SessionStatsUiState?>(null)
     private var sessionProxyCounters by mutableStateOf<XrayOutboundMetrics.Counters?>(null)
@@ -380,7 +393,14 @@ class MainActivity : ComponentActivity() {
         val store = EncryptedSubscriptionStore(applicationContext)
         migrateLegacyPlaintextSubscription(store)
         repository = LegacySubscriptionRepository(
-            SubscriptionApi(AndroidSubscriptionTransport()),
+            SubscriptionApi(
+                DualPathSubscriptionTransport(
+                    physicalNetwork = { PhysicalNetwork.resolve(applicationContext) },
+                    tunnelConnected = {
+                        snapshot.phase == ConnectionPhase.Connected || snapshot.phase == ConnectionPhase.Degraded
+                    },
+                ),
+            ),
             store,
         ) { System.currentTimeMillis() / 1000L }
         subscription = repository.current()
@@ -409,6 +429,12 @@ class MainActivity : ComponentActivity() {
                 syncSessionStatsTicker()
             }
         }
+        TunnelStateBus.verificationLatencyListener = { latencyMs ->
+            mainHandler.post {
+                verificationLatencyMs = latencyMs
+            }
+        }
+        verificationLatencyMs = TunnelStateBus.verificationLatencyMs
         TunnelStateBus.listener = { serviceSnapshot ->
             mainHandler.post {
                 val phaseBeforeUpdate = snapshot.phase
@@ -470,6 +496,14 @@ class MainActivity : ComponentActivity() {
                 when (serviceSnapshot.phase) {
                     ConnectionPhase.Connected -> {
                         errorMessage = null
+                        // A working tunnel proves the network is back, so a
+                        // leftover network-class refresh notice is stale noise.
+                        // Account/content-class errors survive: a connect on
+                        // cached endpoints says nothing about the account.
+                        if (refreshError?.let { isNetworkClassRefreshError(it) } == true) {
+                            refreshError = null
+                            dismissedRefreshError = null
+                        }
                     }
                     ConnectionPhase.Error -> {
                         errorMessage = connectErrorText(serviceSnapshot.error, serviceSnapshot.failureClass)
@@ -516,11 +550,18 @@ class MainActivity : ComponentActivity() {
             }
             val connectGlyph = painterResource(R.drawable.ic_connect_tunnel)
             val splashArtwork = painterResource(R.drawable.ic_splash_artwork)
-            val finland = stringResource(R.string.endpoint_finland)
-            val moscow = stringResource(R.string.endpoint_moscow)
+            val cityHelsinki = stringResource(R.string.endpoint_helsinki)
+            val cityFrankfurt = stringResource(R.string.endpoint_frankfurt)
+            val cityNuremberg = stringResource(R.string.endpoint_nuremberg)
+            val cityMoscow = stringResource(R.string.endpoint_moscow)
+            val countryFinland = stringResource(R.string.endpoint_finland)
+            val countryGermany = stringResource(R.string.endpoint_germany)
+            val countryRussia = stringResource(R.string.endpoint_russia)
             val fallbackProfileTitle = stringResource(R.string.subscription_ready)
-            val refreshFailedTemplate = stringResource(R.string.refresh_failed)
-            val refreshReason = refreshError?.takeIf { it != dismissedRefreshError }?.let { stringResource(subscriptionErrorResource(it)) }
+            // The refresh notice is a complete short sentence per error class,
+            // never a template+reason composition — the composition duplicated
+            // itself ("refresh failed: failed to reach...") and wrapped badly.
+            val refreshNoticeText = refreshError?.takeIf { it != dismissedRefreshError }?.let { stringResource(refreshNoticeResource(it)) }
             val currentSubscription = subscription
             val networkKey = networkIdentityProvider.currentNetworkKey()
             val healthByEndpoint = healthRecords
@@ -540,12 +581,18 @@ class MainActivity : ComponentActivity() {
                     activeEndpointId = activeSnapshotEndpointId,
                 )
             }.orEmpty()
+            fun localizeEndpointTitle(endpoint: Endpoint): Endpoint = when (endpoint.title.lowercase()) {
+                "finland" -> endpoint.copy(title = countryFinland)
+                "germany" -> endpoint.copy(title = countryGermany)
+                "russia" -> endpoint.copy(title = countryRussia)
+                "helsinki" -> endpoint.copy(title = cityHelsinki)
+                "frankfurt" -> endpoint.copy(title = cityFrankfurt)
+                "nuremberg" -> endpoint.copy(title = cityNuremberg)
+                "moscow" -> endpoint.copy(title = cityMoscow)
+                else -> endpoint
+            }
             val displayEndpoints = visibleEndpoints.map { endpoint ->
-                val localized = when (endpoint.title.lowercase()) {
-                    "finland" -> endpoint.copy(title = finland)
-                    "moscow" -> endpoint.copy(title = moscow)
-                    else -> endpoint
-                }
+                val localized = localizeEndpointTitle(endpoint)
                 val health = healthByEndpoint[endpoint.id]
                 localized.copy(
                     health = health?.displayHealth(10) ?: localized.health,
@@ -558,9 +605,10 @@ class MainActivity : ComponentActivity() {
                 TransportFailoverPolicy.AutomaticFastestEuEndpointId
             val automaticFastestEuTarget = currentSubscription?.let {
                 TransportFailoverPolicy.fastestEuropeanExit(
-                    endpoints = it.endpoints,
+                    endpoints = healthMergedEndpoints(it.endpoints),
                     activeEndpointId = activeSnapshotEndpointId,
                     latencyByEndpointId = endpointPings,
+                endToEndLatencyByEndpointId = endToEndLatencies(),
                 )
             }
             val uiSelectedEndpointId = activeVisibleEndpointId
@@ -580,7 +628,7 @@ class MainActivity : ComponentActivity() {
                 val latencyFill = candidates
                     .filter { candidate -> byUsage.none { it.id == candidate.id } }
                     .sortedBy { it.latencyMs ?: Int.MAX_VALUE }
-                (byUsage + latencyFill).distinctBy { it.id }.take(2)
+                (byUsage + latencyFill).distinctBy { it.id }
             }
             val platformLocale = LocalLocale.current.platformLocale
             val usedBytes = currentSubscription?.quota?.usedBytes
@@ -664,7 +712,6 @@ class MainActivity : ComponentActivity() {
                 speedTestProviderLabel = stringResource(R.string.speed_test_provider_label),
                 speedTestFailedLabel = stringResource(R.string.speed_test_failed),
                 reliabilityTitle = stringResource(R.string.reliability_title),
-                reliabilityBannerOk = stringResource(R.string.reliability_banner_ok),
                 reliabilityBannerLimited = stringResource(R.string.reliability_banner_limited),
                 alwaysOnHintTitle = stringResource(R.string.alwayson_hint_title),
                 alwaysOnHintBody = stringResource(R.string.alwayson_hint_body),
@@ -922,6 +969,8 @@ class MainActivity : ComponentActivity() {
                 diagnosticsLogTitle = stringResource(R.string.diagnostics_log_title),
                 diagnosticsVerboseTitle = stringResource(R.string.diagnostics_verbose_title),
                 diagnosticsVerboseDescription = stringResource(R.string.diagnostics_verbose_description),
+                connectionRouteTitle = stringResource(R.string.connection_route_title),
+                connectionRouteDescription = stringResource(R.string.connection_route_description),
                 availabilityReportingTitle = stringResource(R.string.availability_reporting_title),
                 availabilityReportingDescription = stringResource(R.string.availability_reporting_description),
                 diagnosticsPrivacyDescription = stringResource(R.string.diagnostics_privacy_description),
@@ -1038,13 +1087,19 @@ class MainActivity : ComponentActivity() {
                 } else {
                     null
                 },
-                if (settingsState.splitTunnelEnabled && settingsState.splitTunnelExclusions.isNotEmpty()) {
-                    stringResource(R.string.split_tunnel_active_short)
-                } else {
-                    null
-                },
                 if (settingsState.killSwitchEnabled) stringResource(R.string.kill_switch_active_short) else null,
             ).joinToString(" · ").ifBlank { null }
+            val splitPillState = SplitTunnelPillState(
+                appsActive = settingsState.splitTunnelAppsEnabled,
+                appsMode = settingsState.splitTunnelAppsMode,
+                domainsActive = settingsState.splitTunnelDomainsEnabled,
+                domainsMode = settingsState.splitTunnelDomainsMode,
+                appsLabel = stringResource(R.string.split_tunnel_tab_apps),
+                domainsLabel = stringResource(R.string.split_tunnel_tab_domains),
+                excludeBadge = stringResource(R.string.split_pill_mode_except),
+                includeBadge = stringResource(R.string.split_pill_mode_only),
+                contentDescription = stringResource(R.string.split_tunnel_title),
+            )
             PlexusVpnTheme(themeMode = settingsState.themeMode) {
                 val forcedSignIn = subscription == null && (!authSignedIn || authFailed || provisionFailed)
                 val requestedSignIn = signInRequested && !authSignedIn
@@ -1177,6 +1232,7 @@ class MainActivity : ComponentActivity() {
                         onNightSaverAppToggle = ::setNightSaverAppAllowed,
                         onDiagnosticsVerboseEnabledChange = ::setDiagnosticsVerboseEnabled,
                         onAvailabilityReportingEnabledChange = ::setAvailabilityReportingEnabled,
+                        onShowConnectionRouteChange = ::setShowConnectionRoute,
                         onExportDiagnostics = ::exportDiagnosticsLog,
                         onOpenTrafficStats = ::openTrafficStats,
                         feedbackState = feedbackState.copy(authenticated = authSignedIn),
@@ -1237,13 +1293,25 @@ class MainActivity : ComponentActivity() {
                         quotaText = quotaText,
                         quotaProgress = quotaProgress,
                         quotaExpiresText = quotaExpiresText,
-                        refreshNotice = refreshReason?.let { String.format(refreshFailedTemplate, it) },
+                        refreshNotice = refreshNoticeText,
                         onRefreshNoticeDismiss = { dismissedRefreshError = refreshError },
                         connectGlyph = connectGlyph,
+                        splitPill = splitPillState,
+                        onSplitPillClick = {
+                            settingsState = settingsState.copy(
+                                tunnelActive = snapshot.phase.isTunnelActive(),
+                                hardLockdownEnabled = currentHardLockdownState(),
+                                alwaysOnEnabled = currentAlwaysOnState(),
+                                batteryOptimizationExempt = batteryOptimizationExempt,
+                            )
+                            settingsPage = SettingsPage.SplitTunneling
+                            settingsRootPage = SettingsPage.SplitTunneling
+                            settingsVisible = true
+                        },
                         activeFeatureText = activeFeatureText,
                         onActiveFeatureClick = {
-                            val targetPage = if (settingsState.splitTunnelEnabled) {
-                                SettingsPage.SplitTunneling
+                            val targetPage = if (settingsState.killSwitchEnabled) {
+                                SettingsPage.KillSwitch
                             } else {
                                 SettingsPage.Reliability
                             }
@@ -1344,6 +1412,16 @@ class MainActivity : ComponentActivity() {
                             settingsVisible = true
                         },
                         onRefreshSubscription = { refreshSubscription(notifyUser = true) },
+                        showConnectionRoute = settingsState.showConnectionRoute,
+                        activeRouteEndpoint = currentSubscription?.endpoints
+                            ?.firstOrNull { it.id == snapshot.endpointId }
+                            ?.let { localizeEndpointTitle(it) },
+                        // Live verification latency is honest only while the
+                        // tunnel verifiably carries traffic — in transitional
+                        // phases a stale sample would describe a dead lane.
+                        activeRouteLatencyMs = verificationLatencyMs?.takeIf {
+                            snapshot.phase == ConnectionPhase.Connected || snapshot.phase == ConnectionPhase.Degraded
+                        },
                         onSettingsClick = {
                             settingsState = settingsState.copy(
                                 tunnelActive = snapshot.phase.isTunnelActive(),
@@ -2084,11 +2162,21 @@ class MainActivity : ComponentActivity() {
         pendingSpeedTestObservedReconnect = false
         pendingSpeedTestRestore = null
         activeSpeedTestRestore = null
+        // An interrupted measurement keeps its last live value as the row's
+        // result instead of being thrown away entirely: the live figure is a
+        // cumulative average over the bytes actually transferred (warmup
+        // excluded), so it is an honest — merely shorter — measurement. Only
+        // rows cancelled before their first live value (or while still
+        // connecting) fall back to idle.
         speedTestStates = speedTestStates.mapValues { (_, state) ->
-            if (state is SpeedTestRowState.Connecting || state is SpeedTestRowState.Measuring) {
-                SpeedTestRowState.Idle
-            } else {
-                state
+            val measuring = state as? SpeedTestRowState.Measuring
+            val measuredMbps = measuring?.mbps
+            when {
+                measuring != null && measuredMbps != null ->
+                    SpeedTestRowState.Result(measuredMbps, measuring.baselineMbps)
+                state is SpeedTestRowState.Connecting || state is SpeedTestRowState.Measuring ->
+                    SpeedTestRowState.Idle
+                else -> state
             }
         }
     }
@@ -2113,79 +2201,116 @@ class MainActivity : ComponentActivity() {
         return providerBaselineMbps.takeIf { providerBaselineNetworkKey == networkKey }
     }
 
-    /** Foreground entry-RTT refresh. Probes are skipped while the tunnel is
-     *  reconnecting or a speedtest is loading the path: those samples would
-     *  measure queueing rather than the idle latency users compare rows by. */
+    /** Foreground entry-RTT refresh. Probes are skipped only while a speedtest
+     *  is loading the path — that measurement genuinely saturates the radio.
+     *  They deliberately run through tunnel churn: reconnecting means the
+     *  tunnel is down and the direct path is nearly idle, so those samples are
+     *  honest — while pausing for churn starved the display exactly on the
+     *  flaky networks where users compare rows most. */
     private fun startEndpointPingLoop() {
         if (endpointPingJob?.isActive == true) return
         endpointPingJob = scope.launch {
+            var seedNetworkKey: String? = null
             while (isActive) {
                 val current = subscription
+                // Entry RTTs are a property of the network they were measured
+                // on: switching wifi<->mobile invalidates every cached value,
+                // and the journal reseeds whatever the new network knows.
+                val networkKey = networkIdentityProvider.currentNetworkKey()
+                if (networkKey != seedNetworkKey) {
+                    endpointPings = emptyMap()
+                    endpointPingWindows.clear()
+                    if (current != null) {
+                        seedEndpointPingsFromJournal(current.endpoints)
+                        seedNetworkKey = networkKey
+                    }
+                }
                 val measurementActive = speedTestStates.values.any {
                     it is SpeedTestRowState.Connecting || it is SpeedTestRowState.Measuring
                 }
-                val churning = snapshot.phase == ConnectionPhase.Selecting ||
-                    snapshot.phase == ConnectionPhase.Connecting ||
-                    snapshot.phase == ConnectionPhase.Reconnecting
-                if (current != null && !measurementActive && !churning) {
-                    val activeId = snapshot.endpointId.takeIf { snapshot.phase.isTunnelActive() }
-                    val rows = TransportFailoverPolicy.visibleEndpoints(current.endpoints, activeId)
-                    coroutineScope {
-                        rows.map { endpoint ->
-                            async {
-                                endpointPingProber.probe(endpoint)?.let { rtt ->
-                                    endpointPings = endpointPings + (endpoint.id to rtt.toInt())
-                                }
-                            }
-                        }.awaitAll()
-                    }
-                    probeRelayCoverage(current.endpoints)
+                if (current != null && !measurementActive) {
+                    probeAllEntryGroups(current.endpoints)
                 }
                 delay(EndpointPingRefreshMs)
             }
         }
     }
 
-    /** Relay ping-pool coverage. The display loop above probes only the visible
-     * rows, which collapse to one technical endpoint per exit — measuring only
-     * that preferred relay would lock the pool onto whatever the rendezvous
-     * hash picked first. Every physical relay group (entry host:port) therefore
-     * gets its own hourly measurement through one variant, because all decoy
-     * variants of a box share exactly that outer address. The cadence cap keeps
-     * this at a couple of TCP handshakes per hour per relay; groups whose
-     * evidence is missing or stale are probed on the next loop tick instead of
-     * waiting for the full hour. */
-    private suspend fun probeRelayCoverage(endpoints: List<Endpoint>) {
+    /** Probes one variant per physical entry group (host:port) and fans the
+     *  result out to every sibling variant sharing that entry. A TCP handshake
+     *  RTT is a property of the entry address — decoy and lane variants of the
+     *  same box share it exactly. Probing only the visible rows starved every
+     *  hidden variant, so each representative flip (active-wins) stranded the
+     *  row with no value at all. The sample also lands in the health journal,
+     *  which doubles as the relay-pool evidence the rendezvous selection
+     *  reads. */
+    private suspend fun probeAllEntryGroups(endpoints: List<Endpoint>) {
         val networkKey = networkIdentityProvider.currentNetworkKey()
-        val nowEpochSeconds = System.currentTimeMillis() / 1000L
-        val records = healthStore.load()
-            .filter { it.networkKey == networkKey }
-            .associateBy { it.endpointId }
-        val relayGroups = endpoints
-            .filter { it.routeClass == EndpointRouteClass.MskRelay }
+        val groups = endpoints
+            .filter { it.server.isNotBlank() && it.port in 1..65535 }
             .groupBy { it.server.lowercase() + ":" + it.port }
-        val stale = relayGroups.values.mapNotNull { group ->
-            val newestSample = group
-                .flatMap { records[it.id]?.pingSamples ?: emptyList() }
-                .maxByOrNull { it.atEpochSeconds }
-            if (newestSample != null &&
-                nowEpochSeconds - newestSample.atEpochSeconds < RelayCoverageProbeSeconds
-            ) {
-                null
-            } else {
-                group.first()
-            }
-        }
-        if (stale.isEmpty()) return
         coroutineScope {
-            stale.map { endpoint ->
+            groups.entries.map { (key, group) ->
                 async {
-                    endpointPingProber.probe(endpoint)?.let { rtt ->
-                        healthRepository.recordPingSample(endpoint.id, networkKey, rtt)
+                    val rtt = endpointPingProber.probe(group.first())
+                    val nowSec = System.currentTimeMillis() / 1000L
+                    val window = endpointPingWindows[key].orEmpty().let { existing ->
+                        if (rtt != null) {
+                            existing + EndpointPingSample(nowSec, rtt)
+                        } else {
+                            existing
+                        }
+                    }
+                    val trimmed = PingWindowPolicy.trimmed(window, nowSec)
+                    endpointPingWindows[key] = trimmed
+                    val minMs = trimmed.minOfOrNull { it.rttMs }?.toInt()
+                    // A group whose samples all expired — persistent probe
+                    // failure outliving the window — loses its value rather
+                    // than displaying a stale one. Honest absence beats a
+                    // number the path can no longer confirm.
+                    endpointPings = if (minMs != null) {
+                        endpointPings + group.associate { it.id to minMs }
+                    } else {
+                        endpointPings - group.map { it.id }.toSet()
+                    }
+                    if (rtt != null) {
+                        healthRepository.recordPingSample(group.first().id, networkKey, rtt)
                     }
                 }
             }.awaitAll()
         }
+    }
+
+    /** The in-memory ping map dies with the process, but the journal's samples
+     *  are durable — seeding them back means rows render values within the
+     *  first composition instead of staying blank until the first probe cycle
+     *  completes. Only samples measured on the current network are reused. */
+    /** Seeds the sliding windows — and through them the displayed values —
+     *  from the journal's durable samples. Grouping mirrors the probe loop:
+     *  variants of one host:port entry share the window exactly like they
+     *  share fresh probe results, so lanes the journal knows only through
+     *  their group's representative still render within the first
+     *  composition. Only samples measured on the current network are reused. */
+    private fun seedEndpointPingsFromJournal(endpoints: List<Endpoint>) {
+        val networkKey = networkIdentityProvider.currentNetworkKey()
+        val nowSec = System.currentTimeMillis() / 1000L
+        val samplesByEndpoint = healthStore.load()
+            .filter { it.networkKey == networkKey }
+            .associate { it.endpointId to it.pingSamples }
+        if (samplesByEndpoint.isEmpty()) return
+        endpoints
+            .filter { it.server.isNotBlank() && it.port in 1..65535 }
+            .groupBy { it.server.lowercase() + ":" + it.port }
+            .forEach { (key, group) ->
+                val trimmed = PingWindowPolicy.trimmed(
+                    group.flatMap { samplesByEndpoint[it.id].orEmpty() },
+                    nowSec,
+                )
+                if (trimmed.isEmpty()) return@forEach
+                endpointPingWindows[key] = trimmed
+                val minMs = trimmed.minOf { it.rttMs }.toInt()
+                endpointPings = endpointPings + group.associate { it.id to minMs }
+            }
     }
 
     private fun registerProviderBaselineNetworkCallback() {
@@ -2234,13 +2359,45 @@ class MainActivity : ComponentActivity() {
         providerBaselineController?.cancel()
     }
 
+    /** Endpoints carrying the current network's display health (same merge the
+     *  compose pass renders by), so the fastest-exit policy can step around
+     *  rows the health journal currently considers down. */
+    private fun healthMergedEndpoints(endpoints: List<Endpoint>): List<Endpoint> {
+        val networkKey = networkIdentityProvider.currentNetworkKey()
+        val byEndpoint = healthRecords
+            .filter { it.networkKey == networkKey }
+            .associateBy { it.endpointId }
+        return endpoints.map { endpoint ->
+            val health = byEndpoint[endpoint.id]?.displayHealth(10) ?: return@map endpoint
+            endpoint.copy(health = health)
+        }
+    }
+
+    /** Journal end-to-end latencies for the current network, keyed by the
+     *  endpoint that actually carried each tunnel. Relay lanes have no other
+     *  honest latency evidence — their handshake ping covers only the visible
+     *  first leg — so the automatic exit selection compares them by this
+     *  windowed minimum of through-tunnel verification measurements. */
+    private fun endToEndLatencies(): Map<String, Int> {
+        val networkKey = networkIdentityProvider.currentNetworkKey()
+        val nowSec = System.currentTimeMillis() / 1000L
+        return healthRecords
+            .filter { it.networkKey == networkKey }
+            .mapNotNull { record ->
+                EndToEndLatencyPolicy.windowedMinMs(record, nowSec)
+                    ?.let { record.endpointId to it.toInt() }
+            }
+            .toMap()
+    }
+
     private fun selectedEndpoint(): Endpoint? {
         val current = subscription ?: return null
         if (current.selectedEndpointId == TransportFailoverPolicy.AutomaticFastestEuEndpointId) {
             TransportFailoverPolicy.fastestEuropeanExit(
-                endpoints = current.endpoints,
+                endpoints = healthMergedEndpoints(current.endpoints),
                 activeEndpointId = snapshot.endpointId.takeIf { snapshot.phase.isTunnelActive() },
                 latencyByEndpointId = endpointPings,
+                endToEndLatencyByEndpointId = endToEndLatencies(),
             )?.let { return it }
         }
         val plan = TransportFailoverPolicy.plan(
@@ -2261,9 +2418,10 @@ class MainActivity : ComponentActivity() {
         val current = subscription
         val resolvedEndpointId = if (endpointId == TransportFailoverPolicy.AutomaticFastestEuEndpointId && current != null) {
             TransportFailoverPolicy.fastestEuropeanExit(
-                endpoints = current.endpoints,
+                endpoints = healthMergedEndpoints(current.endpoints),
                 activeEndpointId = snapshot.endpointId.takeIf { snapshot.phase.isTunnelActive() },
                 latencyByEndpointId = endpointPings,
+                endToEndLatencyByEndpointId = endToEndLatencies(),
             )?.id
         } else {
             endpointId
@@ -2953,6 +3111,11 @@ class MainActivity : ComponentActivity() {
             availabilityReporter().clearAll()
         }
         settingsState = settingsState.copy(availabilityReportingEnabled = enabled)
+    }
+
+    private fun setShowConnectionRoute(enabled: Boolean) {
+        settingsStore.setShowConnectionRoute(enabled)
+        settingsState = settingsState.copy(showConnectionRoute = enabled)
     }
 
     private fun availabilityReporter(): AvailabilityReporter =
@@ -3656,7 +3819,12 @@ class MainActivity : ComponentActivity() {
                     }
                     break
                 }
-                refreshError = result.error
+                // A network-class failure of this background cascade only
+                // echoes the tunnel failure that triggered it — the user
+                // already sees the network is dead, and the routine refresh
+                // cadence (server-driven, floor 24h) owns staleness. Only
+                // account/content-class errors carry independent information.
+                refreshError = result.error?.takeUnless { isNetworkClassRefreshError(it) }
                 if (result.error == SubscriptionError.NoSubscription) {
                     subscription = null
                     break
@@ -3701,7 +3869,12 @@ class MainActivity : ComponentActivity() {
                 provisionVkturnDevicePeer(refreshed)
                 reconcileSplitTunnelSync()
             }
-            refreshError = result.error
+            // Network-class noise is surfaced only when the user asked for
+            // the refresh themselves — background attempts (the daily cadence)
+            // fail silently because there is nothing actionable in them.
+            refreshError = result.error?.takeUnless {
+                !notifyUser && isNetworkClassRefreshError(it)
+            }
             if (result.error == SubscriptionError.NoSubscription) {
                 subscription = null
             }
@@ -3782,6 +3955,7 @@ class MainActivity : ComponentActivity() {
     private fun onVersionLongClick() {
         experimentalRevealed = !experimentalRevealed
         settingsStore.setExperimentalRevealed(experimentalRevealed)
+        settingsState = settingsState.copy(experimentalRevealed = experimentalRevealed)
     }
 
     /** Revoking the consent is immediate; granting it always goes through
@@ -3946,6 +4120,26 @@ class MainActivity : ComponentActivity() {
             routeClass = EndpointRouteClass.MskRelay,
         )
         return injected.id to listOf(injected) + usableEndpoints
+    }
+
+    /** Errors whose only content is "the network did not cooperate". They are
+     *  meaningful when the user explicitly asked for a refresh, but pure noise
+     *  when raised by background machinery during a tunnel failure — the dead
+     *  tunnel already communicates exactly the same fact. */
+    private fun isNetworkClassRefreshError(error: SubscriptionError): Boolean = when (error) {
+        SubscriptionError.NetworkUnavailable,
+        SubscriptionError.SecureConnectionFailed,
+        SubscriptionError.SubscriptionUnavailable,
+        -> true
+        else -> false
+    }
+
+    private fun refreshNoticeResource(error: SubscriptionError): Int = when (error) {
+        SubscriptionError.NetworkUnavailable,
+        SubscriptionError.SecureConnectionFailed,
+        SubscriptionError.SubscriptionUnavailable,
+        -> R.string.refresh_notice_connection
+        else -> subscriptionErrorResource(error)
     }
 
     private fun subscriptionErrorResource(error: SubscriptionError): Int = when (error) {
@@ -4139,7 +4333,6 @@ class MainActivity : ComponentActivity() {
         private const val TunnelFailureRefreshMinBackoffMs = 60_000L
         private const val TunnelFailureRefreshPollSliceMs = 4_000L
         private const val NightTunnelFailureRefreshMinBackoffMs = 300_000L
-        private const val RelayCoverageProbeSeconds = 3_600L
         private const val SessionStatsTickIntervalMs = 1_000L
         private const val StateSettingsPage = "settings_page"
         private const val StateSubscriptionEditorVisible = "subscription_editor_visible"

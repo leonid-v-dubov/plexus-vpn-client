@@ -183,6 +183,8 @@ data class SettingsScreenStrings(
     val diagnosticsLogTitle: String,
     val diagnosticsVerboseTitle: String,
     val diagnosticsVerboseDescription: String,
+    val connectionRouteTitle: String,
+    val connectionRouteDescription: String,
     val availabilityReportingTitle: String,
     val availabilityReportingDescription: String,
     val diagnosticsPrivacyDescription: String,

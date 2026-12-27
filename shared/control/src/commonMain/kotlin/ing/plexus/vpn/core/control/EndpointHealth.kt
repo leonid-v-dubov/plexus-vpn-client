@@ -69,6 +69,50 @@ data class EndpointPingSample(
     val rttMs: Long,
 )
 
+/** Display-side windowing of entry-RTT samples. RTT is a floor property:
+ * the honest value of a path is its least-queued measurement, while every
+ * sample above the floor is contamination — mostly the user's own tunnel
+ * traffic queuing on the same radio. Reporting the instantaneous cycle made
+ * picker values jump exactly when the tunnel connected, because the radio
+ * got busy for reasons unrelated to any server's quality. The windowed
+ * minimum converges to the path's true propagation latency and stays stable
+ * under load — the same reason BBR estimates paths by windowed min-RTT —
+ * while genuine degradation still surfaces because confirming samples stop
+ * arriving and the old minimum expires out of the window. Selection reads
+ * the same values, which is correct there too: lanes should be compared by
+ * uncontaminated path properties, not by who got probed during a quiet
+ * second. */
+object PingWindowPolicy {
+    const val WindowSeconds = 10L * 60L
+
+    fun trimmed(samples: List<EndpointPingSample>, nowEpochSeconds: Long): List<EndpointPingSample> =
+        samples.filter { nowEpochSeconds - it.atEpochSeconds < WindowSeconds }
+
+    fun windowedMinMs(samples: List<EndpointPingSample>, nowEpochSeconds: Long): Long? =
+        trimmed(samples, nowEpochSeconds).minOfOrNull { it.rttMs }
+}
+
+/** Windowed minimum of the journal's through-tunnel verification latencies —
+ * the only honest end-to-end evidence a relayed lane can have, since its
+ * handshake ping covers just the visible first leg. RTT is a floor property
+ * here exactly like at entry level: every sample above the floor is the
+ * user's own tunnel traffic queuing on the radio, so the windowed minimum
+ * converges to the propagation latency of the path. The window is far wider
+ * than the entry-ping one because evidence is expensive — quality probes run
+ * on a minutes-long cadence and only while connected — and because records
+ * are already per-network, so aged samples do not mix paths across carriers. */
+object EndToEndLatencyPolicy {
+    const val WindowSeconds = 6L * 60L * 60L
+
+    fun windowedMinMs(record: EndpointHealthRecord?, nowEpochSeconds: Long): Long? {
+        if (record == null) return null
+        return record.events
+            .filter { it.success && it.latencyMs != null && it.latencyMs > 0L }
+            .filter { nowEpochSeconds - it.atEpochSeconds < WindowSeconds }
+            .minOfOrNull { it.latencyMs!! }
+    }
+}
+
 @Serializable
 data class EndpointHealthRecord(
     val endpointId: String,

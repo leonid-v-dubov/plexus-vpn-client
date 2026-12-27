@@ -34,6 +34,11 @@
     <string name="connection_failed">Ошибка подключения</string>
     <string name="endpoint_finland">Финляндия</string>
     <string name="endpoint_moscow">Москва</string>
+    <string name="endpoint_helsinki">Хельсинки</string>
+    <string name="endpoint_frankfurt">Франкфурт</string>
+    <string name="endpoint_nuremberg">Нюрнберг</string>
+    <string name="endpoint_germany">Германия</string>
+    <string name="endpoint_russia">Россия</string>
     <string name="endpoint_summary">Защищённый маршрут</string>
     <string name="endpoint_summary_xhttp">Защищённый маршрут через альтернативный транспорт</string>
     <string name="endpoint_unsupported">Эта точка подключения использует транспорт, который приложение пока не поддерживает</string>
@@ -85,7 +90,7 @@
     <string name="subscription_ready">Подписка установлена</string>
     <string name="refresh">Обновить подписку</string>
     <string name="refreshing">Обновление…</string>
-    <string name="refresh_failed">Не удалось обновить: %1$s</string>
+    <string name="refresh_notice_connection">Не удалось обновить подписку — проверьте соединение</string>
     <string name="subscription_configs_updated">Конфиги обновлены</string>
     <string name="subscription_configs_current">У вас актуальные конфиги</string>
     <string name="no_subscription">Подписка не установлена</string>
@@ -222,9 +227,7 @@
     <string name="settings_subscription">Подписка</string>
     <string name="manage_subscription">Изменить подписку</string>
     <string name="enabled">Включено</string>
-    <string name="disabled">Выключено</string>
-    <string name="split_tunnel_active_short">Сплит-туннель включён</string>
-    <string name="kill_switch_active_short">Kill switch включён</string>
+    <string name="disabled">Выключено</string>    <string name="kill_switch_active_short">Kill switch включён</string>
     <string name="degraded">Соединение нестабильно</string>
     <string name="health_good">Хорошо</string>
     <string name="health_degraded">Деградировало</string>
@@ -365,6 +368,8 @@
 <string name="availability_reporting_title">Статистика доступности</string>
     <string name="availability_reporting_description">По умолчанию выключено. Если включить, приложение во время работы VPN отправляет обобщённые данные подключений: тип сети (Wi-Fi или мобильная), страну, группу оператора, тип маршрута, удалось ли поднять туннель и пропустить трафик, классы ошибок, время с точностью до минуты, агрегированные секунды рабочего, деградированного и недоступного состояния внутри 15-минутных интервалов, а также обобщённое состояние прямого интернета (обычный, только белый список, отсутствует или неизвестно). В отчётах нет аккаунта, устройства, имён сетей, адресов серверов, целей проверочных запросов и ваших действий в интернете. Отправка авторизована против злоупотреблений, но сервер не хранит привязку к аккаунту — только ключевой псевдоним для подсчёта уникальных участников — и удаляет измерения через 35 дней. Если сервер недоступен, отчёты ждут и доставляются позже с исходным временем измерения.</string>
     <string name="diagnostics_verbose_title">Подробный журнал</string>
+    <string name="connection_route_title">Маршрут подключения</string>
+    <string name="connection_route_description">Показывает на главном экране активный лейн, точку входа и выход туннеля. Экспериментальная диагностика.</string>
     <string name="diagnostics_verbose_description">Добавляет детальные события проверки обновлений. Базовые рабочие события всегда хранятся локально.</string>
     <string name="diagnostics_privacy_description">Журнал содержит типы событий, время, размеры, версии и классы ошибок. В нём нет ссылок подписки, идентификаторов аккаунта, имён сетей или содержимого трафика.</string>
     <string name="diagnostics_export_title">Экспорт журнала диагностики</string>
@@ -427,9 +432,7 @@
     <string name="alwayson_hint_body">Когда система останавливает приложение, туннель гаснет и трафик идёт напрямую. «Постоянный VPN» это исправляет — блокировка необязательна.</string>
     <string name="alwayson_hint_action">Как включить</string>
     <string name="alwayson_hint_dismiss">Скрыть подсказку</string>
-    <string name="reliability_always_on_description">«Постоянный VPN» заставляет сам Android перезапускать туннель после того, как система остановила приложение, — без него восстановление ждёт собственного планировщика приложения, который OEM-режимы экономии могут надолго задерживать. «Блокировать соединения без VPN» дополнительно исключает прямой трафик в момент перезапуска ценой короткой паузы в связи.</string>
-    <string name="reliability_banner_ok">Фоновая работа разрешена</string>
-    <string name="reliability_banner_limited">Фоновая работа ограничена</string>
+    <string name="reliability_always_on_description">«Постоянный VPN» заставляет сам Android перезапускать туннель после того, как система остановила приложение, — без него восстановление ждёт собственного планировщика приложения, который OEM-режимы экономии могут надолго задерживать. «Блокировать соединения без VPN» дополнительно исключает прямой трафик в момент перезапуска ценой короткой паузы в связи.</string>    <string name="reliability_banner_limited">Фоновая работа ограничена</string>
     <string name="settings_support_diagnostics">Поддержка и диагностика</string>
     <string name="sign_out_confirm_title">Выйти?</string>
     <string name="sign_out_confirm_body">VPN-профиль и сессия входа будут удалены с этого устройства.</string>
@@ -445,6 +448,8 @@
     <string name="vkturn_consent_notification_channel_name">Оповещения о связи</string>
     <string name="vkturn_consent_notification_title">Все подключения не удались</string>
     <string name="vkturn_consent_notification_text">Доступен резервный канал. Нажмите, чтобы изучить риски и решить.</string>
+    <string name="split_pill_mode_except">кроме</string>
+    <string name="split_pill_mode_only">только</string>
     <string name="split_tunnel_tab_apps">Приложения</string>
     <string name="split_tunnel_tab_domains">Домены</string>
     <string name="split_tunnel_sync_on">Синхр. вкл</string>

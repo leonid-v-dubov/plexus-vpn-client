@@ -38,7 +38,19 @@ object TunnelStateBus {
     @Volatile var hardLockdownEnabled: Boolean? = null
     @Volatile var alwaysOnEnabled: Boolean? = null
     @Volatile var explicitThroughputMeasurementActive: Boolean = false
+    /** Latest end-to-end latency measured by the monitor's quality probe
+     *  through the live tunnel — null when no tunnel carries traffic or no
+     *  probe completed yet. Publication-only state: it never influences
+     *  phase transitions, it exists so presentation can show the honest
+     *  experienced latency beside the entry-only picker pings. */
+    @Volatile var verificationLatencyMs: Long? = null
+    @Volatile var verificationLatencyListener: ((Long?) -> Unit)? = null
     private val sessionStatsSequence = java.util.concurrent.atomic.AtomicLong()
+
+    fun publishVerificationLatency(latencyMs: Long?) {
+        verificationLatencyMs = latencyMs
+        verificationLatencyListener?.invoke(latencyMs)
+    }
 
     fun publish(snapshot: ConnectionSnapshot) {
         lastSnapshot = snapshot

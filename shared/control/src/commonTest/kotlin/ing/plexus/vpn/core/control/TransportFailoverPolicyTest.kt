@@ -1,6 +1,7 @@
 package ing.plexus.vpn.core.control
 
 import ing.plexus.vpn.core.domain.Endpoint
+import ing.plexus.vpn.core.domain.EndpointHealth
 import ing.plexus.vpn.core.domain.EndpointRouteClass
 import ing.plexus.vpn.core.domain.TransportProtocol
 import kotlin.test.Test
@@ -219,6 +220,141 @@ class TransportFailoverPolicyTest {
         assertEquals(finland.id, resolved?.id)
     }
 
+    @Test
+    fun automaticEuropeanExitStepsAroundAFullyDownExitDespiteItsLowerPing() {
+        val finland = endpoint("finland", "Finland", TransportProtocol.VlessReality)
+        val sick = endpoint("sick", "Nuremberg", TransportProtocol.VlessReality, health = EndpointHealth.Down)
+        val sickRelay = endpoint("sick-relay", "Nuremberg", TransportProtocol.VlessReality, health = EndpointHealth.Down)
+
+        val resolved = TransportFailoverPolicy.fastestEuropeanExit(
+            endpoints = listOf(finland, sick, sickRelay),
+            activeEndpointId = null,
+            latencyByEndpointId = mapOf(finland.id to 84, sick.id to 20, sickRelay.id to 25),
+        )
+
+        assertEquals(finland.id, resolved?.id)
+    }
+
+    @Test
+    fun automaticEuropeanExitKeepsAnExitWhoseRelayVariantStillLives() {
+        val finland = endpoint("finland", "Finland", TransportProtocol.VlessReality)
+        val directDown = endpoint("nbg-direct", "Nuremberg", TransportProtocol.VlessReality, health = EndpointHealth.Down)
+        val relayAlive = endpoint("nbg-relay", "Nuremberg", TransportProtocol.VlessReality, health = EndpointHealth.Unknown)
+
+        val resolved = TransportFailoverPolicy.fastestEuropeanExit(
+            endpoints = listOf(finland, directDown, relayAlive),
+            activeEndpointId = null,
+            latencyByEndpointId = mapOf(finland.id to 84, directDown.id to 20, relayAlive.id to 30),
+        )
+
+        assertEquals(directDown.id, resolved?.id)
+    }
+
+    @Test
+    fun automaticEuropeanExitFallsBackToSickExitsWhenEveryEuropeanExitIsDown() {
+        val finland = endpoint("finland", "Finland", TransportProtocol.VlessReality, health = EndpointHealth.Down)
+        val sick = endpoint("sick", "Nuremberg", TransportProtocol.VlessReality, health = EndpointHealth.Down)
+
+        // With every lane down there is no honest latency evidence at all —
+        // the beautiful handshake RTTs of DPI-killed lanes are exactly the
+        // artifact this selection must not trust — so the resolution falls
+        // back to the deterministic first row instead of ranking by them.
+        val resolved = TransportFailoverPolicy.fastestEuropeanExit(
+            endpoints = listOf(finland, sick),
+            activeEndpointId = null,
+            latencyByEndpointId = mapOf(finland.id to 84, sick.id to 20),
+        )
+
+        assertEquals(finland.id, resolved?.id)
+    }
+
+    @Test
+    fun automaticEuropeanExitIgnoresTheFalsePingOfADownDirectLane() {
+        // The DPI kill lands after the TCP handshake, so the dead direct lane
+        // keeps measuring a beautiful 5ms — yet the row must be judged by its
+        // living relay variant, not by the corpse's handshake.
+        val finland = endpoint("finland", "Finland", TransportProtocol.VlessReality, EndpointRouteClass.Direct)
+        val directDown = endpoint("nbg-direct", "Nuremberg", TransportProtocol.VlessReality, EndpointRouteClass.Direct, health = EndpointHealth.Down)
+        val relayAlive = endpoint("nbg-relay", "Nuremberg", TransportProtocol.VlessReality, EndpointRouteClass.MskRelay)
+
+        val resolved = TransportFailoverPolicy.fastestEuropeanExit(
+            endpoints = listOf(finland, directDown, relayAlive),
+            activeEndpointId = null,
+            latencyByEndpointId = mapOf(finland.id to 60, directDown.id to 5, relayAlive.id to 30),
+        )
+
+        // Nuremberg's metric is the cold-start relay estimate 30+45=75, so
+        // Finland's honest 60 wins — under the ping-only logic the down
+        // direct lane's false 5ms would have stolen the selection.
+        assertEquals(finland.id, resolved?.id)
+    }
+
+    @Test
+    fun automaticEuropeanExitComparesRelayLanesByJournalEndToEndLatency() {
+        val helsinki = endpoint("hel-direct", "Helsinki", TransportProtocol.VlessReality, EndpointRouteClass.Direct)
+        val nbgDirect = endpoint("nbg-direct", "Nuremberg", TransportProtocol.VlessReality, EndpointRouteClass.Direct, health = EndpointHealth.Down)
+        val nbgRelay = endpoint("nbg-relay", "Nuremberg", TransportProtocol.VlessReality, EndpointRouteClass.MskRelay)
+
+        val resolved = TransportFailoverPolicy.fastestEuropeanExit(
+            endpoints = listOf(helsinki, nbgDirect, nbgRelay),
+            activeEndpointId = null,
+            latencyByEndpointId = mapOf(helsinki.id to 60, nbgRelay.id to 15),
+            endToEndLatencyByEndpointId = mapOf(nbgRelay.id to 50),
+        )
+
+        // The relay's 15ms entry ping is only the visible first leg, but the
+        // journal's 50ms end-to-end honestly beats Helsinki's direct 60ms.
+        assertEquals(nbgDirect.id, resolved?.id)
+    }
+
+    @Test
+    fun automaticEuropeanExitCountsColdStartRelaysAtEntryPlusPenalty() {
+        val helsinki = endpoint("hel-direct", "Helsinki", TransportProtocol.VlessReality, EndpointRouteClass.Direct)
+        val nbgDirect = endpoint("nbg-direct", "Nuremberg", TransportProtocol.VlessReality, EndpointRouteClass.Direct, health = EndpointHealth.Down)
+        val nbgRelay = endpoint("nbg-relay", "Nuremberg", TransportProtocol.VlessReality, EndpointRouteClass.MskRelay)
+
+        // Cold relay at 20ms entry estimates 20+45=65 against Helsinki's
+        // honest 60 — the direct row wins.
+        val directWins = TransportFailoverPolicy.fastestEuropeanExit(
+            endpoints = listOf(helsinki, nbgDirect, nbgRelay),
+            activeEndpointId = null,
+            latencyByEndpointId = mapOf(helsinki.id to 60, nbgRelay.id to 20),
+        )
+        assertEquals(helsinki.id, directWins?.id)
+
+        // Cold relay at 10ms entry estimates 55 — under Helsinki's 60 — so
+        // the relay-carried row wins even without journal evidence.
+        val relayWins = TransportFailoverPolicy.fastestEuropeanExit(
+            endpoints = listOf(helsinki, nbgDirect, nbgRelay),
+            activeEndpointId = null,
+            latencyByEndpointId = mapOf(helsinki.id to 60, nbgRelay.id to 10),
+        )
+        assertEquals(nbgDirect.id, relayWins?.id)
+    }
+
+    @Test
+    fun automaticEuropeanExitKeepsTheIncumbentInsideTheHysteresisMargin() {
+        val helsinki = endpoint("hel-direct", "Helsinki", TransportProtocol.VlessReality, EndpointRouteClass.Direct)
+        val frankfurt = endpoint("fra-direct", "Frankfurt", TransportProtocol.VlessReality, EndpointRouteClass.Direct)
+
+        // Frankfurt's 50ms beats Helsinki's 60ms by only 10 — inside the
+        // 15ms margin — so the connected incumbent keeps the selection.
+        val kept = TransportFailoverPolicy.fastestEuropeanExit(
+            endpoints = listOf(helsinki, frankfurt),
+            activeEndpointId = helsinki.id,
+            latencyByEndpointId = mapOf(helsinki.id to 60, frankfurt.id to 50),
+        )
+        assertEquals(helsinki.id, kept?.id)
+
+        // At 38ms the challenger clears the margin and takes over.
+        val switched = TransportFailoverPolicy.fastestEuropeanExit(
+            endpoints = listOf(helsinki, frankfurt),
+            activeEndpointId = helsinki.id,
+            latencyByEndpointId = mapOf(helsinki.id to 60, frankfurt.id to 38),
+        )
+        assertEquals(frankfurt.id, switched?.id)
+    }
+
     private fun endpoint(
         id: String,
         title: String,
@@ -226,6 +362,7 @@ class TransportFailoverPolicyTest {
         routeClass: EndpointRouteClass = EndpointRouteClass.Unknown,
         security: String = "",
         transport: String = "",
+        health: EndpointHealth = EndpointHealth.Unknown,
     ) = Endpoint(
         id = id,
         title = title,
@@ -236,5 +373,6 @@ class TransportFailoverPolicyTest {
         security = security,
         transport = transport,
         routeClass = routeClass,
+        health = health,
     )
 }

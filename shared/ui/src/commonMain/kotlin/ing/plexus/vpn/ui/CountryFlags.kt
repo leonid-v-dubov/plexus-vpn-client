@@ -36,7 +36,12 @@ internal fun endpointCountryForTitle(title: String): EndpointCountry? {
             "россия" in normalized -> EndpointCountry.Russia
         "germany" in normalized ||
             "deutschland" in normalized ||
-            "германия" in normalized -> EndpointCountry.Germany
+            "frankfurt" in normalized ||
+            "nuremberg" in normalized ||
+            "nürnberg" in normalized ||
+            "германия" in normalized ||
+            "франкфурт" in normalized ||
+            "нюрнберг" in normalized -> EndpointCountry.Germany
         else -> null
     }
 }
