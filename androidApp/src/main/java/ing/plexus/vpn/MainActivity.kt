@@ -55,7 +55,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.core.content.FileProvider
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.view.WindowInsetsControllerCompat
-import ing.plexus.vpn.api.AndroidSubscriptionTransport
+import ing.plexus.vpn.api.DualPathSubscriptionTransport
 import ing.plexus.vpn.auth.AltchaSolver
 import ing.plexus.vpn.auth.EncryptedAuthStore
 import ing.plexus.vpn.auth.RegistrationScreen
@@ -86,6 +86,7 @@ import ing.plexus.vpn.core.subscription.LegacySubscriptionRepository
 import ing.plexus.vpn.core.subscription.SubscriptionError
 import ing.plexus.vpn.core.subscription.SubscriptionOperationResult
 import ing.plexus.vpn.diagnostics.DiagnosticLog
+import ing.plexus.vpn.net.PhysicalNetwork
 import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
 import ing.plexus.vpn.net.DataSubscriptionTelephony
 import ing.plexus.vpn.net.EndpointPingProber
@@ -381,7 +382,14 @@ class MainActivity : ComponentActivity() {
         val store = EncryptedSubscriptionStore(applicationContext)
         migrateLegacyPlaintextSubscription(store)
         repository = LegacySubscriptionRepository(
-            SubscriptionApi(AndroidSubscriptionTransport()),
+            SubscriptionApi(
+                DualPathSubscriptionTransport(
+                    physicalNetwork = { PhysicalNetwork.resolve(applicationContext) },
+                    tunnelConnected = {
+                        snapshot.phase == ConnectionPhase.Connected || snapshot.phase == ConnectionPhase.Degraded
+                    },
+                ),
+            ),
             store,
         ) { System.currentTimeMillis() / 1000L }
         subscription = repository.current()
