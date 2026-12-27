@@ -595,6 +595,7 @@ class MainActivity : ComponentActivity() {
                 val localized = localizeEndpointTitle(endpoint)
                 val health = healthByEndpoint[endpoint.id]
                 val entryPing = endpointPings[endpoint.id]
+                val laneLeg = endpoint.laneLatencyMs
                 localized.copy(
                     health = health?.displayHealth(10) ?: localized.health,
                     // Relay rows carry the server-measured relay→exit leg in
@@ -602,8 +603,7 @@ class MainActivity : ComponentActivity() {
                     // to the Moscow relay, not the exit. The honest full-path
                     // figure is their sum — direct routes keep the plain ping.
                     latencyMs = when {
-                        entryPing != null && endpoint.laneLatencyMs != null ->
-                            entryPing + endpoint.laneLatencyMs
+                        entryPing != null && laneLeg != null -> entryPing + laneLeg
                         else -> entryPing
                     },
                 )

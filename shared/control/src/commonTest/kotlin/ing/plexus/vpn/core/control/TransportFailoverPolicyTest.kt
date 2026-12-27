@@ -409,6 +409,45 @@ class TransportFailoverPolicyTest {
             "Germany 15+100=115 beats Finland's healthy-lane 135 — the sick lane's fake-fast 55 must not win")
     }
 
+    @Test
+    fun fullyLaneDownExitStepsAsideForAHealthyExit() {
+        // Every Finland variant carries the server lane-down verdict: even if
+        // its measured latency is better, the degraded exit must not beat the
+        // healthy German path.
+        val sickA = endpoint("fin-sick-a", "Finland", TransportProtocol.VlessReality,
+            EndpointRouteClass.MskRelay, laneLatencyMs = 20, laneDown = true)
+        val sickB = endpoint("fin-sick-b", "Finland", TransportProtocol.VlessReality,
+            EndpointRouteClass.MskRelay, laneLatencyMs = 25, laneDown = true)
+        val healthy = endpoint("ger-healthy", "Germany", TransportProtocol.VlessReality,
+            EndpointRouteClass.MskRelay, laneLatencyMs = 200)
+        val endpoints = listOf(sickA, sickB, healthy)
+        val pings = mapOf("fin-sick-a" to 10, "fin-sick-b" to 10, "ger-healthy" to 10)
+
+        val best = TransportFailoverPolicy.fastestEuropeanExit(
+            endpoints = endpoints,
+            activeEndpointId = null,
+            latencyByEndpointId = pings,
+        )
+        assertEquals("Germany", best?.title,
+            "Finland 10+20=30 is faster on paper but fully lane-down — Germany 210 wins")
+    }
+
+    @Test
+    fun fullyLaneDownExitsStillServeWhenNothingHealthyRemains() {
+        val sickFin = endpoint("fin-sick", "Finland", TransportProtocol.VlessReality,
+            EndpointRouteClass.MskRelay, laneLatencyMs = 20, laneDown = true)
+        val sickGer = endpoint("ger-sick", "Germany", TransportProtocol.VlessReality,
+            EndpointRouteClass.MskRelay, laneLatencyMs = 25, laneDown = true)
+        val endpoints = listOf(sickFin, sickGer)
+
+        val best = TransportFailoverPolicy.fastestEuropeanExit(
+            endpoints = endpoints,
+            activeEndpointId = null,
+            latencyByEndpointId = mapOf("fin-sick" to 10, "ger-sick" to 10),
+        )
+        assertEquals("Finland", best?.title, "all-degraded fleet still compares by the honest metric")
+    }
+
     private fun endpoint(
         id: String,
         title: String,

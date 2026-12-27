@@ -148,7 +148,21 @@ object TransportFailoverPolicy {
             .groupBy(::exitKey)
             .filterValues { variants -> variants.isNotEmpty() && variants.all { it.health == EndpointHealth.Down } }
             .keys
-        val reachableRows = europeanRows.filterNot { exitKey(it) in fullyDownExitKeys }
+        // Symmetric server-side evidence: an exit whose every primary variant
+        // carries the damped lane-down verdict is degraded as a whole and
+        // steps aside for any exit with a healthy measured path — the per-variant
+        // filtering inside metricFor alone would still let its latency compete
+        // numerically and a degraded exit could beat a healthy one.
+        val fullyLaneDownExitKeys = europeanEndpoints
+            .groupBy(::exitKey)
+            .filterValues { variants ->
+                val primaries = variants.filter { isPrimaryTransport(it) }
+                primaries.isNotEmpty() && primaries.all { it.laneDown }
+            }
+            .keys
+        val reachableRows = europeanRows
+            .filterNot { exitKey(it) in fullyDownExitKeys }
+            .filterNot { exitKey(it) in fullyLaneDownExitKeys }
         val rows = reachableRows.ifEmpty { europeanRows }
 
         fun metricFor(row: Endpoint): Int? {
@@ -156,9 +170,9 @@ object TransportFailoverPolicy {
                 .filter { exitKey(it) == exitKey(row) }
                 .filter { isPrimaryTransport(it) }
                 .filter { it.health != EndpointHealth.Down }
-            // The server-hysteresis lane verdict steps a variant aside exactly
-            // like local down evidence — but when every variant of the exit is
-            // lane-down, a damped-degraded exit still beats no exit at all.
+            // Within a surviving exit the lane-down variants still step aside
+            // for their healthier siblings — a partially degraded exit is
+            // represented by the lane a connect would actually prefer.
             val laneHealthy = variants.filterNot { it.laneDown }
             val candidates = (laneHealthy.ifEmpty { variants })
                 .mapNotNull { variant ->
