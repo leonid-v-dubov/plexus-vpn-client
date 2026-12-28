@@ -94,6 +94,7 @@ import ing.plexus.vpn.telemetry.AvailabilityPromptPolicy
 import ing.plexus.vpn.telemetry.AvailabilityReporter
 import ing.plexus.vpn.settings.VpnSettingsStore
 import ing.plexus.vpn.settings.SplitTunnelController
+import ing.plexus.vpn.subscription.SubscriptionRefreshController
 import ing.plexus.vpn.storage.EncryptedSubscriptionStore
 import ing.plexus.vpn.vkturn.VkturnRuntime
 import ing.plexus.vpn.storage.JsonlEndpointHealthStore
@@ -178,7 +179,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var appUpdateOrchestrator: AppUpdateOrchestrator
     private val appUpdateState: AppUpdateUiState?
         get() = if (::appUpdateOrchestrator.isInitialized) appUpdateOrchestrator.state else null
-    private var subscriptionRefreshLoopJob: kotlinx.coroutines.Job? = null
     private var availabilityFlushJob: kotlinx.coroutines.Job? = null
     private var snapshot by mutableStateOf(ConnectionSnapshot())
     private var subscription by mutableStateOf<SubscriptionSnapshot?>(null)
@@ -187,7 +187,8 @@ class MainActivity : ComponentActivity() {
     private var subscriptionEditorVisible by mutableStateOf(false)
     private var importingSubscription by mutableStateOf(false)
     private var subscriptionError by mutableStateOf<SubscriptionError?>(null)
-    private var refreshingSubscription by mutableStateOf(false)
+    private lateinit var subscriptionRefreshController: SubscriptionRefreshController
+    private val refreshingSubscription get() = if (::subscriptionRefreshController.isInitialized) subscriptionRefreshController.refreshing else false
     private lateinit var accountSession: AccountSessionController
     private val authSignedIn get() = if (::accountSession.isInitialized) accountSession.authSignedIn else false
     private val authBusy get() = if (::accountSession.isInitialized) accountSession.authBusy else false
@@ -203,10 +204,10 @@ class MainActivity : ComponentActivity() {
     private val registrationFailed get() = if (::accountSession.isInitialized) accountSession.registrationFailed else false
     private val registrationPolicyError get() = if (::accountSession.isInitialized) accountSession.registrationPolicyError else false
     private val registrationSuccess get() = if (::accountSession.isInitialized) accountSession.registrationSuccess else false
-    private var refreshError by mutableStateOf<SubscriptionError?>(null)
+    private val refreshError get() = if (::subscriptionRefreshController.isInitialized) subscriptionRefreshController.refreshError else null
     // User-dismissed refresh failure: the popup stays hidden while the same
     // error persists, but reappears after a recovery-and-failure cycle.
-    private var dismissedRefreshError by mutableStateOf<SubscriptionError?>(null)
+    private val dismissedRefreshError get() = if (::subscriptionRefreshController.isInitialized) subscriptionRefreshController.dismissedRefreshError else null
     private var settingsVisible by mutableStateOf(false)
     private var trafficStatsVisible by mutableStateOf(false)
     private var trafficQuarterHours by mutableStateOf<List<TrafficBucket>>(emptyList())
@@ -436,6 +437,27 @@ class MainActivity : ComponentActivity() {
             versionCode = BuildConfig.VERSION_CODE,
             androidApiLevel = Build.VERSION.SDK_INT,
         )
+        subscriptionRefreshController = SubscriptionRefreshController(
+            scope = scope,
+            repository = repository,
+            settingsStore = settingsStore,
+            subscriptionProvider = { subscription },
+            onSubscriptionChanged = { subscription = it },
+            tunnelPhase = { snapshot.phase },
+            beginVpnConsent = { beginVpnConsent() },
+            connectTunnel = { connectTunnel() },
+            effectiveSplitTunnelDomains = { effectiveSplitTunnelDomains() },
+            reconcileSplitTunnelSync = { reconcileSplitTunnelSync() },
+            provisionVkturnDevicePeer = { provisionVkturnDevicePeer(it) },
+            nightSaverActive = { nightSaverController.activeNow() },
+            onNotifyRefreshOutcome = { sameContent ->
+                Toast.makeText(
+                    this,
+                    if (sameContent) R.string.subscription_configs_current else R.string.subscription_configs_updated,
+                    Toast.LENGTH_SHORT,
+                ).show()
+            },
+        )
         accountSession = AccountSessionController(
             scope = scope,
             authClient = authClient,
@@ -458,8 +480,7 @@ class MainActivity : ComponentActivity() {
             clearFeedbackSignInError = { feedbackController.clearSignInRequiredError() },
             clearSubscriptionError = { subscriptionError = null },
             clearPostProvisionUiState = {
-                refreshError = null
-                dismissedRefreshError = null
+                subscriptionRefreshController.clearErrors()
                 subscriptionError = null
                 subscriptionEditorVisible = false
             },
@@ -558,14 +579,11 @@ class MainActivity : ComponentActivity() {
                         // leftover network-class refresh notice is stale noise.
                         // Account/content-class errors survive: a connect on
                         // cached endpoints says nothing about the account.
-                        if (refreshError?.let { isNetworkClassRefreshError(it) } == true) {
-                            refreshError = null
-                            dismissedRefreshError = null
-                        }
+                        subscriptionRefreshController.clearNetworkClassError()
                     }
                     ConnectionPhase.Error -> {
                         errorMessage = connectErrorText(serviceSnapshot.error, serviceSnapshot.failureClass)
-                        refreshSubscriptionAfterTunnelFailure()
+                        subscriptionRefreshController.refreshAfterTunnelFailure()
                     }
                     else -> Unit
                 }
@@ -1361,7 +1379,7 @@ class MainActivity : ComponentActivity() {
                         quotaProgress = quotaProgress,
                         quotaExpiresText = quotaExpiresText,
                         refreshNotice = refreshNoticeText,
-                        onRefreshNoticeDismiss = { dismissedRefreshError = refreshError },
+                        onRefreshNoticeDismiss = { subscriptionRefreshController.dismissRefreshNotice() },
                         connectGlyph = connectGlyph,
                         splitPill = splitPillState,
                         onSplitPillClick = {
@@ -1478,7 +1496,7 @@ class MainActivity : ComponentActivity() {
                             subscriptionError = null
                             settingsVisible = true
                         },
-                        onRefreshSubscription = { refreshSubscription(notifyUser = true) },
+                        onRefreshSubscription = { subscriptionRefreshController.refresh(notifyUser = true) },
                         showConnectionRoute = settingsState.showConnectionRoute,
                         activeRouteEndpoint = currentSubscription?.endpoints
                             ?.firstOrNull { it.id == snapshot.endpointId }
@@ -1727,7 +1745,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         registerProviderBaselineNetworkCallback()
         startPingSupervisor()
-        startSubscriptionRefreshLoop()
+        subscriptionRefreshController.startLoop()
         appUpdateOrchestrator.resumeObservation()
     }
 
@@ -1756,7 +1774,7 @@ class MainActivity : ComponentActivity() {
         maybeScheduleProviderBaseline()
         maybeMaterializeCountryPreset()
         appUpdateOrchestrator.check()
-        refreshSubscriptionIfDue()
+        subscriptionRefreshController.refreshIfDue()
         accountSession.ensureAuthBearer()
         refreshBatteryOptimizationState()
         // Returning from the system VPN settings is the enrollment round trip:
@@ -1795,8 +1813,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         unregisterProviderBaselineNetworkCallback()
         if (::pingSupervisor.isInitialized) pingSupervisor.stop()
-        subscriptionRefreshLoopJob?.cancel()
-        subscriptionRefreshLoopJob = null
+        subscriptionRefreshController.stopLoop()
         appUpdateOrchestrator.stopPolling()
         cancelProviderBaselineMeasurement()
         super.onStop()
@@ -2462,8 +2479,7 @@ class MainActivity : ComponentActivity() {
                 val reconnectTunnel = snapshot.phase.isTunnelActive()
                 subscription = result.snapshot
                 provisionVkturnDevicePeer(result.snapshot)
-                refreshError = null
-                    dismissedRefreshError = null
+                subscriptionRefreshController.clearErrors()
                 subscriptionError = null
                 subscriptionEditorVisible = false
                 if (reconnectTunnel) {
@@ -2499,128 +2515,8 @@ class MainActivity : ComponentActivity() {
         subscription = null
         subscriptionEditorVisible = false
         subscriptionError = null
-        refreshError = null
-                    dismissedRefreshError = null
+        subscriptionRefreshController.clearErrors()
         errorMessage = null
-    }
-
-    private fun startSubscriptionRefreshLoop() {
-        if (subscriptionRefreshLoopJob?.isActive == true) return
-        subscriptionRefreshLoopJob = scope.launch {
-            while (isActive) {
-                delay(SubscriptionRefreshCheckIntervalMs)
-                refreshSubscriptionIfDue()
-            }
-        }
-    }
-
-    private fun refreshSubscriptionIfDue() {
-        val installed = subscription ?: return
-        if (installed.endpoints.isNotEmpty() && !repository.refreshDue(installed)) return
-        if (refreshingSubscription) return
-        val now = System.currentTimeMillis()
-        val lastAttempt = settingsStore.automaticSubscriptionRefreshAttemptAt()
-        val sinceLastAttempt = now - lastAttempt
-        if (lastAttempt > 0L && sinceLastAttempt >= 0L && sinceLastAttempt < AutomaticSubscriptionRefreshRetryMs) return
-        settingsStore.setAutomaticSubscriptionRefreshAttemptAt(now)
-        refreshSubscription()
-    }
-
-    /** Throttle lane changes invalidate cached endpoint ports. A total tunnel
-     * failure therefore refreshes the subscription immediately and then retries
-     * with exponential backoff; a successful refresh reconnects the tunnel. */
-    private fun refreshSubscriptionAfterTunnelFailure() {
-        if (subscription == null || refreshingSubscription) return
-        refreshingSubscription = true
-        scope.launch {
-            var backoffMs = if (nightSaverController.activeNow()) {
-                NightTunnelFailureRefreshMinBackoffMs
-            } else {
-                TunnelFailureRefreshMinBackoffMs
-            }
-            while (isActive && subscription != null && snapshot.phase == ConnectionPhase.Error) {
-                val result = withContext(Dispatchers.IO) { repository.refresh() }
-                if (result.success) {
-                    subscription = result.snapshot
-                    provisionVkturnDevicePeer(result.snapshot)
-                    refreshError = null
-                    dismissedRefreshError = null
-                    if (snapshot.phase == ConnectionPhase.Error) {
-                        beginVpnConsent()
-                    }
-                    break
-                }
-                // A network-class failure of this background cascade only
-                // echoes the tunnel failure that triggered it — the user
-                // already sees the network is dead, and the routine refresh
-                // cadence (server-driven, floor 24h) owns staleness. Only
-                // account/content-class errors carry independent information.
-                refreshError = result.error?.takeUnless { isNetworkClassRefreshError(it) }
-                if (result.error == SubscriptionError.NoSubscription) {
-                    subscription = null
-                    break
-                }
-                val sleepMs = if (nightSaverController.activeNow()) {
-                    backoffMs.coerceAtLeast(NightTunnelFailureRefreshMinBackoffMs)
-                } else {
-                    backoffMs
-                }
-                // The backoff can reach tens of minutes, but the tunnel may
-                // recover on its own in the meantime (the user connecting
-                // another endpoint is the common case). Sleeping blind would
-                // keep refreshingSubscription true — and the spinner turning —
-                // long after the recovery, so the wait is sliced and the loop
-                // condition re-evaluated every few seconds.
-                var sleptMs = 0L
-                while (sleptMs < sleepMs && isActive && subscription != null &&
-                    snapshot.phase == ConnectionPhase.Error
-                ) {
-                    val sliceMs = (sleepMs - sleptMs).coerceAtMost(TunnelFailureRefreshPollSliceMs)
-                    delay(sliceMs)
-                    sleptMs += sliceMs
-                }
-                backoffMs = (backoffMs * 2).coerceAtMost(30 * 60_000L)
-            }
-            refreshingSubscription = false
-        }
-    }
-
-    private fun refreshSubscription(notifyUser: Boolean = false) {
-        if (refreshingSubscription) return
-        refreshingSubscription = true
-        scope.launch {
-            val before = subscription
-            val previousEffectiveDomains = effectiveSplitTunnelDomains()
-            val result = withContext(Dispatchers.IO) { repository.refresh() }
-            refreshingSubscription = false
-            val refreshed = result.snapshot
-            if (refreshed != null) subscription = refreshed
-            val bypassChanged = refreshed != null && effectiveSplitTunnelDomains() != previousEffectiveDomains
-            if (result.success) {
-                provisionVkturnDevicePeer(refreshed)
-                reconcileSplitTunnelSync()
-            }
-            // Network-class noise is surfaced only when the user asked for
-            // the refresh themselves — background attempts (the daily cadence)
-            // fail silently because there is nothing actionable in them.
-            refreshError = result.error?.takeUnless {
-                !notifyUser && isNetworkClassRefreshError(it)
-            }
-            if (result.error == SubscriptionError.NoSubscription) {
-                subscription = null
-            }
-            if (notifyUser && result.success && refreshed != null) {
-                val messageRes = if (sameSubscriptionContent(before, refreshed)) {
-                    R.string.subscription_configs_current
-                } else {
-                    R.string.subscription_configs_updated
-                }
-                Toast.makeText(this@MainActivity, messageRes, Toast.LENGTH_SHORT).show()
-            }
-            if (bypassChanged && snapshot.phase.isTunnelActive()) {
-                connectTunnel()
-            }
-        }
     }
 
     /** The vkturn device peer is minted eagerly after every successful
@@ -2640,14 +2536,6 @@ class MainActivity : ComponentActivity() {
                 diagnosticLog.verbose("vkturn.peer.mint", "error" to result?.error)
             }
         }
-    }
-
-    private fun sameSubscriptionContent(first: SubscriptionSnapshot?, second: SubscriptionSnapshot?): Boolean {
-        if (first == null || second == null) return false
-        return first.endpoints == second.endpoints &&
-            first.bypassDomains == second.bypassDomains &&
-            first.bypassV2 == second.bypassV2 &&
-            first.splitTunnel == second.splitTunnel
     }
 
     private fun toggleTunnel() {
@@ -2852,13 +2740,6 @@ class MainActivity : ComponentActivity() {
      *  meaningful when the user explicitly asked for a refresh, but pure noise
      *  when raised by background machinery during a tunnel failure — the dead
      *  tunnel already communicates exactly the same fact. */
-    private fun isNetworkClassRefreshError(error: SubscriptionError): Boolean = when (error) {
-        SubscriptionError.NetworkUnavailable,
-        SubscriptionError.SecureConnectionFailed,
-        SubscriptionError.SubscriptionUnavailable,
-        -> true
-        else -> false
-    }
 
     private fun refreshNoticeResource(error: SubscriptionError): Int = when (error) {
         SubscriptionError.NetworkUnavailable,
@@ -2987,13 +2868,8 @@ class MainActivity : ComponentActivity() {
         private const val StateSettingsRootPage = "settings_root_page"
         private const val StateTrafficStatsVisible = "traffic_stats_visible"
         private const val EndpointPingRefreshMs = 30_000L
-        private const val TunnelFailureRefreshMinBackoffMs = 60_000L
-        private const val TunnelFailureRefreshPollSliceMs = 4_000L
-        private const val NightTunnelFailureRefreshMinBackoffMs = 300_000L
         private const val StateSettingsPage = "settings_page"
         private const val StateSubscriptionEditorVisible = "subscription_editor_visible"
-        private const val SubscriptionRefreshCheckIntervalMs = 60L * 60 * 1000
-        private const val AutomaticSubscriptionRefreshRetryMs = 6L * 60 * 60 * 1000
         private const val DebugEndpointInjectionFile = "control-plane-test-endpoint.txt"
         private const val PolicyPrefsName = "policy-prefs"
         private const val VpnDisclosureAcceptedKey = "vpn-disclosure-accepted"
