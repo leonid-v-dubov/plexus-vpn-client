@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Control-plane certificate pinning. The subscription, auth and feedback
+  APIs are the one channel whose compromise hands an attacker the whole
+  fleet configuration — a state-level adversary coercing or compromising
+  any of the hundreds of trusted CAs could otherwise mint a plexus.ing
+  certificate and serve poisoned subscriptions. The pin-set restricts trust
+  for the entire plexus.ing tree to the two ISRG roots (Let's Encrypt
+  production chains) plus one independent backup root (Google Trust
+  Services R1) that the server side can fail over to without stranding
+  installed clients.
+
+  Rotation contract (full procedure: docs/control-plane-pinning.md):
+  a pin is only ever removed after every supported client version has
+  shipped its replacement for at least one full certificate lifetime, and
+  the backup pin always stays present so a CA disaster never requires an
+  out-of-band app update. The VPN tunnel itself never depends on these
+  pins — reality carries its own cryptography — so a pinned-out client
+  keeps its existing tunnel and only loses control-plane refresh.
+-->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">plexus.ing</domain>
+        <pin-set>
+            <!-- ISRG Root X1 (Let's Encrypt, RSA) -->
+            <pin digest="SHA-256">C5+lpZ7tcVwmwQIMcRtPbsQtWLABXhQzejna0wHFr8M=</pin>
+            <!-- ISRG Root X2 (Let's Encrypt, ECDSA) -->
+            <pin digest="SHA-256">diGVwiVYbubAI3RW4hB9xU8e/CH2GnkuvVFZE8zmgzI=</pin>
+            <!-- GTS Root R1 (Google Trust Services, backup failover root) -->
+            <pin digest="SHA-256">hxqRlPTu1bMS/0DITB1SSu0vd4u/8l8TjPgfaAp63Gc=</pin>
+        </pin-set>
+    </domain-config>
+</network-security-config>
