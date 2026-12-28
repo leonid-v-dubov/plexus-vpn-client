@@ -72,7 +72,6 @@ import ing.plexus.vpn.core.control.ConnectionStateMachine
 import ing.plexus.vpn.core.control.EndpointHealthRecord
 import ing.plexus.vpn.core.control.EndpointHealthRepository
 import ing.plexus.vpn.core.control.ProgressStallDetector
-import ing.plexus.vpn.core.control.SessionStatsCalculator
 import ing.plexus.vpn.core.control.ThroughputEvidenceAttribution
 import ing.plexus.vpn.core.control.ThroughputMeasurementAttribution
 import ing.plexus.vpn.core.control.ThroughputSampleSource
@@ -148,9 +147,8 @@ import ing.plexus.vpn.vpn.PendingTunnelStart
 import ing.plexus.vpn.vpn.PlexusVpnService
 import ing.plexus.vpn.vpn.TunnelErrorCodes
 import ing.plexus.vpn.vpn.TunnelRuntime
-import ing.plexus.vpn.vpn.TunnelSessionStatsBaseline
+import ing.plexus.vpn.vpn.SessionStatsController
 import ing.plexus.vpn.vpn.TunnelStateBus
-import ing.plexus.vpn.vpn.XrayOutboundMetrics
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -282,20 +280,10 @@ class MainActivity : ComponentActivity() {
     private var bearerMigrationInProgress = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private var verificationLatencyMs by mutableStateOf<Long?>(null)
-    private var sessionStatsBaseline by mutableStateOf<TunnelSessionStatsBaseline?>(null)
-    private var sessionStats by mutableStateOf<SessionStatsUiState?>(null)
-    private var sessionProxyCounters by mutableStateOf<XrayOutboundMetrics.Counters?>(null)
-    private var sessionProxyCountersBaseline: TunnelSessionStatsBaseline? = null
-    private var sessionMetricsPollJob: kotlinx.coroutines.Job? = null
     private var activityResumed = false
-    private val sessionStatsTickRunnable = object : Runnable {
-        override fun run() {
-            updateSessionStats()
-            if (activityResumed && sessionStatsBaseline != null) {
-                mainHandler.postDelayed(this, SessionStatsTickIntervalMs)
-            }
-        }
-    }
+    private lateinit var sessionStatsController: SessionStatsController
+    private val sessionStats: SessionStatsUiState?
+        get() = if (::sessionStatsController.isInitialized) sessionStatsController.stats else null
 
     private val notificationPermissionRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         // The result is not acted on: notifications degrade silently without
@@ -364,6 +352,13 @@ class MainActivity : ComponentActivity() {
             nowEpochSeconds = { System.currentTimeMillis() / 1000L },
         )
         networkIdentityProvider = AndroidNetworkIdentityProvider(applicationContext)
+        sessionStatsController = SessionStatsController(
+            scope = scope,
+            mainHandler = mainHandler,
+            isTunnelActive = { snapshot.phase.isTunnelActive() },
+            formatBytes = ::formatBytes,
+            unavailableText = { getString(R.string.latency_unknown) },
+        )
         pingSupervisor = EndpointPingSupervisor(
             scope = scope,
             networkIdentityProvider = networkIdentityProvider,
@@ -464,14 +459,11 @@ class MainActivity : ComponentActivity() {
         experimentalRevealed = settingsStore.experimentalRevealed()
         vkturnOptIn = settingsStore.vkturnConsentValid(System.currentTimeMillis())
         VpnReliabilityController.evaluate(applicationContext, "activity-start")
-        sessionStatsBaseline = TunnelStateBus.sessionStatsBaseline
-        updateSessionStats()
+        sessionStatsController.onBaselineChanged(TunnelStateBus.sessionStatsBaseline)
         maybeScheduleProviderBaseline()
         TunnelStateBus.sessionStatsListener = { baseline ->
             mainHandler.post {
-                sessionStatsBaseline = baseline
-                updateSessionStats()
-                syncSessionStatsTicker()
+                sessionStatsController.onBaselineChanged(baseline)
             }
         }
         TunnelStateBus.verificationLatencyListener = { latencyMs ->
@@ -486,7 +478,7 @@ class MainActivity : ComponentActivity() {
                 snapshot = serviceSnapshot
                 pausedUntilEpochMs = settingsStore.vpnPauseUntil()
                 if (serviceSnapshot.phase == ConnectionPhase.Error) maybeShowVkturnConsentPrompt()
-                updateSessionStats()
+                sessionStatsController.refresh()
                 if (phaseBeforeUpdate != ConnectionPhase.Connected && serviceSnapshot.phase == ConnectionPhase.Connected) {
                     // The machine hosts are often unreachable without the tunnel
                     // on restricted networks; a fresh connect is exactly when the
@@ -1710,8 +1702,7 @@ class MainActivity : ComponentActivity() {
         handleVkturnConsentIntent(intent)
         maybeShowVkturnConsentPrompt()
         pausedUntilEpochMs = settingsStore.vpnPauseUntil()
-        updateSessionStats()
-        syncSessionStatsTicker()
+        sessionStatsController.onResume()
         refreshNetworkCountryIso()
         maybeScheduleProviderBaseline()
         maybeMaterializeCountryPreset()
@@ -1748,9 +1739,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         activityResumed = false
-        mainHandler.removeCallbacks(sessionStatsTickRunnable)
-        sessionMetricsPollJob?.cancel()
-        sessionMetricsPollJob = null
+        sessionStatsController.onPause()
         super.onPause()
     }
 
@@ -1777,7 +1766,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         TunnelStateBus.listener = null
         TunnelStateBus.sessionStatsListener = null
-        mainHandler.removeCallbacks(sessionStatsTickRunnable)
+        sessionStatsController.stop()
         scope.cancel()
         super.onDestroy()
     }
@@ -3562,68 +3551,9 @@ class MainActivity : ComponentActivity() {
         },
     )
 
-    private fun syncSessionStatsTicker() {
-        mainHandler.removeCallbacks(sessionStatsTickRunnable)
-        sessionMetricsPollJob?.cancel()
-        sessionMetricsPollJob = null
-        val baseline = sessionStatsBaseline
-        if (activityResumed && baseline != null) {
-            mainHandler.postDelayed(sessionStatsTickRunnable, SessionStatsTickIntervalMs)
-            val metricsPort = baseline.metricsPort
-            if (metricsPort != null) {
-                sessionMetricsPollJob = scope.launch {
-                    while (isActive) {
-                        val counters = withContext(Dispatchers.IO) {
-                            XrayOutboundMetrics.fetch(metricsPort)
-                        }
-                        if (!isActive || sessionStatsBaseline != baseline) break
-                        if (counters != null) {
-                            sessionProxyCounters = counters
-                            sessionProxyCountersBaseline = baseline
-                            updateSessionStats()
-                        }
-                        delay(SessionStatsTickIntervalMs)
-                    }
-                }
-            }
-        }
-    }
-
-    private fun updateSessionStats() {
-        val baseline = sessionStatsBaseline
-        if (baseline == null || !snapshot.phase.isTunnelActive()) {
-            sessionStats = null
-            return
-        }
-        val proxyCounters = sessionProxyCounters.takeIf { sessionProxyCountersBaseline == baseline }
-        val totals = SessionStatsCalculator.totals(
-            startedAtSeconds = baseline.startedAtElapsedRealtimeSeconds,
-            // The xray outbound counters start at zero with the engine whose
-            // successful connect anchored this session.
-            downloadBytesAtStart = 0L,
-            uploadBytesAtStart = 0L,
-            nowSeconds = SystemClock.elapsedRealtime() / 1000L,
-            currentDownloadBytes = proxyCounters?.proxyDown,
-            currentUploadBytes = proxyCounters?.proxyUp,
-        )
-        val unavailable = getString(R.string.latency_unknown)
-        sessionStats = SessionStatsUiState(
-            uptimeText = formatDuration(totals.uptimeSeconds),
-            downloadText = totals.downloadBytes?.let(::formatBytes) ?: unavailable,
-            uploadText = totals.uploadBytes?.let(::formatBytes) ?: unavailable,
-        )
-    }
-
     private fun formatClockMinute(minuteOfDay: Int): String {
         val normalized = minuteOfDay.coerceIn(0, 24 * 60 - 1)
         return String.format(Locale.getDefault(), "%02d:%02d", normalized / 60, normalized % 60)
-    }
-
-    private fun formatDuration(totalSeconds: Long): String {
-        val hours = totalSeconds / 3_600L
-        val minutes = (totalSeconds % 3_600L) / 60L
-        val seconds = totalSeconds % 60L
-        return String.format(Locale.getDefault(), "%02d:%02d:%02d", hours, minutes, seconds)
     }
 
     private fun formatEpochSeconds(epochSeconds: Long): String =
@@ -3712,7 +3642,6 @@ class MainActivity : ComponentActivity() {
         private const val TunnelFailureRefreshMinBackoffMs = 60_000L
         private const val TunnelFailureRefreshPollSliceMs = 4_000L
         private const val NightTunnelFailureRefreshMinBackoffMs = 300_000L
-        private const val SessionStatsTickIntervalMs = 1_000L
         private const val StateSettingsPage = "settings_page"
         private const val StateSubscriptionEditorVisible = "subscription_editor_visible"
         private const val SubscriptionRefreshCheckIntervalMs = 60L * 60 * 1000
