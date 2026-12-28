@@ -303,7 +303,7 @@ class MainActivity : ComponentActivity() {
 
     private val updateInstallPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (::updateController.isInitialized && updateController.canRequestPackageInstalls()) {
-            appUpdateOrchestrator.onPrimaryClick()
+            appUpdateOrchestrator.retryInstall()
         }
     }
 

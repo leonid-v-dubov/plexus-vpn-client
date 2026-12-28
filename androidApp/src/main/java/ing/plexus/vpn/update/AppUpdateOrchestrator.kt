@@ -155,6 +155,15 @@ class AppUpdateOrchestrator(
         pollJob = null
     }
 
+    /** Direct install retry for the permission-round-trip callback: the
+     *  activity-result launcher must reach the install flow even when the
+     *  compose state has not been restored yet after a recreation, so this
+     *  deliberately bypasses the UI-state machine exactly like the pre-
+     *  extraction activity code did. */
+    fun retryInstall() {
+        install()
+    }
+
     fun onPrimaryClick() {
         when (state?.stage) {
             AppUpdateStage.Available,
