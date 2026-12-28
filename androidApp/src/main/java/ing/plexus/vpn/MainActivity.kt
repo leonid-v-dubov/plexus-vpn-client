@@ -66,9 +66,7 @@ import ing.plexus.vpn.core.api.AppUpdateArtifact
 import ing.plexus.vpn.core.api.SubscriptionApi
 import ing.plexus.vpn.core.control.ConnectFailureClass
 import ing.plexus.vpn.core.control.ConnectionPhase
-import ing.plexus.vpn.core.control.EndpointPingSample
 import ing.plexus.vpn.core.control.EndToEndLatencyPolicy
-import ing.plexus.vpn.core.control.PingWindowPolicy
 import ing.plexus.vpn.core.control.ConnectionSnapshot
 import ing.plexus.vpn.core.control.ConnectionStateMachine
 import ing.plexus.vpn.core.control.EndpointHealthRecord
@@ -92,7 +90,7 @@ import ing.plexus.vpn.diagnostics.DiagnosticLog
 import ing.plexus.vpn.net.PhysicalNetwork
 import ing.plexus.vpn.net.AndroidNetworkIdentityProvider
 import ing.plexus.vpn.net.DataSubscriptionTelephony
-import ing.plexus.vpn.net.EndpointPingProber
+import ing.plexus.vpn.net.EndpointPingSupervisor
 import ing.plexus.vpn.net.ProviderBaselineController
 import ing.plexus.vpn.net.TunnelSpeedTester
 import ing.plexus.vpn.platform.AndroidCapabilityMatrix
@@ -260,16 +258,12 @@ class MainActivity : ComponentActivity() {
     private var pendingVpnConsentEphemeral = false
     private var activeSpeedTestRestore: SpeedTestRestore? = null
     private var speedTestJob: kotlinx.coroutines.Job? = null
-    private var endpointPings by mutableStateOf<Map<String, Int>>(emptyMap())
-    /** Per-entry sliding sample windows behind the displayed ping values —
-     *  keyed by host:port group, fed by the probe loop and seeded from the
-     *  journal. The display never reads raw cycle results: it reads the
-     *  windowed minimum, so connecting the tunnel (and loading the radio)
-     *  no longer makes every server's number jump for reasons unrelated to
-     *  server quality. */
-    private val endpointPingWindows = mutableMapOf<String, List<EndpointPingSample>>()
-    private var endpointPingJob: kotlinx.coroutines.Job? = null
-    private val endpointPingProber = EndpointPingProber()
+    /** Entry-RTT probe lifecycle (loop, sliding windows, journal seeding) —
+     *  extracted so the measurement policy is testable outside the activity.
+     *  The displayed values are read through [endpointPings]. */
+    private lateinit var pingSupervisor: EndpointPingSupervisor
+    private val endpointPings: Map<String, Int>
+        get() = if (::pingSupervisor.isInitialized) pingSupervisor.pings else emptyMap()
     private var providerBaselineMbps by mutableStateOf<Double?>(null)
     private var providerBaselineNetworkKey: String? = null
     private var providerBaselineController: ProviderBaselineController? = null
@@ -360,6 +354,12 @@ class MainActivity : ComponentActivity() {
             nowEpochSeconds = { System.currentTimeMillis() / 1000L },
         )
         networkIdentityProvider = AndroidNetworkIdentityProvider(applicationContext)
+        pingSupervisor = EndpointPingSupervisor(
+            scope = scope,
+            networkIdentityProvider = networkIdentityProvider,
+            healthStore = healthStore,
+            healthRepository = healthRepository,
+        )
         providerBaselineController = ProviderBaselineController(
             scope = scope,
             currentNetworkKey = { networkIdentityProvider.currentNetworkKey() },
@@ -1671,7 +1671,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         registerProviderBaselineNetworkCallback()
-        startEndpointPingLoop()
+        startPingSupervisor()
         startSubscriptionRefreshLoop()
         resumeAppUpdateObservation()
     }
@@ -1742,8 +1742,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         unregisterProviderBaselineNetworkCallback()
-        endpointPingJob?.cancel()
-        endpointPingJob = null
+        if (::pingSupervisor.isInitialized) pingSupervisor.stop()
         subscriptionRefreshLoopJob?.cancel()
         subscriptionRefreshLoopJob = null
         appUpdatePollJob?.cancel()
@@ -2219,110 +2218,16 @@ class MainActivity : ComponentActivity() {
      *  tunnel is down and the direct path is nearly idle, so those samples are
      *  honest — while pausing for churn starved the display exactly on the
      *  flaky networks where users compare rows most. */
-    private fun startEndpointPingLoop() {
-        if (endpointPingJob?.isActive == true) return
-        endpointPingJob = scope.launch {
-            var seedNetworkKey: String? = null
-            while (isActive) {
-                val current = subscription
-                // Entry RTTs are a property of the network they were measured
-                // on: switching wifi<->mobile invalidates every cached value,
-                // and the journal reseeds whatever the new network knows.
-                val networkKey = networkIdentityProvider.currentNetworkKey()
-                if (networkKey != seedNetworkKey) {
-                    endpointPings = emptyMap()
-                    endpointPingWindows.clear()
-                    if (current != null) {
-                        seedEndpointPingsFromJournal(current.endpoints)
-                        seedNetworkKey = networkKey
-                    }
-                }
-                val measurementActive = speedTestStates.values.any {
+    private fun startPingSupervisor() {
+        if (!::pingSupervisor.isInitialized) return
+        pingSupervisor.start(
+            endpointsProvider = { subscription?.endpoints },
+            measurementActive = {
+                speedTestStates.values.any {
                     it is SpeedTestRowState.Connecting || it is SpeedTestRowState.Measuring
                 }
-                if (current != null && !measurementActive) {
-                    probeAllEntryGroups(current.endpoints)
-                }
-                delay(EndpointPingRefreshMs)
-            }
-        }
-    }
-
-    /** Probes one variant per physical entry group (host:port) and fans the
-     *  result out to every sibling variant sharing that entry. A TCP handshake
-     *  RTT is a property of the entry address — decoy and lane variants of the
-     *  same box share it exactly. Probing only the visible rows starved every
-     *  hidden variant, so each representative flip (active-wins) stranded the
-     *  row with no value at all. The sample also lands in the health journal,
-     *  which doubles as the relay-pool evidence the rendezvous selection
-     *  reads. */
-    private suspend fun probeAllEntryGroups(endpoints: List<Endpoint>) {
-        val networkKey = networkIdentityProvider.currentNetworkKey()
-        val groups = endpoints
-            .filter { it.server.isNotBlank() && it.port in 1..65535 }
-            .groupBy { it.server.lowercase() + ":" + it.port }
-        coroutineScope {
-            groups.entries.map { (key, group) ->
-                async {
-                    val rtt = endpointPingProber.probe(group.first())
-                    val nowSec = System.currentTimeMillis() / 1000L
-                    val window = endpointPingWindows[key].orEmpty().let { existing ->
-                        if (rtt != null) {
-                            existing + EndpointPingSample(nowSec, rtt)
-                        } else {
-                            existing
-                        }
-                    }
-                    val trimmed = PingWindowPolicy.trimmed(window, nowSec)
-                    endpointPingWindows[key] = trimmed
-                    val minMs = trimmed.minOfOrNull { it.rttMs }?.toInt()
-                    // A group whose samples all expired — persistent probe
-                    // failure outliving the window — loses its value rather
-                    // than displaying a stale one. Honest absence beats a
-                    // number the path can no longer confirm.
-                    endpointPings = if (minMs != null) {
-                        endpointPings + group.associate { it.id to minMs }
-                    } else {
-                        endpointPings - group.map { it.id }.toSet()
-                    }
-                    if (rtt != null) {
-                        healthRepository.recordPingSample(group.first().id, networkKey, rtt)
-                    }
-                }
-            }.awaitAll()
-        }
-    }
-
-    /** The in-memory ping map dies with the process, but the journal's samples
-     *  are durable — seeding them back means rows render values within the
-     *  first composition instead of staying blank until the first probe cycle
-     *  completes. Only samples measured on the current network are reused. */
-    /** Seeds the sliding windows — and through them the displayed values —
-     *  from the journal's durable samples. Grouping mirrors the probe loop:
-     *  variants of one host:port entry share the window exactly like they
-     *  share fresh probe results, so lanes the journal knows only through
-     *  their group's representative still render within the first
-     *  composition. Only samples measured on the current network are reused. */
-    private fun seedEndpointPingsFromJournal(endpoints: List<Endpoint>) {
-        val networkKey = networkIdentityProvider.currentNetworkKey()
-        val nowSec = System.currentTimeMillis() / 1000L
-        val samplesByEndpoint = healthStore.load()
-            .filter { it.networkKey == networkKey }
-            .associate { it.endpointId to it.pingSamples }
-        if (samplesByEndpoint.isEmpty()) return
-        endpoints
-            .filter { it.server.isNotBlank() && it.port in 1..65535 }
-            .groupBy { it.server.lowercase() + ":" + it.port }
-            .forEach { (key, group) ->
-                val trimmed = PingWindowPolicy.trimmed(
-                    group.flatMap { samplesByEndpoint[it.id].orEmpty() },
-                    nowSec,
-                )
-                if (trimmed.isEmpty()) return@forEach
-                endpointPingWindows[key] = trimmed
-                val minMs = trimmed.minOf { it.rttMs }.toInt()
-                endpointPings = endpointPings + group.associate { it.id to minMs }
-            }
+            },
+        )
     }
 
     private fun registerProviderBaselineNetworkCallback() {
