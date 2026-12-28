@@ -11,6 +11,20 @@ enum class ConnectionPhase {
     Error,
 }
 
+/** Phases in which the tunnel interface is up or being established — traffic
+ *  is or imminently will be routed through it. Used by both the service and
+ *  the UI to decide reconnect semantics, so it lives on the phase itself
+ *  rather than as a private helper in any one consumer. */
+fun ConnectionPhase.isTunnelActive(): Boolean = when (this) {
+    ConnectionPhase.Connecting,
+    ConnectionPhase.Connected,
+    ConnectionPhase.Degraded,
+    ConnectionPhase.Reconnecting,
+    ConnectionPhase.Selecting,
+    -> true
+    else -> false
+}
+
 data class ConnectionSnapshot(
     val phase: ConnectionPhase = ConnectionPhase.Idle,
     val endpointId: String? = null,
