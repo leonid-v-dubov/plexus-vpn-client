@@ -2123,11 +2123,7 @@ class PlexusVpnService : VpnService() {
                 }
                 if (!sessionStillActive) continue
                 refreshForegroundNotification()
-                val updateDelayMs = if (screenInteractive) {
-                    NotificationInteractiveUpdateMs
-                } else {
-                    NotificationBackgroundUpdateMs
-                }
+                val updateDelayMs = VpnNotificationUpdatePolicy.updateDelayMs(screenInteractive)
                 withTimeoutOrNull(updateDelayMs) {
                     notificationRefreshSignal.receive()
                 }
@@ -2842,8 +2838,6 @@ class PlexusVpnService : VpnService() {
         const val ExtraEphemeralTunnel = "ing.plexus.vpn.extra.EPHEMERAL_TUNNEL"
         private const val NotificationId = 42
         private const val NotificationChannelId = "vpn-status"
-        private const val NotificationInteractiveUpdateMs = 1_000L
-        private const val NotificationBackgroundUpdateMs = 15_000L
         private const val ProofLogTag = "PlexusVpnProof"
         private const val SplitTunnelRestartDebounceMs = 750L
         private const val PostConnectFlushDelayMs = 8_000L
