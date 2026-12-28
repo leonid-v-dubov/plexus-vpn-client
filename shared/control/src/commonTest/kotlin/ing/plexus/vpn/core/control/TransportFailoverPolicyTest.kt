@@ -356,6 +356,38 @@ class TransportFailoverPolicyTest {
     }
 
     @Test
+    fun automaticEuropeanExitWithZeroHysteresisFollowsTheStrictFastest() {
+        // The manual tap on the automatic row resolves with a zero margin:
+        // any strictly faster challenger must win — however small the delta —
+        // because the user's explicit command is not noise the hysteresis
+        // exists to damp. Exact ties still keep the incumbent, since switching
+        // exits for zero measured gain would only cost a reconnect.
+        val helsinki = endpoint("hel-direct", "Helsinki", TransportProtocol.VlessReality, EndpointRouteClass.Direct)
+        val frankfurt = endpoint("fra-direct", "Frankfurt", TransportProtocol.VlessReality, EndpointRouteClass.Direct)
+
+        val oneMillisecondWin = TransportFailoverPolicy.fastestEuropeanExit(
+            endpoints = listOf(helsinki, frankfurt),
+            activeEndpointId = helsinki.id,
+            latencyByEndpointId = mapOf(helsinki.id to 60, frankfurt.id to 59),
+            hysteresisMarginMs = 0,
+        )
+        assertEquals(frankfurt.id, oneMillisecondWin?.id,
+            "a strict challenger wins by even a single millisecond at zero margin")
+
+        // The challenger deliberately sorts first in the inventory: without
+        // the zero-margin incumbent preference the tie would resolve to it by
+        // iteration order, so this truly exercises the tie-keeping arithmetic.
+        val exactTie = TransportFailoverPolicy.fastestEuropeanExit(
+            endpoints = listOf(frankfurt, helsinki),
+            activeEndpointId = helsinki.id,
+            latencyByEndpointId = mapOf(helsinki.id to 60, frankfurt.id to 60),
+            hysteresisMarginMs = 0,
+        )
+        assertEquals(helsinki.id, exactTie?.id,
+            "an exact tie still keeps the incumbent — no pointless reconnect")
+    }
+
+    @Test
     fun fastestExitPrefersTheLaneWithTheBetterServerMeasuredLeg() {
         // Two Finland relay lanes, equal entry RTT: the server-measured
         // relay→exit leg decides — without it both fall back to the same cold

@@ -1995,13 +1995,18 @@ class MainActivity : ComponentActivity() {
     }
 
 
-    private fun selectedEndpoint(): Endpoint? {
+    private fun selectedEndpoint(strictAutomaticResolution: Boolean = false): Endpoint? {
         val current = subscription ?: return null
         if (current.selectedEndpointId == TransportFailoverPolicy.AutomaticFastestEuEndpointId) {
             TransportFailoverPolicy.fastestEuropeanExit(
                 endpoints = healthMergedEndpoints(current.endpoints),
                 activeEndpointId = snapshot.endpointId.takeIf { snapshot.phase.isTunnelActive() },
                 latencyByEndpointId = endpointPings,
+                hysteresisMarginMs = if (strictAutomaticResolution) {
+                    0
+                } else {
+                    TransportFailoverPolicy.FastestHysteresisMarginMs
+                },
             )?.let { return it }
         }
         val plan = TransportFailoverPolicy.plan(
@@ -2020,11 +2025,24 @@ class MainActivity : ComponentActivity() {
     ) {
         if (invalidateSpeedTest) cancelSpeedTestMeasurement()
         val current = subscription
+        // A deliberate tap on the automatic row is an explicit command, not a
+        // hint: the incumbent hysteresis exists so noise cannot flap automatic
+        // connect-time resolutions, but it must not make the user's button
+        // look dead whenever the connected exit is within the margin of the
+        // best one. The manual tap therefore resolves the strict fastest —
+        // hysteresis keeps governing every non-interactive resolution.
+        val strictAutomaticTap = userInitiated &&
+            endpointId == TransportFailoverPolicy.AutomaticFastestEuEndpointId
         val resolvedEndpointId = if (endpointId == TransportFailoverPolicy.AutomaticFastestEuEndpointId && current != null) {
             TransportFailoverPolicy.fastestEuropeanExit(
                 endpoints = healthMergedEndpoints(current.endpoints),
                 activeEndpointId = snapshot.endpointId.takeIf { snapshot.phase.isTunnelActive() },
                 latencyByEndpointId = endpointPings,
+                hysteresisMarginMs = if (strictAutomaticTap) {
+                    0
+                } else {
+                    TransportFailoverPolicy.FastestHysteresisMarginMs
+                },
             )?.id
         } else {
             endpointId
@@ -2040,7 +2058,11 @@ class MainActivity : ComponentActivity() {
         }
         errorMessage = null
         if (restartTunnel) {
-            connectTunnel()
+            // The restart re-resolves the automatic row inside connectTunnel
+            // while the incumbent tunnel is still up, so the tap's strictness
+            // must ride along — otherwise the hysteresis-aware re-resolution
+            // would silently undo the switch the tap just decided.
+            connectTunnel(strictAutomaticResolution = strictAutomaticTap)
         } else if (userInitiated && !snapshot.phase.isTunnelActive()) {
             // A deliberate tap on an endpoint is connect intent: in Error/Idle
             // nothing restarts the tunnel by itself, so the tap must mirror the
@@ -2665,9 +2687,9 @@ class MainActivity : ComponentActivity() {
         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PrivacyPolicyUrl)))
     }
 
-    private fun connectTunnel(markUserIntent: Boolean = true) {
+    private fun connectTunnel(markUserIntent: Boolean = true, strictAutomaticResolution: Boolean = false) {
         val current = subscription
-        val endpoint = selectedEndpoint()
+        val endpoint = selectedEndpoint(strictAutomaticResolution)
         val usableEndpoints = current?.endpoints.orEmpty().filter { it.protocol != TransportProtocol.Unsupported }
         if (endpoint == null || endpoint.protocol == TransportProtocol.Unsupported || usableEndpoints.isEmpty()) {
             stateMachine.failed(endpoint?.id, TunnelErrorCodes.NoEndpoints)

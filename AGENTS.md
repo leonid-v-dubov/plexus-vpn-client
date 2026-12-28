@@ -689,6 +689,14 @@ do not erode those boundaries inside this repository.
   Automatic exit comparison uses the same homogeneous direct/relay leg family
   for every row and deliberately does not mix in through-tunnel verification
   latency, because only the incumbent owns fresh evidence of that kind.
+  Non-interactive resolutions keep the incumbent exit unless a challenger
+  clears the hysteresis margin, so noise cannot flap successive connect-time
+  resolutions. A deliberate tap on the automatic row is different in kind:
+  it is an explicit command, so it resolves the strict fastest (zero margin)
+  and that strictness rides into the restart's connect-time re-resolution,
+  which would otherwise re-apply the margin against the still-active tunnel
+  and silently undo the switch. Exact ties still keep the incumbent even for
+  manual taps — switching for zero measured gain only costs a reconnect.
 
 ## Direct-update channel
 
