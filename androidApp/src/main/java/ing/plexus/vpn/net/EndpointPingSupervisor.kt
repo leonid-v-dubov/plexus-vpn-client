@@ -16,6 +16,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withPermit
 
 /** Owns the entry-RTT measurement lifecycle: the periodic probe loop, the
  * per-entry sliding sample windows behind the displayed values and the
@@ -101,9 +102,14 @@ class EndpointPingSupervisor(
             .filter { it.server.isNotBlank() && it.port in 1..65535 }
             .groupBy { it.server.lowercase() + ":" + it.port }
         coroutineScope {
+            // Fleet growth means a sweep can fan out to dozens of concurrent
+            // handshakes; the cap keeps the burst inside what a flaky radio
+            // can actually service, at the price of a slightly longer sweep —
+            // honest ordering beats a thundering herd of timeouts.
+            val permits = kotlinx.coroutines.sync.Semaphore(MaxConcurrentProbes)
             groups.entries.map { (key, group) ->
                 async {
-                    val rtt = prober.probe(group.first())
+                    val rtt = permits.withPermit { prober.probe(group.first()) }
                     val nowSec = nowEpochSeconds()
                     val window = windows[key].orEmpty().let { existing ->
                         if (rtt != null) {
@@ -158,5 +164,6 @@ class EndpointPingSupervisor(
 
     companion object {
         const val DefaultRefreshMs = 30_000L
+        const val MaxConcurrentProbes = 6
     }
 }
