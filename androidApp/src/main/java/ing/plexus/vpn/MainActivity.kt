@@ -2316,6 +2316,8 @@ class MainActivity : ComponentActivity() {
             splitTunnelExcludeDomainAtoms = settingsStore.splitTunnelExcludeDomainAtoms(),
             splitTunnelIncludeDomainAtoms = settingsStore.splitTunnelIncludeDomainAtoms(),
             splitTunnelSyncEnabled = settingsStore.splitTunnelSyncEnabled(),
+            countryPresetEnabled = settingsStore.countryPresetEnabled(),
+            domainBypassEnabled = settingsStore.domainBypassEnabled(),
         )
         updatePendingSplitTunnelRoute()
     }
