@@ -16,7 +16,6 @@ import android.net.VpnService
 import android.os.Build
 import android.os.PowerManager
 import android.os.Bundle
-import android.os.SystemClock
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
@@ -62,7 +61,6 @@ import ing.plexus.vpn.auth.RegistrationScreen
 import ing.plexus.vpn.auth.SignInScreen
 import ing.plexus.vpn.auth.FeedbackImagePart
 import ing.plexus.vpn.auth.VpnAuthClient
-import ing.plexus.vpn.core.api.AppUpdateArtifact
 import ing.plexus.vpn.core.api.SubscriptionApi
 import ing.plexus.vpn.core.control.ConnectFailureClass
 import ing.plexus.vpn.core.control.ConnectionPhase
@@ -71,7 +69,6 @@ import ing.plexus.vpn.core.control.ConnectionSnapshot
 import ing.plexus.vpn.core.control.ConnectionStateMachine
 import ing.plexus.vpn.core.control.EndpointHealthRecord
 import ing.plexus.vpn.core.control.EndpointHealthRepository
-import ing.plexus.vpn.core.control.ProgressStallDetector
 import ing.plexus.vpn.core.control.ThroughputEvidenceAttribution
 import ing.plexus.vpn.core.control.ThroughputMeasurementAttribution
 import ing.plexus.vpn.core.control.ThroughputSampleSource
@@ -104,7 +101,7 @@ import ing.plexus.vpn.storage.EncryptedSubscriptionStore
 import ing.plexus.vpn.vkturn.VkturnRuntime
 import ing.plexus.vpn.storage.JsonlEndpointHealthStore
 import ing.plexus.vpn.update.AppUpdateController
-import ing.plexus.vpn.update.AppUpdateDownloadServiceLauncher
+import ing.plexus.vpn.update.AppUpdateOrchestrator
 import ing.plexus.vpn.update.UpdateCheckSource
 import ing.plexus.vpn.ui.AppUpdateStage
 import ing.plexus.vpn.ui.AppUpdateStrings
@@ -183,10 +180,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var diagnosticLog: DiagnosticLog
     private val appUpdatesEnabled = BuildConfig.FLAVOR == "full"
     private val dnsFilteringAvailable = BuildConfig.FLAVOR == "full"
-    private var appUpdateState by mutableStateOf<AppUpdateUiState?>(null)
-    private var currentAppUpdate: AppUpdateController.Update? = null
-    private var appUpdateJob: kotlinx.coroutines.Job? = null
-    private var appUpdatePollJob: kotlinx.coroutines.Job? = null
+    private lateinit var appUpdateOrchestrator: AppUpdateOrchestrator
+    private val appUpdateState: AppUpdateUiState?
+        get() = if (::appUpdateOrchestrator.isInitialized) appUpdateOrchestrator.state else null
     private var subscriptionRefreshLoopJob: kotlinx.coroutines.Job? = null
     private var availabilityFlushJob: kotlinx.coroutines.Job? = null
     private var snapshot by mutableStateOf(ConnectionSnapshot())
@@ -307,7 +303,7 @@ class MainActivity : ComponentActivity() {
 
     private val updateInstallPermission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (::updateController.isInitialized && updateController.canRequestPackageInstalls()) {
-            installAppUpdate()
+            appUpdateOrchestrator.retryInstall()
         }
     }
 
@@ -446,7 +442,28 @@ class MainActivity : ComponentActivity() {
             },
         )
         updateController = AppUpdateController(applicationContext)
-        if (appUpdatesEnabled) initializeAppUpdates()
+        appUpdateOrchestrator = AppUpdateOrchestrator(
+            scope = scope,
+            applicationContext = applicationContext,
+            updateController = updateController,
+            diagnosticLog = diagnosticLog,
+            appUpdatesEnabled = appUpdatesEnabled,
+            versionCode = BuildConfig.VERSION_CODE,
+            supportedAbis = Build.SUPPORTED_ABIS.toList(),
+            fallbackTunnelPhase = { snapshot.phase },
+            toast = { resId -> Toast.makeText(this, resId, Toast.LENGTH_SHORT).show() },
+            toastCheckStartedRes = R.string.update_check_started,
+            toastCheckFailedRes = R.string.update_check_failed,
+            toastNoUpdateRes = R.string.update_check_no_update,
+            progressText = { downloaded, total -> updateProgressText(downloaded, total) },
+            onNotifyUpdateAvailable = { appUpdateDialogVisible = true },
+            launchInstallPermissionSettings = {
+                val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+                runCatching { updateInstallPermission.launch(intent) }
+            },
+            startInstaller = { intent -> startActivity(intent); true },
+        )
+        if (appUpdatesEnabled) appUpdateOrchestrator.initialize()
         authSignedIn = authClient.signedIn
         reconcileSplitTunnelSync()
         if (authSignedIn && subscription == null) {
@@ -483,7 +500,7 @@ class MainActivity : ComponentActivity() {
                     // The machine hosts are often unreachable without the tunnel
                     // on restricted networks; a fresh connect is exactly when the
                     // update path starts working, so it is the right moment to retry.
-                    checkForAppUpdate()
+                    appUpdateOrchestrator.check()
                 }
                 if (serviceSnapshot.phase.isTunnelActive()) {
                     cancelProviderBaselineMeasurement()
@@ -1289,7 +1306,7 @@ class MainActivity : ComponentActivity() {
                         },
                         homeScrollState = settingsHomeScrollState,
                         versionText = "Plexus VPN " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")",
-                        onVersionClick = ::checkForAppUpdateManually,
+                        onVersionClick = { appUpdateOrchestrator.checkManually() },
                         vkturnOptInVisible = VkTurnHarvesterProviders.present && experimentalRevealed,
                         vkturnOptInChecked = vkturnOptIn,
                         onVkturnOptInClick = ::onVkturnOptInClick,
@@ -1397,8 +1414,8 @@ class MainActivity : ComponentActivity() {
                             settingsVisible = true
                         },
                         onAlwaysOnHintDismiss = ::noteAlwaysOnHintInteraction,
-                        onAppUpdatePrimaryClick = ::onAppUpdatePrimaryClick,
-                        onAppUpdateCancelClick = ::cancelAppUpdateDownload,
+                        onAppUpdatePrimaryClick = { appUpdateOrchestrator.onPrimaryClick() },
+                        onAppUpdateCancelClick = { appUpdateOrchestrator.cancelDownload() },
                         speedTestStates = displayEndpoints.associate { row ->
                             // Rows are logical exits whose representative flips to the active technical
                             // endpoint while the measurement tunnel is up; the state key stays the
@@ -1641,20 +1658,20 @@ class MainActivity : ComponentActivity() {
                         },
                         confirmButton = {
                             when (dialogUpdateState.stage) {
-                                AppUpdateStage.Available -> Button(onClick = ::onAppUpdatePrimaryClick) {
+                                AppUpdateStage.Available -> Button(onClick = { appUpdateOrchestrator.onPrimaryClick() }) {
                                     Text(appUpdateStrings.download)
                                 }
                                 AppUpdateStage.Downloading -> TextButton(onClick = {
-                                    cancelAppUpdateDownload()
+                                    appUpdateOrchestrator.cancelDownload()
                                     appUpdateDialogVisible = false
                                 }) {
                                     Text(appUpdateStrings.cancel)
                                 }
                                 AppUpdateStage.Verifying -> Unit
-                                AppUpdateStage.ReadyToInstall -> Button(onClick = ::onAppUpdatePrimaryClick) {
+                                AppUpdateStage.ReadyToInstall -> Button(onClick = { appUpdateOrchestrator.onPrimaryClick() }) {
                                     Text(if (dialogUpdateState.installPermissionRequired) appUpdateStrings.openSettings else appUpdateStrings.install)
                                 }
-                                AppUpdateStage.Failed -> Button(onClick = ::onAppUpdatePrimaryClick) {
+                                AppUpdateStage.Failed -> Button(onClick = { appUpdateOrchestrator.onPrimaryClick() }) {
                                     Text(appUpdateStrings.retry)
                                 }
                             }
@@ -1679,7 +1696,7 @@ class MainActivity : ComponentActivity() {
         registerProviderBaselineNetworkCallback()
         startPingSupervisor()
         startSubscriptionRefreshLoop()
-        resumeAppUpdateObservation()
+        appUpdateOrchestrator.resumeObservation()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -1706,7 +1723,7 @@ class MainActivity : ComponentActivity() {
         refreshNetworkCountryIso()
         maybeScheduleProviderBaseline()
         maybeMaterializeCountryPreset()
-        checkForAppUpdate()
+        appUpdateOrchestrator.check()
         refreshSubscriptionIfDue()
         ensureAuthBearer()
         refreshBatteryOptimizationState()
@@ -1748,8 +1765,7 @@ class MainActivity : ComponentActivity() {
         if (::pingSupervisor.isInitialized) pingSupervisor.stop()
         subscriptionRefreshLoopJob?.cancel()
         subscriptionRefreshLoopJob = null
-        appUpdatePollJob?.cancel()
-        appUpdatePollJob = null
+        appUpdateOrchestrator.stopPolling()
         cancelProviderBaselineMeasurement()
         super.onStop()
     }
@@ -2760,337 +2776,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun initializeAppUpdates() {
-        scope.launch {
-            val stored = withContext(Dispatchers.IO) { updateController.storedDownload() }
-            if (stored != null && stored.versionCode > BuildConfig.VERSION_CODE) {
-                currentAppUpdate = updateFromStored(stored)
-                ensureUpdateDownloadService(stored)
-                observeStoredUpdate(stored)
-            } else {
-                if (stored != null) {
-                    withContext(Dispatchers.IO) { updateController.clearStoredDownload() }
-                }
-                checkForAppUpdate()
-            }
-        }
-    }
-
-    private fun checkForAppUpdateManually() {
-        if (!appUpdatesEnabled) return
-        if (appUpdateJob?.isActive == true) {
-            Toast.makeText(this, R.string.update_check_started, Toast.LENGTH_SHORT).show()
-            return
-        }
-        checkForAppUpdate(force = true, notifyUser = true)
-    }
-
-    private fun checkForAppUpdate(force: Boolean = false, notifyUser: Boolean = false) {
-        if (!appUpdatesEnabled || appUpdateJob?.isActive == true) return
-        val supportedAbis = Build.SUPPORTED_ABIS.toList()
-        updateController.discoveredUpdate(BuildConfig.VERSION_CODE, supportedAbis)?.let(::presentAvailableAppUpdate)
-        val due = updateController.updateCheckDue(System.currentTimeMillis())
-        diagnosticLog.verbose(
-            "update.check.rate-limit",
-            "source" to UpdateCheckSource.InApp.wireValue,
-            "due" to due,
-        )
-        if (!force && !due) return
-        if (notifyUser) {
-            Toast.makeText(this, R.string.update_check_started, Toast.LENGTH_SHORT).show()
-        }
-        diagnosticLog.basic(
-            "update.check.start",
-            "source" to UpdateCheckSource.InApp.wireValue,
-            "currentVersionCode" to BuildConfig.VERSION_CODE,
-            "manual" to force,
-        )
-        appUpdateJob = scope.launch {
-            val startedAtMs = System.currentTimeMillis()
-            val outcome = runCatching {
-                withContext(Dispatchers.IO) {
-                    updateController.checkForUpdate(
-                        currentVersionCode = BuildConfig.VERSION_CODE,
-                        supportedAbis = supportedAbis,
-                        diagnosticLog = diagnosticLog,
-                        source = UpdateCheckSource.InApp,
-                    )
-                }
-            }
-            updateController.noteUpdateCheckAttempt(System.currentTimeMillis(), outcome.isSuccess)
-            val update = outcome.getOrNull()
-            val failure = outcome.exceptionOrNull()
-            when {
-                failure != null -> {
-                    diagnosticLog.basic(
-                        "update.check.failure",
-                        "source" to UpdateCheckSource.InApp.wireValue,
-                        "error" to failure,
-                        "durationMs" to (System.currentTimeMillis() - startedAtMs),
-                    )
-                    if (notifyUser) Toast.makeText(this@MainActivity, R.string.update_check_failed, Toast.LENGTH_SHORT).show()
-                }
-                update != null -> {
-                    presentAvailableAppUpdate(update)
-                    if (notifyUser) appUpdateDialogVisible = true
-                }
-                else -> {
-                    diagnosticLog.basic(
-                        "update.check.finish",
-                        "source" to UpdateCheckSource.InApp.wireValue,
-                        "outcome" to "no-update",
-                        "durationMs" to (System.currentTimeMillis() - startedAtMs),
-                    )
-                    if (notifyUser) Toast.makeText(this@MainActivity, R.string.update_check_no_update, Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-    }
-
-    private fun presentAvailableAppUpdate(update: AppUpdateController.Update) {
-        when (appUpdateState?.stage) {
-            AppUpdateStage.Downloading,
-            AppUpdateStage.Verifying,
-            AppUpdateStage.ReadyToInstall,
-            -> return
-            else -> Unit
-        }
-        currentAppUpdate = update
-        appUpdateState = AppUpdateUiState(
-            version = update.version,
-            stage = AppUpdateStage.Available,
-            totalBytes = update.artifact.sizeBytes,
-        )
-    }
-
-    private fun updateFromStored(stored: AppUpdateController.StoredDownload): AppUpdateController.Update =
-        AppUpdateController.Update(
-            version = stored.version,
-            versionCode = stored.versionCode,
-            abi = stored.abi,
-            artifact = AppUpdateArtifact(stored.fileName, stored.sha256, stored.sizeBytes),
-            downloadBaseUrl = stored.downloadBaseUrl,
-        )
-
-    private fun resumeAppUpdateObservation() {
-        if (!appUpdatesEnabled || appUpdatePollJob?.isActive == true) return
-        scope.launch {
-            val stored = withContext(Dispatchers.IO) { updateController.storedDownload() }
-            if (stored != null && stored.versionCode > BuildConfig.VERSION_CODE) {
-                if (currentAppUpdate == null) currentAppUpdate = updateFromStored(stored)
-                ensureUpdateDownloadService(stored)
-                observeStoredUpdate(stored)
-            }
-        }
-    }
-
-    private fun ensureUpdateDownloadService(stored: AppUpdateController.StoredDownload) {
-        when (stored.state) {
-            AppUpdateController.DownloadStatus.Pending,
-            AppUpdateController.DownloadStatus.Running,
-            AppUpdateController.DownloadStatus.Paused,
-            -> AppUpdateDownloadServiceLauncher.start(applicationContext, stored.downloadToken)
-            else -> Unit
-        }
-    }
-
-    private fun observeStoredUpdate(stored: AppUpdateController.StoredDownload) {
-        appUpdatePollJob?.cancel()
-        appUpdatePollJob = scope.launch {
-            val stallDetector = ProgressStallDetector()
-            while (isActive) {
-                val download = withContext(Dispatchers.IO) { updateController.queryDownload(stored) }
-                when (download.status) {
-                    AppUpdateController.DownloadStatus.Pending,
-                    AppUpdateController.DownloadStatus.Running,
-                    AppUpdateController.DownloadStatus.Paused,
-                    -> {
-                        val total = stored.sizeBytes
-                        appUpdateState = AppUpdateUiState(
-                            version = stored.version,
-                            stage = AppUpdateStage.Downloading,
-                            downloadedBytes = download.downloadedBytes,
-                            totalBytes = total,
-                            progressText = updateProgressText(download.downloadedBytes, total),
-                        )
-                        val stallThreshold = if (download.status == AppUpdateController.DownloadStatus.Running) {
-                            RunningUpdateStallThresholdMs
-                        } else {
-                            QueuedUpdateStallThresholdMs
-                        }
-                        if (stallDetector.isStalled(download.downloadedBytes, SystemClock.elapsedRealtime(), stallThreshold)) {
-                            failStalledUpdateDownload(stored)
-                            return@launch
-                        }
-                        delay(700)
-                    }
-                    AppUpdateController.DownloadStatus.Successful -> {
-                        verifyStoredUpdate(stored)
-                        return@launch
-                    }
-                    AppUpdateController.DownloadStatus.Failed,
-                    AppUpdateController.DownloadStatus.Missing,
-                    -> {
-                        showUpdateFailure(stored)
-                        return@launch
-                    }
-                }
-            }
-        }
-    }
-
-    private suspend fun cancelAndClearUpdateDownload() {
-        val downloadToken = withContext(Dispatchers.IO) { updateController.storedDownload()?.downloadToken }
-        val cancelDelivered = AppUpdateDownloadServiceLauncher.cancel(applicationContext, downloadToken)
-        if (!cancelDelivered) {
-            withContext(Dispatchers.IO) { updateController.clearStoredDownload() }
-            return
-        }
-        repeat(UpdateDownloadCancelWaitRounds) {
-            val cleared = withContext(Dispatchers.IO) { updateController.storedDownload() == null }
-            if (cleared) return
-            delay(UpdateDownloadCancelPollMs)
-        }
-        withContext(Dispatchers.IO) { updateController.clearStoredDownload() }
-    }
-
-    private suspend fun failStalledUpdateDownload(stored: AppUpdateController.StoredDownload) {
-        cancelAndClearUpdateDownload()
-        showUpdateFailure(stored)
-    }
-
-    private suspend fun verifyStoredUpdate(stored: AppUpdateController.StoredDownload) {
-        appUpdateState = AppUpdateUiState(
-            version = stored.version,
-            stage = AppUpdateStage.Verifying,
-            totalBytes = stored.sizeBytes,
-        )
-        val verified = withContext(Dispatchers.IO) {
-            updateController.stagedInstall() != null ||
-                updateController.targetFile(stored.fileName)?.let { file ->
-                    updateController.stageVerifiedDownload(file, stored.sha256, stored.sizeBytes)
-                } != null
-        }
-        if (verified) {
-            appUpdateState = AppUpdateUiState(
-                version = stored.version,
-                stage = AppUpdateStage.ReadyToInstall,
-                totalBytes = stored.sizeBytes,
-            )
-        } else {
-            withContext(Dispatchers.IO) {
-                updateController.deleteDownloadFiles(stored)
-            }
-            showUpdateFailure(stored)
-        }
-    }
-
-    private fun showUpdateFailure(stored: AppUpdateController.StoredDownload) {
-        appUpdateState = AppUpdateUiState(
-            version = stored.version,
-            stage = AppUpdateStage.Failed,
-            totalBytes = stored.sizeBytes,
-        )
-    }
-
-    private fun onAppUpdatePrimaryClick() {
-        when (appUpdateState?.stage) {
-            AppUpdateStage.Available,
-            AppUpdateStage.Failed,
-            -> startAppUpdateDownload()
-            AppUpdateStage.ReadyToInstall -> installAppUpdate()
-            else -> Unit
-        }
-    }
-
-    private fun startAppUpdateDownload() {
-        val update = currentAppUpdate ?: return
-        if (appUpdateState?.stage == AppUpdateStage.Downloading || appUpdateState?.stage == AppUpdateStage.Verifying) return
-        appUpdatePollJob?.cancel()
-        appUpdateState = AppUpdateUiState(
-            version = update.version,
-            stage = AppUpdateStage.Downloading,
-            totalBytes = update.artifact.sizeBytes,
-            progressText = updateProgressText(0, update.artifact.sizeBytes),
-        )
-        val artifactTunnelPhase = TunnelStateBus.lastSnapshot?.phase ?: snapshot.phase
-        val preferTunnelLocalArtifactHost = artifactTunnelPhase == ConnectionPhase.Connected ||
-            artifactTunnelPhase == ConnectionPhase.Degraded
-        scope.launch {
-            val stored = runCatching {
-                withContext(Dispatchers.IO) {
-                    updateController.prepareDownload(
-                        update = update,
-                        preferTunnelLocalArtifactHost = preferTunnelLocalArtifactHost,
-                        diagnosticLog = diagnosticLog,
-                    )
-                }
-            }.getOrNull()
-            val serviceStarted = stored != null &&
-                AppUpdateDownloadServiceLauncher.start(applicationContext, stored.downloadToken)
-            if (stored == null || !serviceStarted) {
-                if (stored != null) {
-                    withContext(Dispatchers.IO) { updateController.clearStoredDownload() }
-                }
-                appUpdateState = AppUpdateUiState(
-                    version = update.version,
-                    stage = AppUpdateStage.Failed,
-                    totalBytes = update.artifact.sizeBytes,
-                )
-            } else {
-                observeStoredUpdate(stored)
-            }
-        }
-    }
-
-    private fun cancelAppUpdateDownload() {
-        val state = appUpdateState ?: return
-        if (state.stage != AppUpdateStage.Downloading) return
-        appUpdatePollJob?.cancel()
-        scope.launch {
-            cancelAndClearUpdateDownload()
-            appUpdateState = state.copy(
-                stage = AppUpdateStage.Available,
-                downloadedBytes = 0,
-                progressText = null,
-            )
-        }
-    }
-
-    private fun installAppUpdate() {
-        val stored = updateController.storedDownload() ?: return
-        if (!updateController.canRequestPackageInstalls()) {
-            appUpdateState = AppUpdateUiState(
-                version = stored.version,
-                stage = AppUpdateStage.ReadyToInstall,
-                totalBytes = stored.sizeBytes,
-                installPermissionRequired = true,
-            )
-            val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
-            runCatching { updateInstallPermission.launch(intent) }
-            return
-        }
-        scope.launch {
-            val file = withContext(Dispatchers.IO) {
-                updateController.stagedInstall()
-                    ?: updateController.targetFile(stored.fileName)?.let { candidate ->
-                        updateController.stageVerifiedDownload(candidate, stored.sha256, stored.sizeBytes)
-                    }
-            }
-            if (file == null) {
-                showUpdateFailure(stored)
-                return@launch
-            }
-            appUpdateState = AppUpdateUiState(
-                version = stored.version,
-                stage = AppUpdateStage.ReadyToInstall,
-                totalBytes = stored.sizeBytes,
-            )
-            val launched = runCatching { startActivity(updateController.installIntent(file)) }.isSuccess
-            if (!launched) showUpdateFailure(stored)
-        }
-    }
-
     private fun updateProgressText(downloadedBytes: Long, totalBytes: Long?): String =
         if (totalBytes != null && totalBytes > 0) {
             getString(R.string.update_downloading_progress, formatBytes(downloadedBytes), formatBytes(totalBytes))
@@ -3656,10 +3341,6 @@ class MainActivity : ComponentActivity() {
         private const val ProviderBaselineBytes = 10L * 1024 * 1024
         private const val ProviderBaselineWarmupBytes = 1L * 1024 * 1024
         private const val ProviderBaselineMaxAgeMs = 3L * 60 * 60 * 1000
-        private const val RunningUpdateStallThresholdMs = 2L * 60 * 1000
-        private const val QueuedUpdateStallThresholdMs = 5L * 60 * 1000
-        private const val UpdateDownloadCancelWaitRounds = 60
-        private const val UpdateDownloadCancelPollMs = 100L
         private const val FeedbackMaxUserChars = 3500
         private const val FeedbackMaxScreenshots = 5
         private const val FeedbackMaxScreenshotBytes = 8L * 1024 * 1024
