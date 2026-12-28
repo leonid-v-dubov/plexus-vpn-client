@@ -53,7 +53,7 @@ import androidx.core.content.FileProvider
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.view.WindowInsetsControllerCompat
 import ing.plexus.vpn.api.DualPathSubscriptionTransport
-import ing.plexus.vpn.auth.AltchaSolver
+import ing.plexus.vpn.auth.AccountSessionController
 import ing.plexus.vpn.auth.EncryptedAuthStore
 import ing.plexus.vpn.auth.RegistrationScreen
 import ing.plexus.vpn.auth.SignInScreen
@@ -78,7 +78,6 @@ import ing.plexus.vpn.core.domain.SubscriptionSnapshot
 import ing.plexus.vpn.core.domain.TransportProtocol
 import ing.plexus.vpn.core.subscription.LegacySubscriptionRepository
 import ing.plexus.vpn.core.subscription.SubscriptionError
-import ing.plexus.vpn.core.subscription.SubscriptionOperationResult
 import ing.plexus.vpn.diagnostics.DiagnosticLog
 import ing.plexus.vpn.feedback.FeedbackController
 import ing.plexus.vpn.net.PhysicalNetwork
@@ -189,21 +188,21 @@ class MainActivity : ComponentActivity() {
     private var importingSubscription by mutableStateOf(false)
     private var subscriptionError by mutableStateOf<SubscriptionError?>(null)
     private var refreshingSubscription by mutableStateOf(false)
-    private var authSignedIn by mutableStateOf(false)
-    private var authBusy by mutableStateOf(false)
-    private var signInRequested by mutableStateOf(false)
-    private var signInProvisionsProfile = true
-    private var provisioningSubscription by mutableStateOf(false)
-    private var provisionSettingsError by mutableStateOf(false)
-    private var authFailed by mutableStateOf(false)
-    private var authSessionExpired by mutableStateOf(false)
-    private var provisionFailed by mutableStateOf(false)
-    private var authGoogleClientId by mutableStateOf<String?>(null)
-    private var registrationRequested by mutableStateOf(false)
-    private var registrationBusy by mutableStateOf(false)
-    private var registrationFailed by mutableStateOf(false)
-    private var registrationPolicyError by mutableStateOf(false)
-    private var registrationSuccess by mutableStateOf(false)
+    private lateinit var accountSession: AccountSessionController
+    private val authSignedIn get() = if (::accountSession.isInitialized) accountSession.authSignedIn else false
+    private val authBusy get() = if (::accountSession.isInitialized) accountSession.authBusy else false
+    private val signInRequested get() = if (::accountSession.isInitialized) accountSession.signInRequested else false
+    private val provisioningSubscription get() = if (::accountSession.isInitialized) accountSession.provisioningSubscription else false
+    private val provisionSettingsError get() = if (::accountSession.isInitialized) accountSession.provisionSettingsError else false
+    private val authFailed get() = if (::accountSession.isInitialized) accountSession.authFailed else false
+    private val authSessionExpired get() = if (::accountSession.isInitialized) accountSession.authSessionExpired else false
+    private val provisionFailed get() = if (::accountSession.isInitialized) accountSession.provisionFailed else false
+    private val authGoogleClientId get() = if (::accountSession.isInitialized) accountSession.authGoogleClientId else null
+    private val registrationRequested get() = if (::accountSession.isInitialized) accountSession.registrationRequested else false
+    private val registrationBusy get() = if (::accountSession.isInitialized) accountSession.registrationBusy else false
+    private val registrationFailed get() = if (::accountSession.isInitialized) accountSession.registrationFailed else false
+    private val registrationPolicyError get() = if (::accountSession.isInitialized) accountSession.registrationPolicyError else false
+    private val registrationSuccess get() = if (::accountSession.isInitialized) accountSession.registrationSuccess else false
     private var refreshError by mutableStateOf<SubscriptionError?>(null)
     // User-dismissed refresh failure: the popup stays hidden while the same
     // error persists, but reappears after a recovery-and-failure cycle.
@@ -271,7 +270,6 @@ class MainActivity : ComponentActivity() {
     private var providerBaselineController: ProviderBaselineController? = null
     private var providerBaselineNetworkCallback: ConnectivityManager.NetworkCallback? = null
     private var diagnosticsExportInProgress = false
-    private var bearerMigrationInProgress = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private var verificationLatencyMs by mutableStateOf<Long?>(null)
     private var activityResumed = false
@@ -433,10 +431,38 @@ class MainActivity : ComponentActivity() {
             diagnosticLog = diagnosticLog,
             authClient = authClient,
             authSignedIn = { authSignedIn },
-            onAuthStateRefresh = { authSignedIn = authClient.signedIn },
+            onAuthStateRefresh = { if (::accountSession.isInitialized) accountSession.refreshSignedInFlag() },
             versionName = BuildConfig.VERSION_NAME,
             versionCode = BuildConfig.VERSION_CODE,
             androidApiLevel = Build.VERSION.SDK_INT,
+        )
+        accountSession = AccountSessionController(
+            scope = scope,
+            authClient = authClient,
+            repository = repository,
+            subscriptionProvider = { subscription },
+            onSubscriptionChanged = { subscription = it },
+            isTunnelActive = { snapshot.phase.isTunnelActive() },
+            connectTunnel = { connectTunnel() },
+            stopTunnelForSignOut = {
+                cancelSpeedTestMeasurement()
+                startService(Intent(this, PlexusVpnService::class.java).setAction(PlexusVpnService.ActionStop))
+            },
+            provisionVkturnDevicePeer = { provisionVkturnDevicePeer(it) },
+            closeSettingsForReconnect = {
+                settingsVisible = false
+                settingsPage = SettingsPage.Home
+            },
+            closeSettings = { settingsVisible = false },
+            markUserDisconnected = { VpnReliabilityController.markUserDisconnected(applicationContext) },
+            clearFeedbackSignInError = { feedbackController.clearSignInRequiredError() },
+            clearSubscriptionError = { subscriptionError = null },
+            clearPostProvisionUiState = {
+                refreshError = null
+                dismissedRefreshError = null
+                subscriptionError = null
+                subscriptionEditorVisible = false
+            },
         )
         splitTunnelController = SplitTunnelController(
             scope = scope,
@@ -473,12 +499,12 @@ class MainActivity : ComponentActivity() {
             startInstaller = { intent -> startActivity(intent); true },
         )
         if (appUpdatesEnabled) appUpdateOrchestrator.initialize()
-        authSignedIn = authClient.signedIn
+        accountSession.seedSignedIn()
         reconcileSplitTunnelSync()
         if (authSignedIn && subscription == null) {
-            bootstrapProvisionedSubscription()
+            accountSession.bootstrapProvisionedSubscription()
         } else if (!authSignedIn) {
-            loadAuthProviders()
+            accountSession.loadAuthProviders()
         }
         snapshot = TunnelStateBus.lastSnapshot ?: ConnectionSnapshot()
         pausedUntilEpochMs = settingsStore.vpnPauseUntil()
@@ -1153,8 +1179,8 @@ class MainActivity : ComponentActivity() {
                         failed = registrationFailed,
                         passwordPolicyError = registrationPolicyError,
                         success = registrationSuccess,
-                        onRegister = ::performRegistration,
-                        onBackToSignIn = ::closeRegistration,
+                        onRegister = { name, handle, email, password -> accountSession.performRegistration(name, handle, email, password) },
+                        onBackToSignIn = { accountSession.closeRegistration() },
                     )
                 } else if (forcedSignIn || requestedSignIn) {
                     SignInScreen(
@@ -1164,19 +1190,16 @@ class MainActivity : ComponentActivity() {
                         error = authFailed,
                         sessionExpired = authSessionExpired,
                         provisioningError = provisionFailed,
-                        onPasswordSignIn = ::passwordSignIn,
-                        onGoogleToken = ::googleSignIn,
-                        onGoogleFailure = { authFailed = true },
-                        onRetryProvisioning = ::retryProvisioning,
+                        onPasswordSignIn = { email, password -> accountSession.passwordSignIn(email, password) },
+                        onGoogleToken = { accountSession.googleSignIn(it) },
+                        onGoogleFailure = { accountSession.markGoogleFailure() },
+                        onRetryProvisioning = { accountSession.retryProvisioning() },
                         onCreateAccount = {
-                            authFailed = false
-                            registrationRequested = true
+                            accountSession.openRegistration()
                         },
                         onClose = if (requestedSignIn && !forcedSignIn) {
                             {
-                                signInRequested = false
-                                authFailed = false
-                                authSessionExpired = false
+                                accountSession.closeSignIn()
                             }
                         } else {
                             null
@@ -1285,7 +1308,7 @@ class MainActivity : ComponentActivity() {
                         onAddFeedbackScreenshots = { if (feedbackController.canAddScreenshots) feedbackScreenshotPicker.launch("image/*") },
                         onRemoveFeedbackScreenshot = { feedbackController.removeScreenshot(it) },
                         onSendFeedback = { feedbackController.send() },
-                        onFeedbackSignIn = ::requestSignInForFeedback,
+                        onFeedbackSignIn = { accountSession.requestSignInForFeedback() },
                         subscriptionState = subscriptionSettingsState,
                         onSubscriptionEditorVisibilityChange = { visible ->
                             subscriptionEditorVisible = visible
@@ -1294,9 +1317,9 @@ class MainActivity : ComponentActivity() {
                         onImportSubscription = ::importSubscription,
                         onDeleteSubscription = ::deleteSubscription,
                         onCopySubscriptionUrl = ::copySubscriptionUrlToClipboard,
-                        onProvisionSubscription = ::provisionSubscriptionFromSettings,
+                        onProvisionSubscription = { accountSession.provisionSubscriptionFromSettings() },
                         onDeleteAccount = ::openAccountDeletion,
-                        onSignOut = ::signOutAndWipeLocalProfile,
+                        onSignOut = { accountSession.signOutAndWipeLocalProfile() },
                         page = settingsPage,
                         onPageChange = { page ->
                             if (page == SettingsPage.Home && settingsRootPage != SettingsPage.Home &&
@@ -1734,7 +1757,7 @@ class MainActivity : ComponentActivity() {
         maybeMaterializeCountryPreset()
         appUpdateOrchestrator.check()
         refreshSubscriptionIfDue()
-        ensureAuthBearer()
+        accountSession.ensureAuthBearer()
         refreshBatteryOptimizationState()
         // Returning from the system VPN settings is the enrollment round trip:
         // the reliability page is usually still open underneath and must not
@@ -1842,223 +1865,6 @@ class MainActivity : ComponentActivity() {
                     .sortedBy { it.label.lowercase(Locale.getDefault()) }
             }
             settingsState = settingsState.copy(splitTunnelApps = apps)
-        }
-    }
-
-    private fun loadAuthProviders() {
-        scope.launch {
-            val clientId = withContext(Dispatchers.IO) { authClient.googleClientId() }
-            authGoogleClientId = clientId
-        }
-    }
-
-    private fun passwordSignIn(email: String, password: String) {
-        authenticate { authClient.login(email, password) }
-    }
-
-    /** Registration submit: mint a fresh single-use ALTCHA proof for every attempt —
-     * a rejected payload can never be replayed — then create the account. The solve
-     * is a few hundred milliseconds of SHA-256 brute force on IO, invisible inside
-     * the network round trip. */
-    private fun performRegistration(name: String, handle: String, email: String, password: String) {
-        if (registrationBusy) return
-        registrationBusy = true
-        registrationFailed = false
-        registrationPolicyError = false
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                val challenge = authClient.altchaChallenge()
-                val proof = challenge?.let { AltchaSolver.solve(it) }
-                if (proof == null) {
-                    VpnAuthClient.RegisterResult.Failed
-                } else {
-                    authClient.register(email, password, name, handle, proof)
-                }
-            }
-            registrationBusy = false
-            when (result) {
-                is VpnAuthClient.RegisterResult.Success -> registrationSuccess = true
-                is VpnAuthClient.RegisterResult.PasswordPolicy -> registrationPolicyError = true
-                else -> registrationFailed = true
-            }
-        }
-    }
-
-    private fun closeRegistration() {
-        registrationRequested = false
-        registrationFailed = false
-        registrationPolicyError = false
-        registrationSuccess = false
-    }
-
-    private fun googleSignIn(idToken: String) {
-        authenticate { authClient.google(idToken) }
-    }
-
-    private fun requestSignInForFeedback() {
-        signInProvisionsProfile = false
-        authFailed = false
-        authSessionExpired = false
-        signInRequested = true
-        loadAuthProviders()
-    }
-
-    private fun ensureAuthBearer() {
-        if (!authSignedIn || bearerMigrationInProgress) return
-        bearerMigrationInProgress = true
-        scope.launch {
-            try {
-                withContext(Dispatchers.IO) { authClient.ensureBearer() }
-            } finally {
-                bearerMigrationInProgress = false
-            }
-        }
-    }
-
-    private fun authenticate(action: () -> Boolean) {
-        if (authBusy) return
-        authBusy = true
-        authFailed = false
-        authSessionExpired = false
-        scope.launch {
-            val success = withContext(Dispatchers.IO) { action() }
-            if (success) {
-                authSignedIn = true
-                signInRequested = false
-                authSessionExpired = false
-                if (signInProvisionsProfile || subscription == null) {
-                    bootstrapProvisionedSubscription()
-                } else {
-                    authBusy = false
-                    authFailed = false
-                }
-                signInProvisionsProfile = true
-                feedbackController.clearSignInRequiredError()
-            } else {
-                authBusy = false
-                authFailed = true
-            }
-        }
-    }
-
-    private data class ProvisionRun(
-        val result: SubscriptionOperationResult?,
-        val sessionExpired: Boolean = false,
-    )
-
-    // plexus-auth grants VPN_BASE synchronously, while core's cached
-    // permission projection may lag for a few seconds. Retry the
-    // bootstrap briefly before surfacing a false provisioning error.
-    private suspend fun provisionWithRetries(): ProvisionRun {
-        var last: SubscriptionOperationResult? = null
-        repeat(3) { attempt ->
-            when (val provision = authClient.provision()) {
-                is VpnAuthClient.ProvisionResult.Success ->
-                    last = repository.importSubscription(provision.subscriptionUrl)
-                VpnAuthClient.ProvisionResult.Unauthorized ->
-                    return ProvisionRun(null, sessionExpired = true)
-                VpnAuthClient.ProvisionResult.Failed ->
-                    last = null
-            }
-            if (last?.success == true) return ProvisionRun(last)
-            if (attempt < 2) delay(2_000)
-        }
-        return ProvisionRun(last)
-    }
-
-    private fun handleExpiredAuthSession() {
-        authSignedIn = false
-        authFailed = false
-        authSessionExpired = true
-        provisionFailed = false
-        provisionSettingsError = false
-        signInRequested = true
-        loadAuthProviders()
-    }
-
-    private fun bootstrapProvisionedSubscription() {
-        authBusy = true
-        scope.launch {
-            val run = withContext(Dispatchers.IO) { provisionWithRetries() }
-            authBusy = false
-            val result = run.result
-            when {
-                run.sessionExpired -> handleExpiredAuthSession()
-                result?.success == true -> {
-                    subscription = result.snapshot
-                    provisionVkturnDevicePeer(result.snapshot)
-                    authFailed = false
-                    authSessionExpired = false
-                    provisionFailed = false
-                    subscriptionError = null
-                }
-                else -> provisionFailed = true
-            }
-        }
-    }
-
-    /** Settings-triggered provisioning: the signed-in account's server-side
-     *  VPN profile replaces (or installs) the local subscription. A signed-out
-     *  user is routed through the sign-in screen first — a successful sign-in
-     *  bootstraps the same profile. */
-    private fun provisionSubscriptionFromSettings() {
-        if (!authSignedIn) {
-            signInProvisionsProfile = true
-            signInRequested = true
-            return
-        }
-        if (provisioningSubscription) return
-        provisioningSubscription = true
-        provisionSettingsError = false
-        subscriptionError = null
-        scope.launch {
-            val run = withContext(Dispatchers.IO) { provisionWithRetries() }
-            provisioningSubscription = false
-            val result = run.result
-            when {
-                run.sessionExpired -> handleExpiredAuthSession()
-                result?.success == true -> {
-                    val reconnectTunnel = snapshot.phase.isTunnelActive()
-                    subscription = result.snapshot
-                    provisionVkturnDevicePeer(result.snapshot)
-                    refreshError = null
-                    dismissedRefreshError = null
-                    subscriptionError = null
-                    provisionSettingsError = false
-                    subscriptionEditorVisible = false
-                    if (reconnectTunnel) {
-                        settingsVisible = false
-                        settingsPage = SettingsPage.Home
-                        connectTunnel()
-                    }
-                }
-                else -> provisionSettingsError = true
-            }
-        }
-    }
-
-    private fun retryProvisioning() {
-        if (!authSignedIn || subscription != null) return
-        provisionFailed = false
-        bootstrapProvisionedSubscription()
-    }
-
-    private fun signOutAndWipeLocalProfile() {
-        VpnReliabilityController.markUserDisconnected(applicationContext)
-        if (snapshot.phase.isTunnelActive()) {
-            cancelSpeedTestMeasurement()
-            startService(Intent(this, PlexusVpnService::class.java).setAction(PlexusVpnService.ActionStop))
-        }
-        scope.launch {
-            withContext(Dispatchers.IO) { authClient.logout() }
-            repository.removeSubscription()
-            subscription = null
-            authSignedIn = false
-            authFailed = false
-            authSessionExpired = false
-            provisionFailed = false
-            settingsVisible = false
-            loadAuthProviders()
         }
     }
 
