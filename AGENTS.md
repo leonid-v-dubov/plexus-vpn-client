@@ -570,7 +570,10 @@ do not erode those boundaries inside this repository.
   screen. Speed-test measurement tunnels are ephemeral and must never set that
   user intent. `PlexusVpnService` is sticky for stock-Android process restart,
   `TunnelStartRestorer` rebuilds the memory-only start handoff from the encrypted
-  subscription, and JobScheduler plus `BOOT_COMPLETED` are the cross-OEM fallback.
+  subscription, and every application process birth posts a deferred
+  `process-start` restore evaluation — deferred so a birth caused by the sticky
+  service start observes that service instead of duplicating it. JobScheduler
+  plus `BOOT_COMPLETED` remain the cross-OEM fallback.
   A chained `setExactAndAllowWhileIdle` deadman alarm
   (`VpnDeadmanAlarmReceiver`, ~15 min, armed only while durable intent needs a
   tunnel) is the deep-idle path: it survives process death and fires where
