@@ -126,7 +126,14 @@ class EndpointPingSupervisor(
                     } else {
                         pings - group.map { it.id }.toSet()
                     }
-                    if (rtt != null) {
+                    // The sample is only evidence for the network the
+                    // handshake actually ran on. Queued probes can outlive a
+                    // network switch mid-sweep (the cap makes queueing the
+                    // norm, not the exception), so re-check before writing:
+                    // a sample measured after the switch must never land in
+                    // the old network's journal — relay selection reads it
+                    // as per-network evidence.
+                    if (rtt != null && networkIdentityProvider.currentNetworkKey() == networkKey) {
                         healthRepository.recordPingSample(group.first().id, networkKey, rtt)
                     }
                 }
