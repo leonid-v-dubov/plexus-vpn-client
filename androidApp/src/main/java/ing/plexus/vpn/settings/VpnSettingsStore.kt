@@ -514,6 +514,18 @@ class VpnSettingsStore(context: Context) {
         preferences.edit().putLong(KeyAutomaticSubscriptionRefreshAttemptAt, epochMs).apply()
     }
 
+    /** Last foreground migration refresh started for additive lane CONNECT
+     *  telemetry. Unlike the ordinary six-hour gate, this cadence exists so an
+     *  app update can fetch the newly meaningful marker promptly while repeated
+     *  foreground re-entry cannot hammer the subscription endpoint before the
+     *  server/probe chain catches up. */
+    fun laneConnectTelemetryMigrationAttemptAt(): Long =
+        preferences.getLong(KeyLaneConnectTelemetryMigrationAttemptAt, 0L)
+
+    fun setLaneConnectTelemetryMigrationAttemptAt(epochMs: Long) {
+        preferences.edit().putLong(KeyLaneConnectTelemetryMigrationAttemptAt, epochMs).apply()
+    }
+
     fun providerBaselineMbps(networkKey: String, nowEpochMs: Long, maxAgeMs: Long): Double? {
         val measuredAt = preferences.getLong(providerBaselineAtKey(networkKey), 0L)
         if (measuredAt <= 0L || nowEpochMs - measuredAt > maxAgeMs) return null
@@ -685,6 +697,7 @@ class VpnSettingsStore(context: Context) {
         private const val KeyVpnSessionWasConnected = "vpn_session_was_connected"
         private const val KeyVpnPauseUntil = "vpn_pause_until"
         private const val KeyAutomaticSubscriptionRefreshAttemptAt = "automatic_subscription_refresh_attempt_at"
+        private const val KeyLaneConnectTelemetryMigrationAttemptAt = "lane_connect_telemetry_migration_attempt_at"
         private const val KeyVkturnOptIn = "vkturn_opt_in"
         private const val KeyVkturnConsentExpiresAt = "vkturn_consent_expires_at"
         private const val KeyVkturnConsentDeclinedAt = "vkturn_consent_declined_at"

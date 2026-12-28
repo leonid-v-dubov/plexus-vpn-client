@@ -304,6 +304,7 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore, VkturnDe
                     put("routePriority", endpoint.routePriority ?: JSONObject.NULL)
                     putNullable("entryCountry", endpoint.entryCountry)
                     put("laneLatencyMs", endpoint.laneLatencyMs ?: JSONObject.NULL)
+                    put("laneConnectMs", endpoint.laneConnectMs ?: JSONObject.NULL)
                     put("laneDown", endpoint.laneDown)
                 })
             }
@@ -342,6 +343,7 @@ class EncryptedSubscriptionStore(context: Context) : SubscriptionStore, VkturnDe
                 routePriority = item.optNullableInt("routePriority"),
                 entryCountry = item.optNullableString("entryCountry"),
                 laneLatencyMs = item.optNullableInt("laneLatencyMs"),
+                laneConnectMs = item.optNullableInt("laneConnectMs"),
                 laneDown = item.optBoolean("laneDown", false),
             )
         }

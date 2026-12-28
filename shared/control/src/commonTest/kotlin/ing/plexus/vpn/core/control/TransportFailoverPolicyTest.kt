@@ -290,20 +290,20 @@ class TransportFailoverPolicyTest {
     }
 
     @Test
-    fun automaticEuropeanExitComparesRelayLanesByJournalEndToEndLatency() {
+    fun automaticEuropeanExitComparesRelayLanesByServerConnectLatency() {
         val helsinki = endpoint("hel-direct", "Helsinki", TransportProtocol.VlessReality, EndpointRouteClass.Direct)
         val nbgDirect = endpoint("nbg-direct", "Nuremberg", TransportProtocol.VlessReality, EndpointRouteClass.Direct, health = EndpointHealth.Down)
-        val nbgRelay = endpoint("nbg-relay", "Nuremberg", TransportProtocol.VlessReality, EndpointRouteClass.MskRelay)
+        val nbgRelay = endpoint("nbg-relay", "Nuremberg", TransportProtocol.VlessReality, EndpointRouteClass.MskRelay,
+            laneConnectMs = 35)
 
         val resolved = TransportFailoverPolicy.fastestEuropeanExit(
             endpoints = listOf(helsinki, nbgDirect, nbgRelay),
             activeEndpointId = null,
             latencyByEndpointId = mapOf(helsinki.id to 60, nbgRelay.id to 15),
-            endToEndLatencyByEndpointId = mapOf(nbgRelay.id to 50),
         )
 
-        // The relay's 15ms entry ping is only the visible first leg, but the
-        // journal's 50ms end-to-end honestly beats Helsinki's direct 60ms.
+        // The relay's 15ms entry ping covers only the visible first leg, but
+        // the server-measured 35ms CONNECT leg makes the honest full path 50ms.
         assertEquals(nbgDirect.id, resolved?.id)
     }
 
@@ -361,11 +361,11 @@ class TransportFailoverPolicyTest {
         // relay→exit leg decides — without it both fall back to the same cold
         // start penalty and the comparison is a coin toss.
         val nearLane = endpoint("relay-near", "Finland", TransportProtocol.VlessReality,
-            EndpointRouteClass.MskRelay, laneLatencyMs = 60)
+            EndpointRouteClass.MskRelay, laneConnectMs = 60)
         val farLane = endpoint("relay-far", "Finland", TransportProtocol.VlessReality,
-            EndpointRouteClass.MskRelay, laneLatencyMs = 250)
+            EndpointRouteClass.MskRelay, laneConnectMs = 250)
         val germany = endpoint("germany-relay", "Germany", TransportProtocol.VlessReality,
-            EndpointRouteClass.MskRelay, laneLatencyMs = 70)
+            EndpointRouteClass.MskRelay, laneConnectMs = 70)
         val endpoints = listOf(nearLane, farLane, germany)
         val pings = mapOf("relay-near" to 20, "relay-far" to 20, "germany-relay" to 20)
 
@@ -384,9 +384,9 @@ class TransportFailoverPolicyTest {
     @Test
     fun laneDownVariantStepsAsideForTheHealthySibling() {
         val sickLane = endpoint("relay-sick", "Finland", TransportProtocol.VlessReality,
-            EndpointRouteClass.MskRelay, laneLatencyMs = 40, laneDown = true)
+            EndpointRouteClass.MskRelay, laneConnectMs = 40, laneDown = true)
         val healthyLane = endpoint("relay-healthy", "Finland", TransportProtocol.VlessReality,
-            EndpointRouteClass.MskRelay, laneLatencyMs = 120)
+            EndpointRouteClass.MskRelay, laneConnectMs = 120)
         val endpoints = listOf(sickLane, healthyLane)
         val pings = mapOf("relay-sick" to 15, "relay-healthy" to 15)
 
@@ -398,7 +398,7 @@ class TransportFailoverPolicyTest {
         assertEquals("Finland", best?.title)
         // the row metric must come from the healthy lane: 15+120=135, not the sick 15+40=55
         val germany = endpoint("germany-relay", "Germany", TransportProtocol.VlessReality,
-            EndpointRouteClass.MskRelay, laneLatencyMs = 100)
+            EndpointRouteClass.MskRelay, laneConnectMs = 100)
         val withChallenger = endpoints + germany
         val bestWithChallenger = TransportFailoverPolicy.fastestEuropeanExit(
             endpoints = withChallenger,
@@ -415,11 +415,11 @@ class TransportFailoverPolicyTest {
         // its measured latency is better, the degraded exit must not beat the
         // healthy German path.
         val sickA = endpoint("fin-sick-a", "Finland", TransportProtocol.VlessReality,
-            EndpointRouteClass.MskRelay, laneLatencyMs = 20, laneDown = true)
+            EndpointRouteClass.MskRelay, laneConnectMs = 20, laneDown = true)
         val sickB = endpoint("fin-sick-b", "Finland", TransportProtocol.VlessReality,
-            EndpointRouteClass.MskRelay, laneLatencyMs = 25, laneDown = true)
+            EndpointRouteClass.MskRelay, laneConnectMs = 25, laneDown = true)
         val healthy = endpoint("ger-healthy", "Germany", TransportProtocol.VlessReality,
-            EndpointRouteClass.MskRelay, laneLatencyMs = 200)
+            EndpointRouteClass.MskRelay, laneConnectMs = 200)
         val endpoints = listOf(sickA, sickB, healthy)
         val pings = mapOf("fin-sick-a" to 10, "fin-sick-b" to 10, "ger-healthy" to 10)
 
@@ -435,9 +435,9 @@ class TransportFailoverPolicyTest {
     @Test
     fun fullyLaneDownExitsStillServeWhenNothingHealthyRemains() {
         val sickFin = endpoint("fin-sick", "Finland", TransportProtocol.VlessReality,
-            EndpointRouteClass.MskRelay, laneLatencyMs = 20, laneDown = true)
+            EndpointRouteClass.MskRelay, laneConnectMs = 20, laneDown = true)
         val sickGer = endpoint("ger-sick", "Germany", TransportProtocol.VlessReality,
-            EndpointRouteClass.MskRelay, laneLatencyMs = 25, laneDown = true)
+            EndpointRouteClass.MskRelay, laneConnectMs = 25, laneDown = true)
         val endpoints = listOf(sickFin, sickGer)
 
         val best = TransportFailoverPolicy.fastestEuropeanExit(
@@ -454,9 +454,9 @@ class TransportFailoverPolicyTest {
         // lane wins the degraded-only fleet comparison, the dead exit does not
         // come back just because everything is degraded.
         val sickFin = endpoint("fin-sick", "Finland", TransportProtocol.VlessReality,
-            EndpointRouteClass.MskRelay, laneLatencyMs = 20, laneDown = true)
+            EndpointRouteClass.MskRelay, laneConnectMs = 20, laneDown = true)
         val deadGer = endpoint("ger-dead", "Germany", TransportProtocol.VlessReality,
-            EndpointRouteClass.MskRelay, health = EndpointHealth.Down, laneLatencyMs = 15,
+            EndpointRouteClass.MskRelay, health = EndpointHealth.Down, laneConnectMs = 15,
             laneDown = true)
         val endpoints = listOf(sickFin, deadGer)
 
@@ -468,6 +468,48 @@ class TransportFailoverPolicyTest {
         assertEquals("Finland", best?.title)
     }
 
+    @Test
+    fun logicalExitLatencyIsStableAcrossTheActiveRepresentative() {
+        val direct = endpoint("nbg-direct", "Nuremberg", TransportProtocol.VlessReality,
+            EndpointRouteClass.Direct, health = EndpointHealth.Down)
+        val relay = endpoint("nbg-relay", "Nuremberg", TransportProtocol.VlessReality,
+            EndpointRouteClass.MskRelay, laneConnectMs = 35)
+        val endpoints = listOf(direct, relay)
+        val pings = mapOf(direct.id to 5, relay.id to 15)
+
+        val disconnectedMetric = TransportFailoverPolicy.logicalExitLatencyMs(endpoints, direct, pings)
+        val connectedMetric = TransportFailoverPolicy.logicalExitLatencyMs(endpoints, relay, pings)
+
+        assertEquals(50, disconnectedMetric)
+        assertEquals(50, connectedMetric,
+            "the logical exit keeps its full-path metric when the relay becomes the active representative")
+    }
+
+    @Test
+    fun userFacingLogicalLatencyDoesNotRenderTheColdStartPriorAsEvidence() {
+        val relay = endpoint("hel-relay", "Helsinki", TransportProtocol.VlessReality,
+            EndpointRouteClass.MskRelay)
+        val pings = mapOf(relay.id to 20)
+
+        assertEquals(null, TransportFailoverPolicy.logicalExitLatencyMs(
+            listOf(relay), relay, pings, useColdStartPrior = false))
+        assertEquals(65, TransportFailoverPolicy.logicalExitLatencyMs(
+            listOf(relay), relay, pings),
+            "automatic selection still uses the conservative prior while telemetry is absent")
+    }
+
+    @Test
+    fun logicalExitLatencyIgnoresTheFullHttpsProbeDuration() {
+        val relay = endpoint("hel-relay", "Helsinki", TransportProtocol.VlessReality,
+            EndpointRouteClass.MskRelay, laneConnectMs = 30)
+        val inflatedLegacyProbe = relay.copy(laneLatencyMs = 220)
+        val pings = mapOf(relay.id to 20)
+
+        assertEquals(50, TransportFailoverPolicy.logicalExitLatencyMs(
+            listOf(inflatedLegacyProbe), inflatedLegacyProbe, pings),
+            "the multi-round-trip health probe must not inflate a user-facing ping")
+    }
+
     private fun endpoint(
         id: String,
         title: String,
@@ -476,7 +518,7 @@ class TransportFailoverPolicyTest {
         security: String = "",
         transport: String = "",
         health: EndpointHealth = EndpointHealth.Unknown,
-        laneLatencyMs: Int? = null,
+        laneConnectMs: Int? = null,
         laneDown: Boolean = false,
     ) = Endpoint(
         id = id,
@@ -489,7 +531,7 @@ class TransportFailoverPolicyTest {
         transport = transport,
         routeClass = routeClass,
         health = health,
-        laneLatencyMs = laneLatencyMs,
+        laneConnectMs = laneConnectMs,
         laneDown = laneDown,
     )
 }

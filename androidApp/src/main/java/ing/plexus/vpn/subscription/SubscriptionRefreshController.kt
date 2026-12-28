@@ -85,13 +85,23 @@ class SubscriptionRefreshController(
 
     fun refreshIfDue() {
         val installed = subscriptionProvider() ?: return
-        if (installed.endpoints.isNotEmpty() && !repository.refreshDue(installed)) return
+        // Versioned client upgrades otherwise wait for the deliberate 24h
+        // cache floor before they ever see additive lane CONNECT telemetry.
+        // The migration bypasses the ordinary six-hour gate once, then uses
+        // its own short retry gate until the refreshed cache itself proves the
+        // additive marker. That evidence-based completion cannot be consumed
+        // by a refresh racing the server/probe rollout.
+        val laneTelemetryMigrationDue = LaneTelemetryMigrationPolicy.refreshDue(installed.endpoints)
+        if (installed.endpoints.isNotEmpty() && !repository.refreshDue(installed) && !laneTelemetryMigrationDue) return
         if (refreshing) return
         val now = System.currentTimeMillis()
         val lastAttempt = settingsStore.automaticSubscriptionRefreshAttemptAt()
-        val sinceLastAttempt = now - lastAttempt
-        if (lastAttempt > 0L && sinceLastAttempt >= 0L && sinceLastAttempt < AutomaticSubscriptionRefreshRetryMs) return
+        val lastMigrationAttempt = settingsStore.laneConnectTelemetryMigrationAttemptAt()
+        if (automaticRefreshThrottled(lastAttempt, lastMigrationAttempt, now, laneTelemetryMigrationDue)) return
         settingsStore.setAutomaticSubscriptionRefreshAttemptAt(now)
+        if (laneTelemetryMigrationDue) {
+            settingsStore.setLaneConnectTelemetryMigrationAttemptAt(now)
+        }
         refresh()
     }
 
@@ -151,7 +161,7 @@ class SubscriptionRefreshController(
         }
     }
 
-    fun refresh(notifyUser: Boolean = false) {
+    fun refresh(notifyUser: Boolean = false, onSuccess: (() -> Unit)? = null) {
         if (refreshing) return
         refreshing = true
         scope.launch {
@@ -165,6 +175,7 @@ class SubscriptionRefreshController(
             if (result.success) {
                 provisionVkturnDevicePeer(refreshed)
                 reconcileSplitTunnelSync()
+                onSuccess?.invoke()
             }
             // Network-class noise is surfaced only when the user asked for
             // the refresh themselves — background attempts (the daily cadence)
@@ -201,8 +212,33 @@ class SubscriptionRefreshController(
             else -> false
         }
 
+        /** Ordinary automatic refreshes share a six-hour attempt gate. The lane
+         * telemetry migration is different: its first foreground attempt must
+         * not inherit a pre-upgrade ordinary attempt, otherwise the user-visible
+         * ping feature can still look broken for hours after installing the
+         * build that understands it. Repeat migration attempts use their own
+         * short gate because absence of the additive marker is visible only in
+         * the refreshed document itself. Clock skew fails open exactly like the
+         * pre-existing ordinary gate. */
+        fun automaticRefreshThrottled(
+            lastAutomaticAttemptAt: Long,
+            lastMigrationAttemptAt: Long,
+            now: Long,
+            laneTelemetryMigrationDue: Boolean,
+        ): Boolean {
+            if (laneTelemetryMigrationDue) {
+                val sinceMigration = now - lastMigrationAttemptAt
+                return lastMigrationAttemptAt > 0L && sinceMigration >= 0L &&
+                    sinceMigration < LaneTelemetryMigrationRetryMs
+            }
+            val sinceAutomatic = now - lastAutomaticAttemptAt
+            return lastAutomaticAttemptAt > 0L && sinceAutomatic >= 0L &&
+                sinceAutomatic < AutomaticSubscriptionRefreshRetryMs
+        }
+
         const val SubscriptionRefreshCheckIntervalMs = 60L * 60 * 1000
         const val AutomaticSubscriptionRefreshRetryMs = 6L * 60 * 60 * 1000
+        const val LaneTelemetryMigrationRetryMs = 15L * 60 * 1000
         const val TunnelFailureRefreshMinBackoffMs = 60_000L
         const val TunnelFailureRefreshPollSliceMs = 4_000L
         const val NightTunnelFailureRefreshMinBackoffMs = 300_000L
