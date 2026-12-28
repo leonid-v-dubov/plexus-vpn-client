@@ -514,15 +514,16 @@ class VpnSettingsStore(context: Context) {
         preferences.edit().putLong(KeyAutomaticSubscriptionRefreshAttemptAt, epochMs).apply()
     }
 
-    /** One-shot client-cache migration marker for the additive lane CONNECT
-     *  telemetry rollout. It is deliberately not a server-data claim: a
-     *  successful refresh completes the migration even when a transient probe
-     *  gap means that document carries no lane value. */
-    fun laneConnectTelemetryRefreshDone(): Boolean =
-        preferences.getBoolean(KeyLaneConnectTelemetryRefreshDone, false)
+    /** Last foreground migration refresh started for additive lane CONNECT
+     *  telemetry. Unlike the ordinary six-hour gate, this cadence exists so an
+     *  app update can fetch the newly meaningful marker promptly while repeated
+     *  foreground re-entry cannot hammer the subscription endpoint before the
+     *  server/probe chain catches up. */
+    fun laneConnectTelemetryMigrationAttemptAt(): Long =
+        preferences.getLong(KeyLaneConnectTelemetryMigrationAttemptAt, 0L)
 
-    fun setLaneConnectTelemetryRefreshDone() {
-        preferences.edit().putBoolean(KeyLaneConnectTelemetryRefreshDone, true).apply()
+    fun setLaneConnectTelemetryMigrationAttemptAt(epochMs: Long) {
+        preferences.edit().putLong(KeyLaneConnectTelemetryMigrationAttemptAt, epochMs).apply()
     }
 
     fun providerBaselineMbps(networkKey: String, nowEpochMs: Long, maxAgeMs: Long): Double? {
@@ -696,7 +697,7 @@ class VpnSettingsStore(context: Context) {
         private const val KeyVpnSessionWasConnected = "vpn_session_was_connected"
         private const val KeyVpnPauseUntil = "vpn_pause_until"
         private const val KeyAutomaticSubscriptionRefreshAttemptAt = "automatic_subscription_refresh_attempt_at"
-        private const val KeyLaneConnectTelemetryRefreshDone = "lane_connect_telemetry_refresh_done"
+        private const val KeyLaneConnectTelemetryMigrationAttemptAt = "lane_connect_telemetry_migration_attempt_at"
         private const val KeyVkturnOptIn = "vkturn_opt_in"
         private const val KeyVkturnConsentExpiresAt = "vkturn_consent_expires_at"
         private const val KeyVkturnConsentDeclinedAt = "vkturn_consent_declined_at"

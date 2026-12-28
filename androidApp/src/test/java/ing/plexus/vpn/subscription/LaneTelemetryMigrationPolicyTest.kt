@@ -9,17 +9,8 @@ import org.junit.Test
 
 class LaneTelemetryMigrationPolicyTest {
     @Test
-    fun `relay inventory without connect telemetry migrates once`() {
+    fun `relay inventory without connect telemetry migrates`() {
         assertTrue(LaneTelemetryMigrationPolicy.refreshDue(
-            migrationDone = false,
-            endpoints = listOf(endpoint(EndpointRouteClass.MskRelay)),
-        ))
-    }
-
-    @Test
-    fun `completed migration does not weaken the twenty four hour cache floor`() {
-        assertFalse(LaneTelemetryMigrationPolicy.refreshDue(
-            migrationDone = true,
             endpoints = listOf(endpoint(EndpointRouteClass.MskRelay)),
         ))
     }
@@ -27,15 +18,23 @@ class LaneTelemetryMigrationPolicyTest {
     @Test
     fun `any connect marker proves the cached document is post migration`() {
         assertFalse(LaneTelemetryMigrationPolicy.refreshDue(
-            migrationDone = false,
             endpoints = listOf(endpoint(EndpointRouteClass.MskRelay, laneConnectMs = 31)),
+        ))
+    }
+
+    @Test
+    fun `mixed relay inventory is complete once any lane marker is present`() {
+        assertFalse(LaneTelemetryMigrationPolicy.refreshDue(
+            endpoints = listOf(
+                endpoint(EndpointRouteClass.MskRelay),
+                endpoint(EndpointRouteClass.MskRelay, laneConnectMs = 44),
+            ),
         ))
     }
 
     @Test
     fun `relay free inventory does not spend a migration refresh`() {
         assertFalse(LaneTelemetryMigrationPolicy.refreshDue(
-            migrationDone = false,
             endpoints = listOf(endpoint(EndpointRouteClass.Direct)),
         ))
     }
