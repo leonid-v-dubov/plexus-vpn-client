@@ -256,6 +256,7 @@ class AccountSessionController(
         if (provisioningSubscription) return
         provisioningSubscription = true
         provisionSettingsError = false
+        clearSubscriptionError()
         scope.launch {
             val run = withContext(Dispatchers.IO) { provisionWithRetries() }
             provisioningSubscription = false
