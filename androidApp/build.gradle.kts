@@ -36,7 +36,7 @@ android {
         minSdk = 29
         targetSdk = 36
         versionCode = 49
-        versionName = "0.4.0"
+        versionName = "0.3.45"
     }
 
     flavorDimensions += "distribution"
