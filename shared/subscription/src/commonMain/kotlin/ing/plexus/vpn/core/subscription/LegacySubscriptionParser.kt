@@ -376,6 +376,7 @@ object LegacySubscriptionParser {
             routePriority = query["plexus-prio"]?.trim()?.toIntOrNull(),
             entryCountry = parseEntryCountry(query["plexus-geo"]),
             laneLatencyMs = query["plexus-lane-ms"]?.trim()?.toIntOrNull(),
+            laneConnectMs = query["plexus-lane-connect-ms"]?.trim()?.toIntOrNull(),
             laneDown = query["plexus-lane-down"]?.trim() == "1",
         )
     }

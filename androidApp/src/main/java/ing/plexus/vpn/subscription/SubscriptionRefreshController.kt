@@ -85,14 +85,28 @@ class SubscriptionRefreshController(
 
     fun refreshIfDue() {
         val installed = subscriptionProvider() ?: return
-        if (installed.endpoints.isNotEmpty() && !repository.refreshDue(installed)) return
+        // Versioned client upgrades otherwise wait for the deliberate 24h
+        // cache floor before they ever see additive lane CONNECT telemetry.
+        // The migration is one-shot and remains inside the ordinary six-hour
+        // automatic-attempt throttle.
+        val laneTelemetryMigrationDue = LaneTelemetryMigrationPolicy.refreshDue(
+            migrationDone = settingsStore.laneConnectTelemetryRefreshDone(),
+            endpoints = installed.endpoints,
+        )
+        if (installed.endpoints.isNotEmpty() && !repository.refreshDue(installed) && !laneTelemetryMigrationDue) return
         if (refreshing) return
         val now = System.currentTimeMillis()
         val lastAttempt = settingsStore.automaticSubscriptionRefreshAttemptAt()
         val sinceLastAttempt = now - lastAttempt
         if (lastAttempt > 0L && sinceLastAttempt >= 0L && sinceLastAttempt < AutomaticSubscriptionRefreshRetryMs) return
         settingsStore.setAutomaticSubscriptionRefreshAttemptAt(now)
-        refresh()
+        refresh(
+            onSuccess = if (laneTelemetryMigrationDue) {
+                { settingsStore.setLaneConnectTelemetryRefreshDone() }
+            } else {
+                null
+            },
+        )
     }
 
     fun refreshAfterTunnelFailure() {
@@ -151,7 +165,7 @@ class SubscriptionRefreshController(
         }
     }
 
-    fun refresh(notifyUser: Boolean = false) {
+    fun refresh(notifyUser: Boolean = false, onSuccess: (() -> Unit)? = null) {
         if (refreshing) return
         refreshing = true
         scope.launch {
@@ -165,6 +179,7 @@ class SubscriptionRefreshController(
             if (result.success) {
                 provisionVkturnDevicePeer(refreshed)
                 reconcileSplitTunnelSync()
+                onSuccess?.invoke()
             }
             // Network-class noise is surfaced only when the user asked for
             // the refresh themselves — background attempts (the daily cadence)

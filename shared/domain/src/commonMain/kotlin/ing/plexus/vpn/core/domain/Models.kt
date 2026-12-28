@@ -55,16 +55,22 @@ data class Endpoint(
      *  heuristics; null for pre-marker subscriptions and non-relay routes.
      *  Local ordering input only — never transmitted anywhere. */
     val entryCountry: String? = null,
-    /** Server path-quality probe of the relay→exit lane (`plexus-lane-ms`):
-     * the relay times a full HTTPS request through the exact uplink user
-     * traffic rides — several round trips plus target processing, not a
-     * network RTT. Summed with the locally measured entry handshake time it
-     * is a monotone path-quality estimate: honest for ordering exits and for
-     * the user-facing comparison, but it is not a measured RTT and is never
-     * presented as one. Null for direct routes, pre-probe subscriptions and
-     * relays without lane telemetry. Local display/selection input only —
-     * never transmitted. */
+    /** Server full-request probe duration of the relay→exit lane
+     * (`plexus-lane-ms`). This is lane health/quality evidence, not network
+     * RTT: the HTTPS probe costs several round trips plus target processing.
+     * It must not be added to entry RTT for a user-facing ping. Null for
+     * direct routes, pre-probe subscriptions and relays without lane telemetry.
+     * Local selection input only — never transmitted. */
     val laneLatencyMs: Int? = null,
+    /** Server-measured CONNECT round trip of the relay→exit lane
+     * (`plexus-lane-connect-ms`). Unlike the full HTTPS probe duration this is
+     * the lane timing that may be summed with the locally measured entry
+     * handshake RTT for a user-facing full-path estimate. It still includes
+     * the fixed exit→probe-target connect, so it is an estimate rather than a
+     * bare propagation RTT, but it is homogeneous across exits and therefore
+     * honest for comparison. Null when the producer predates connect timing or
+     * the lane probe failed. */
+    val laneConnectMs: Int? = null,
     /** Server-published hysteresis verdict that this route's lane is degraded
      * (`plexus-lane-down=1`). The damped server evidence already arrives as a
      * lowered routePriority; this marker lets the client treat the path as a

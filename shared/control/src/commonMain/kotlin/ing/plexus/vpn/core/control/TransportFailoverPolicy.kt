@@ -97,8 +97,9 @@ object TransportFailoverPolicy {
      *  the typical Moscow→EU leg of the fleet; erring high is deliberate —
      *  overestimating a cold relay merely preserves the direct preference the
      *  fleet already had, while underestimating would flip users onto paths
-     *  that have never proven themselves. Once a lane has been connected its
-     *  journal end-to-end evidence replaces this prior entirely. */
+     *  that have never proven themselves. The prior is automatic-selection
+     *  input only; user-facing latency stays unknown while the server has not
+     *  published a measured CONNECT leg. */
     const val RelayColdStartPenaltyMs = 45
 
     /** Default switching margin for the automatic row: the incumbent exit
@@ -108,25 +109,65 @@ object TransportFailoverPolicy {
      *  connect-time resolutions to different exits. */
     const val FastestHysteresisMarginMs = 15
 
-    /** Resolves the automatic EU row to the fastest honestly-measured
-     * non-Russian logical exit. The row metric is the best latency estimate
-     * across the exit's variant family, where each lane contributes by what
-     * its measurement can honestly say: a direct entry terminates on the exit
-     * itself, so its handshake RTT is end-to-end propagation — but only while
-     * the health journal does not consider the lane down, because a DPI-killed
-     * lane still completes TCP handshakes with excellent RTT (the kill lands
-     * after the handshake) and would otherwise win every comparison while
-     * being useless. A relay lane's handshake RTT covers only the visible
-     * first leg, so it counts at the journal's windowed end-to-end evidence
-     * once the lane has carried a tunnel, or at entry RTT plus
-     * [RelayColdStartPenaltyMs] before that. Rows whose family offers no
-     * honest evidence at all stay out of the comparison rather than winning
-     * it by absence. */
+    /** Homogeneous full-path latency estimate of one primary transport.
+     * Direct entries terminate on the exit itself, so their protected entry
+     * handshake is already the network-leg RTT. A relay entry handshake only
+     * reaches Moscow, so it is summed with the server-measured CONNECT round
+     * trip of the relay→exit lane. When that additive server field is absent
+     * the conservative fleet prior applies; through-tunnel verification latency
+     * is deliberately NOT mixed in here, because only the incumbent owns fresh
+     * evidence of that kind and comparing heterogeneous evidence makes the
+     * automatic row stick to whichever exit is already connected. */
+    fun estimatedFullPathLatencyMs(
+        endpoint: Endpoint,
+        latencyByEndpointId: Map<String, Int>,
+        useColdStartPrior: Boolean = true,
+    ): Int? {
+        val entry = latencyByEndpointId[endpoint.id] ?: endpoint.latencyMs ?: return null
+        return when (endpoint.routeClass) {
+            EndpointRouteClass.MskRelay -> {
+                val laneLeg = endpoint.laneConnectMs
+                    ?: if (useColdStartPrior) RelayColdStartPenaltyMs else return null
+                entry + laneLeg
+            }
+            else -> entry
+        }
+    }
+
+    /** Best homogeneous full-path estimate a logical exit can currently offer.
+     * The logical row is stable whether the user is disconnected, connected
+     * through the direct entry or connected through a relay: active technical
+     * representatives never replace the exit's own path metric. Locally down
+     * variants step aside because a DPI-killed lane can still complete a fast
+     * TCP handshake; lane-down variants step aside unless every primary lane
+     * of the exit carries that server verdict. */
+    fun logicalExitLatencyMs(
+        endpoints: List<Endpoint>,
+        row: Endpoint,
+        latencyByEndpointId: Map<String, Int>,
+        useColdStartPrior: Boolean = true,
+    ): Int? {
+        val variants = endpoints
+            .filter { sameExit(it, row) }
+            .filter { isPrimaryTransport(it) }
+            .filter { it.health != EndpointHealth.Down }
+        val laneHealthy = variants.filterNot { it.laneDown }
+        return (laneHealthy.ifEmpty { variants })
+            .mapNotNull { estimatedFullPathLatencyMs(it, latencyByEndpointId, useColdStartPrior) }
+            .minOrNull()
+    }
+
+    /** Resolves the automatic EU row to the fastest honestly-estimated
+     * non-Russian logical exit. Every row is compared by the same homogeneous
+     * metric the row itself displays: direct entries count their protected
+     * handshake RTT, relay-carried exits count entry RTT plus the server's
+     * lane CONNECT timing (or the conservative cold-start prior when that
+     * additive telemetry is absent). Rows whose family offers no evidence at
+     * all stay out of the comparison rather than winning it by absence. */
     fun fastestEuropeanExit(
         endpoints: List<Endpoint>,
         activeEndpointId: String?,
         latencyByEndpointId: Map<String, Int>,
-        endToEndLatencyByEndpointId: Map<String, Int> = emptyMap(),
         hysteresisMarginMs: Int = FastestHysteresisMarginMs,
     ): Endpoint? {
         val europeanRows = visibleEndpoints(endpoints, activeEndpointId)
@@ -171,42 +212,11 @@ object TransportFailoverPolicy {
             .ifEmpty { liveRows }
             .ifEmpty { europeanRows }
 
-        fun metricFor(row: Endpoint): Int? {
-            val variants = europeanEndpoints
-                .filter { exitKey(it) == exitKey(row) }
-                .filter { isPrimaryTransport(it) }
-                .filter { it.health != EndpointHealth.Down }
-            // Within a surviving exit the lane-down variants still step aside
-            // for their healthier siblings — a partially degraded exit is
-            // represented by the lane a connect would actually prefer.
-            val laneHealthy = variants.filterNot { it.laneDown }
-            val candidates = (laneHealthy.ifEmpty { variants })
-                .mapNotNull { variant ->
-                    when (variant.routeClass) {
-                        EndpointRouteClass.MskRelay -> {
-                            val endToEnd = endToEndLatencyByEndpointId[variant.id]
-                            val entry = latencyByEndpointId[variant.id] ?: variant.latencyMs
-                            val laneLeg = variant.laneLatencyMs
-                            when {
-                                endToEnd != null -> endToEnd
-                                entry != null && laneLeg != null ->
-                                    // server path-quality probe of the lane
-                                    // (full HTTPS round trip, not a network
-                                    // RTT) plus the local entry handshake:
-                                    // a monotone ordering estimate for a lane
-                                    // that never carried a tunnel yet — locally
-                                    // measured end-to-end tunnel evidence above
-                                    // always outranks it when it exists
-                                    entry + laneLeg
-                                entry != null -> entry + RelayColdStartPenaltyMs
-                                else -> null
-                            }
-                        }
-                        else -> latencyByEndpointId[variant.id] ?: variant.latencyMs
-                    }
-                }
-            return candidates.minOrNull()
-        }
+        fun metricFor(row: Endpoint): Int? = logicalExitLatencyMs(
+            endpoints = europeanEndpoints,
+            row = row,
+            latencyByEndpointId = latencyByEndpointId,
+        )
 
         val best = rows
             .mapNotNull { row -> metricFor(row)?.let { row to it } }

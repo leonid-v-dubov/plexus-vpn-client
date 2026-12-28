@@ -61,7 +61,6 @@ import ing.plexus.vpn.auth.VpnAuthClient
 import ing.plexus.vpn.core.api.SubscriptionApi
 import ing.plexus.vpn.core.control.ConnectFailureClass
 import ing.plexus.vpn.core.control.ConnectionPhase
-import ing.plexus.vpn.core.control.EndToEndLatencyPolicy
 import ing.plexus.vpn.core.control.ConnectionSnapshot
 import ing.plexus.vpn.core.control.ConnectionStateMachine
 import ing.plexus.vpn.core.control.EndpointHealthRecord
@@ -657,6 +656,9 @@ class MainActivity : ComponentActivity() {
                     activeEndpointId = activeSnapshotEndpointId,
                 )
             }.orEmpty()
+            val healthMergedSubscriptionEndpoints = currentSubscription
+                ?.let { healthMergedEndpoints(it.endpoints) }
+                .orEmpty()
             fun localizeEndpointTitle(endpoint: Endpoint): Endpoint = when (endpoint.title.lowercase()) {
                 "finland" -> endpoint.copy(title = countryFinland)
                 "germany" -> endpoint.copy(title = countryGermany)
@@ -670,21 +672,25 @@ class MainActivity : ComponentActivity() {
             val displayEndpoints = visibleEndpoints.map { endpoint ->
                 val localized = localizeEndpointTitle(endpoint)
                 val health = healthByEndpoint[endpoint.id]
-                val entryPing = endpointPings[endpoint.id]
-                val laneLeg = endpoint.laneLatencyMs
                 localized.copy(
                     health = health?.displayHealth(10) ?: localized.health,
-                    // Relay rows carry the server path-quality probe of the
-                    // relay→exit lane in laneLatencyMs — a full HTTPS round trip
-                    // through the uplink, not a network RTT. The entry handshake
-                    // ping alone is the RTT to the Moscow relay, so their sum is
-                    // the honest path-quality figure for comparing exits; it is
-                    // an estimate for ordering, not a measured RTT. Direct
-                    // routes keep the plain ping.
-                    latencyMs = when {
-                        entryPing != null && laneLeg != null -> entryPing + laneLeg
-                        else -> entryPing
-                    },
+                    // The row is a logical exit, not whichever technical entry
+                    // is active right now. Its latency therefore comes from the
+                    // same homogeneous full-path family metric the automatic
+                    // row uses: direct entries count their own handshake RTT,
+                    // relay-carried exits count entry RTT plus the server's
+                    // lane CONNECT timing. This keeps the value stable across
+                    // connect/disconnect representative flips instead of
+                    // collapsing to the Moscow entry RTT while connected.
+                    latencyMs = TransportFailoverPolicy.logicalExitLatencyMs(
+                        endpoints = healthMergedSubscriptionEndpoints,
+                        row = endpoint,
+                        latencyByEndpointId = endpointPings,
+                        // The cold-start prior is only a selection guardrail.
+                        // It is not a measurement, so rows without server
+                        // CONNECT evidence honestly render an unknown latency.
+                        useColdStartPrior = false,
+                    ),
                 )
             }
             val activeVisibleEndpointId = activeSnapshotEndpointId
@@ -693,10 +699,9 @@ class MainActivity : ComponentActivity() {
                 TransportFailoverPolicy.AutomaticFastestEuEndpointId
             val automaticFastestEuTarget = currentSubscription?.let {
                 TransportFailoverPolicy.fastestEuropeanExit(
-                    endpoints = healthMergedEndpoints(it.endpoints),
+                    endpoints = healthMergedSubscriptionEndpoints,
                     activeEndpointId = activeSnapshotEndpointId,
                     latencyByEndpointId = endpointPings,
-                endToEndLatencyByEndpointId = endToEndLatencies(),
                 )
             }
             val uiSelectedEndpointId = activeVisibleEndpointId
@@ -1989,22 +1994,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Journal end-to-end latencies for the current network, keyed by the
-     *  endpoint that actually carried each tunnel. Relay lanes have no other
-     *  honest latency evidence — their handshake ping covers only the visible
-     *  first leg — so the automatic exit selection compares them by this
-     *  windowed minimum of through-tunnel verification measurements. */
-    private fun endToEndLatencies(): Map<String, Int> {
-        val networkKey = networkIdentityProvider.currentNetworkKey()
-        val nowSec = System.currentTimeMillis() / 1000L
-        return healthRecords
-            .filter { it.networkKey == networkKey }
-            .mapNotNull { record ->
-                EndToEndLatencyPolicy.windowedMinMs(record, nowSec)
-                    ?.let { record.endpointId to it.toInt() }
-            }
-            .toMap()
-    }
 
     private fun selectedEndpoint(): Endpoint? {
         val current = subscription ?: return null
@@ -2013,7 +2002,6 @@ class MainActivity : ComponentActivity() {
                 endpoints = healthMergedEndpoints(current.endpoints),
                 activeEndpointId = snapshot.endpointId.takeIf { snapshot.phase.isTunnelActive() },
                 latencyByEndpointId = endpointPings,
-                endToEndLatencyByEndpointId = endToEndLatencies(),
             )?.let { return it }
         }
         val plan = TransportFailoverPolicy.plan(
@@ -2037,7 +2025,6 @@ class MainActivity : ComponentActivity() {
                 endpoints = healthMergedEndpoints(current.endpoints),
                 activeEndpointId = snapshot.endpointId.takeIf { snapshot.phase.isTunnelActive() },
                 latencyByEndpointId = endpointPings,
-                endToEndLatencyByEndpointId = endToEndLatencies(),
             )?.id
         } else {
             endpointId

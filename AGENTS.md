@@ -30,7 +30,10 @@ do not erode those boundaries inside this repository.
   changes invalidate cached endpoint ports. Ordinary automatic refreshes are
   checked while the app is open and on foreground resume: successful snapshots
   pace the next check to at least 24h (a longer server-supplied interval wins),
-  while failed automatic attempts wait 6h before retrying.
+  while failed automatic attempts wait 6h before retrying. Additive
+  subscription-schema rollouts may permit a bounded one-shot migration refresh
+  inside the same 6h attempt throttle; they must never become a recurring
+  exception to the 24h floor.
 - Subscription URLs, endpoint UUIDs and cached transport parameters are credential
   material. Only `EncryptedSubscriptionStore` may persist subscription snapshots;
   it uses a non-exportable Android Keystore AES-GCM key with randomized encryption.
@@ -666,16 +669,26 @@ do not erode those boundaries inside this repository.
   close the active HTTP stream; updating UI state alone does not interrupt a
   blocking read. Measurements also need stall/overall bounds rather than
   indefinite progress.
-- Displayed endpoint ping is the direct TCP-connect RTT to the endpoint entry
+- Displayed endpoint latency is the logical exit's homogeneous full-path
+  connect estimate, not whichever technical entry currently represents the row.
+  Direct entries use the direct TCP-connect RTT to the endpoint entry
   (`EndpointPingProber`): a blocking connect costs exactly one kernel handshake,
   and the minimum across three samples discards first-hit DNS cost and transient
-  queueing. Probe sockets are protected outside the tunnel through the service's
+  queueing. Relay-carried exits add the server-measured relay-to-exit CONNECT leg
+  (`plexus-lane-connect-ms`) to that entry RTT, so the row stays stable across
+  connect/disconnect representative flips instead of collapsing to the Moscow
+  first leg. Probe sockets are protected outside the tunnel through the service's
   `socketProtector` hook so an active VPN cannot bend the measurement back into
   its own tunnel loop. Refreshes pause while the tunnel reconnects or a
   speedtest is running, because those samples would measure load queueing
   rather than the idle latency users compare rows by. Never substitute health
-  probe durations here: those include TLS handshakes and body transfer, which
-  track throughput rather than RTT.
+  probe durations here: `plexus-lane-ms` is a full HTTPS probe duration with
+  TLS handshakes and body transfer, not an RTT. The cold-start relay prior is
+  automatic-selection guardrail input only; rows without measured CONNECT
+  telemetry render unknown rather than presenting that prior as evidence.
+  Automatic exit comparison uses the same homogeneous direct/relay leg family
+  for every row and deliberately does not mix in through-tunnel verification
+  latency, because only the incumbent owns fresh evidence of that kind.
 
 ## Direct-update channel
 

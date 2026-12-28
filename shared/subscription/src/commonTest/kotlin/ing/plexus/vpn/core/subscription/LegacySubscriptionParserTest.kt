@@ -265,10 +265,11 @@ class LegacySubscriptionParserTest {
     fun laneQualityMarkersAreParsedFromTheShareLink() {
         val base = realityLink.substringBefore('?') + "?" + realityLink.substringAfter('?').substringBefore('#')
         val success = assertIs<SubscriptionParseResult.Success>(
-            LegacySubscriptionParser.parseEndpoints(base + "&plexus-lane-ms=61&plexus-lane-down=1#Plexus%20Finland"),
+            LegacySubscriptionParser.parseEndpoints(base + "&plexus-lane-ms=187&plexus-lane-connect-ms=61&plexus-lane-down=1#Plexus%20Finland"),
         )
         val endpoint = success.endpoints.single()
-        assertEquals(61, endpoint.laneLatencyMs)
+        assertEquals(187, endpoint.laneLatencyMs)
+        assertEquals(61, endpoint.laneConnectMs)
         assertEquals(true, endpoint.laneDown)
     }
 
@@ -279,6 +280,7 @@ class LegacySubscriptionParserTest {
         )
         val endpoint = success.endpoints.single()
         assertEquals(null, endpoint.laneLatencyMs)
+        assertEquals(null, endpoint.laneConnectMs)
         assertEquals(false, endpoint.laneDown)
     }
 
