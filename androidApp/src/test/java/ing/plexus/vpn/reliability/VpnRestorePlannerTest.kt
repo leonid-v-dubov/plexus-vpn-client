@@ -50,6 +50,25 @@ class VpnRestorePlannerTest {
     }
 
     @Test
+    fun `process birth with durable connected intent restores immediately`() {
+        // Regression coverage for the Motorola idle-kill chain: the platform
+        // recreated the process within seconds, but the tunnel waited minutes
+        // because only jobs/alarms evaluated durable intent. Process birth is
+        // therefore a restore trigger in its own right.
+        val decision = VpnRestorePlanner.decision(
+            nowEpochMs = 10_000L,
+            desiredConnected = true,
+            pauseUntilEpochMs = 0L,
+            tunnelActive = false,
+            nextRestoreAtEpochMs = 0L,
+            sessionWasConnected = true,
+            hasStartConfig = true,
+        )
+
+        assertEquals(VpnRestorePlanner.Decision.Start, decision)
+    }
+
+    @Test
     fun `active tunnel is not started a second time`() {
         val decision = VpnRestorePlanner.decision(
             nowEpochMs = 10_000L,
