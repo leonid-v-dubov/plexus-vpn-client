@@ -77,7 +77,27 @@ object VkturnRuntime {
             SubscriptionTransportResult.Failure(SubscriptionTransportFailureKind.Network)
         }
         val transport = AndroidSubscriptionTransport { url -> network.openConnection(url) }
-        return VkturnMintTransport(transport::POST)
+        // The mint endpoint lives on the same mirror host the ISP client-hello
+        // filter kills, so the fallback mirrors DualPathSubscriptionTransport:
+        // a fragmented-flight retry bound to the same physical network. It only
+        // runs after the conventional POST fails with a network/TLS error —
+        // a definitive HTTP answer is the server's truth on the first attempt.
+        val evading = ing.plexus.vpn.api.DpiEvadingSubscriptionTransport { socket ->
+            network.bindSocket(socket)
+        }
+        return VkturnMintTransport { url, jsonBody ->
+            when (val first = transport.POST(url, jsonBody)) {
+                is SubscriptionTransportResult.Success -> first
+                is SubscriptionTransportResult.Failure ->
+                    if (first.kind == SubscriptionTransportFailureKind.Network ||
+                        first.kind == SubscriptionTransportFailureKind.Tls
+                    ) {
+                        evading.POST(url, jsonBody)
+                    } else {
+                        first
+                    }
+            }
+        }
     }
 
     fun devicePeerManager(
