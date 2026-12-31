@@ -1,5 +1,29 @@
 # WORKLOG
 
+## 2026-12-31 — bulk-transfer tunnel verification (#261, #262; shipped in 0.3.47/vc51)
+
+- Tunnel verification no longer accepts connect/TLS/headers as proof of a
+  usable stream. The probe fetches large static Cloudflare/Google objects and
+  requires at least 32 KiB of response payload inside an overall deadline
+  before marking success. `latencyMs` intentionally remains first-response
+  timing rather than becoming bulk-download duration.
+- This closes the false-connected blackhole shape observed in the field:
+  tiny/`generate_204` responses could pass while sustained streams froze
+  around ~12 KiB. Regression coverage includes exact-32-KiB success and a
+  12-KiB stall failure.
+- Published as release 0.3.47 (versionCode 51) on 2026-12-31: release run
+  53030653760 succeeded on `a6a727a`, reproduced engine hash matched
+  committed provenance and vkturn was present; unsigned artifact hashes were
+  verified before signing; APKs were signed offline with the upload key;
+  signed host artifacts were verified 4/4; the production manifest signature
+  is valid with update-key kid `200d5db5c4c2658d`; a byte-exact ranged arm64
+  download was verified through the production Cloudflare website path.
+- Distribution caveat observed during publication: small manifest/HEAD
+  responses through `ru.api` succeeded, but client-like four-range bulk
+  retries from RU paths hit the same freeze/timeout class that motivated this
+  release. That is an active network-path condition, not an artifact-hash
+  mismatch; `api`, `ru.api` and the website host all serve the vc51 manifest.
+
 ## 2026-12-28 — logical exits scored by full-path latency; manual fastest tap resolves strictly (#253, #257; shipped in 0.3.46/vc50)
 
 - Server-measured relay→exit connect RTT (`plexus-lane-connect-ms`) is added
