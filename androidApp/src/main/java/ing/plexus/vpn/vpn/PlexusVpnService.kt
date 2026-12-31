@@ -1484,9 +1484,9 @@ class PlexusVpnService : VpnService() {
                                         ) {
                                             internetBaselineProber.probeDetailed(
                                                 QualityReferenceProbeTimeoutMs,
-                                                // The dominant healthy tunnel probe is Cloudflare's trace endpoint;
-                                                // comparing against the same global reference avoids mistaking a
-                                                // target-specific slowdown for route degradation.
+                                                // The dominant healthy tunnel probe is Cloudflare's static asset;
+                                                // comparing against the same global reference host avoids mistaking
+                                                // a target-specific slowdown for route degradation.
                                                 preferredGlobalTarget = InternetBaselineProber.CloudflareGlobalTarget,
                                             ) { socket ->
                                                 protect(socket)
