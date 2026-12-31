@@ -149,7 +149,11 @@ do not erode those boundaries inside this repository.
 ## Tunnel verification
 
 - Monitor verification must cover both independent user-facing planes: the
-  existing HTTPS/TCP probe and the cache-busting in-tunnel DNS canary. Passive
+  existing HTTPS/TCP probe and the cache-busting in-tunnel DNS canary. HTTPS
+  success requires at least 32 KiB of response payload (consumed and discarded,
+  never logged); status-only or zero-byte probes are blind to behavioral
+  blackholes that pass the first few kilobytes and then freeze user traffic.
+  Passive
   proxy-downlink evidence may suppress the ordinary HTTPS liveness probe (apart
   from the connected-session quality samples), but it never suppresses the DNS
   canary because long-lived traffic does not prove that new names still

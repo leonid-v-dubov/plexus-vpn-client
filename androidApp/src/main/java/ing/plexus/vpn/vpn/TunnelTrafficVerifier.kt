@@ -1,6 +1,7 @@
 package ing.plexus.vpn.vpn
 
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -15,6 +16,7 @@ class TunnelTrafficVerifier(
         InTunnelDnsCanary().probe(server, timeoutMs)
     },
     private val probeUrls: List<String> = ProbeUrls,
+    private val requiredPayloadBytes: Int = RequiredPayloadBytes,
 ) {
     enum class FailureLayer {
         Dns,
@@ -140,24 +142,65 @@ class TunnelTrafficVerifier(
             connection.readTimeout = minOf(4_000L, timeoutMs).toInt().coerceAtLeast(1)
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("User-Agent", "plexus-vpn-android/0.1")
+            connection.setRequestProperty("Accept-Encoding", "identity")
+            connection.setRequestProperty("Connection", "close")
             try {
+                val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+                connection.connect()
+                val responseReadTimeoutMs = remainingTimeoutMs(deadline)
+                if (responseReadTimeoutMs <= 0) throw SocketTimeoutException("probe deadline")
+                connection.readTimeout = responseReadTimeoutMs
                 val status = connection.responseCode
                 val latency = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
-                Result(status in 200..399, latency, status)
+                Result(status in 200..399 && payloadReached(connection, deadline), latency, status)
             } finally {
                 connection.disconnect()
             }
         }.getOrElse { Result(false) }
     }
 
+    /** A status-only probe is blind to middleboxes that pass the first few
+     * handshake-sized kilobytes and then freeze the flow. Counting payload
+     * bytes — without retaining or logging their contents — turns that exact
+     * behavioral blackhole into TCP-plane failure evidence. */
+    private fun payloadReached(connection: HttpURLConnection, deadline: Long): Boolean {
+        if (requiredPayloadBytes <= 0) return true
+        val input = runCatching { connection.inputStream }.getOrNull() ?: return false
+        input.use { stream ->
+            val buffer = ByteArray(8 * 1024)
+            var total = 0
+            while (total < requiredPayloadBytes) {
+                val readTimeoutMs = remainingTimeoutMs(deadline)
+                if (readTimeoutMs <= 0) return false
+                connection.readTimeout = readTimeoutMs
+                val read = stream.read(buffer, 0, minOf(buffer.size, requiredPayloadBytes - total))
+                if (read < 0) return false
+                total += read
+            }
+            return true
+        }
+    }
+
+    private fun remainingTimeoutMs(deadline: Long): Int {
+        val remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
+        if (remainingMs <= 0) return 0
+        return minOf(4_000L, remainingMs).toInt().coerceAtLeast(1)
+    }
+
     companion object {
-        // Independent failure domains. Both endpoints are the standard
-        // connectivity probes major platforms already use, so this traffic is
-        // indistinguishable from ordinary system noise; probe results expose
-        // only status/latency and bodies are never read or logged.
+        // Above the observed early-death window of shaped relay paths, while
+        // still small enough for metered cellular networks and the monitor's
+        // five-second hard budget.
+        private const val RequiredPayloadBytes = 32 * 1024
+
+        // Independent failure domains. Large mass-market static assets are
+        // used instead of zero-byte connectivity probes because verification
+        // must prove sustained user-shaped delivery, not merely a tiny
+        // response. Only the first RequiredPayloadBytes are consumed; contents
+        // are never retained or logged.
         private val ProbeUrls = listOf(
-            "https://www.cloudflare.com/cdn-cgi/trace",
-            "https://connectivitycheck.gstatic.com/generate_204",
+            "https://www.cloudflare.com/icons.svg",
+            "https://www.gstatic.com/images/branding/product/2x/chrome_512dp.png",
         )
     }
 }

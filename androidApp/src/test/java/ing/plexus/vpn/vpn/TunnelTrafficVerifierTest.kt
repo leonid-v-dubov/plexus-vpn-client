@@ -4,6 +4,7 @@ import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
+import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -46,6 +47,7 @@ class TunnelTrafficVerifierTest {
                 InTunnelDnsCanary.Result(false, InTunnelDnsCanary.Outcome.Timeout, timeoutMs)
             },
             probeUrls = listOf(server.url("/probe").toString()),
+            requiredPayloadBytes = 0,
         )
 
         val result = verifier.verifyOnce(5_000, dnsServer = "10.0.0.2")
@@ -80,6 +82,7 @@ class TunnelTrafficVerifierTest {
                 }
             },
             probeUrls = listOf(server.url("/probe").toString()),
+            requiredPayloadBytes = 0,
         )
 
         val result = verifier.verifyOnce(5_000, dnsServer = "10.0.0.2")
@@ -96,6 +99,7 @@ class TunnelTrafficVerifierTest {
         val verifier = TunnelTrafficVerifier(
             dnsProbe = { _, _ -> InTunnelDnsCanary.Result(false, InTunnelDnsCanary.Outcome.Timeout, 250) },
             probeUrls = listOf(server.url("/probe").toString()),
+            requiredPayloadBytes = 0,
         )
 
         val result = verifier.verifyOnce(5_000, dnsServer = "10.0.0.2")
@@ -118,6 +122,7 @@ class TunnelTrafficVerifierTest {
                 InTunnelDnsCanary.Result(true, InTunnelDnsCanary.Outcome.Success, 6_000)
             },
             probeUrls = listOf(server.url("/probe").toString()),
+            requiredPayloadBytes = 0,
         )
 
         val started = System.nanoTime()
@@ -145,6 +150,7 @@ class TunnelTrafficVerifierTest {
                 }
             },
             probeUrls = listOf(server.url("/probe").toString()),
+            requiredPayloadBytes = 0,
         )
 
         val result = verifier.verify(5_000, attempts = 2, dnsServer = "10.0.0.2")
@@ -161,6 +167,7 @@ class TunnelTrafficVerifierTest {
         val verifier = TunnelTrafficVerifier(
             dnsProbe = { _, _ -> InTunnelDnsCanary.Result(true, InTunnelDnsCanary.Outcome.Success, 37) },
             probeUrls = listOf(server.url("/probe").toString()),
+            requiredPayloadBytes = 0,
         )
 
         val result = verifier.verifyOnce(5_000, dnsServer = "10.0.0.2")
@@ -184,6 +191,7 @@ class TunnelTrafficVerifierTest {
                 server.url("/first").toString(),
                 server.url("/second").toString(),
             ),
+            requiredPayloadBytes = 0,
         )
 
         val result = verifier.verifyOnce(5_000, dnsServer = "10.0.0.2")
@@ -195,6 +203,43 @@ class TunnelTrafficVerifierTest {
     }
 
     @Test
+    fun `http probe succeeds only after the required payload volume arrives`() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse.Builder().code(200).body(Buffer().write(ByteArray(32 * 1024))).build()
+        }
+        val verifier = TunnelTrafficVerifier(
+            dnsProbe = { _, _ -> InTunnelDnsCanary.Result(true, InTunnelDnsCanary.Outcome.Success, 20) },
+            probeUrls = listOf(server.url("/bulk").toString()),
+            requiredPayloadBytes = 32 * 1024,
+        )
+
+        val result = verifier.verifyOnce(5_000, dnsServer = "10.0.0.2")
+
+        assertTrue(result.success)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `early-stalled http payload fails the tcp plane`() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse.Builder().code(200).body(Buffer().write(ByteArray(12 * 1024))).build()
+        }
+        val verifier = TunnelTrafficVerifier(
+            dnsProbe = { _, _ -> InTunnelDnsCanary.Result(true, InTunnelDnsCanary.Outcome.Success, 20) },
+            probeUrls = listOf(server.url("/stalled").toString()),
+            requiredPayloadBytes = 32 * 1024,
+        )
+
+        val result = verifier.verifyOnce(5_000, dnsServer = "10.0.0.2")
+
+        assertFalse(result.success)
+        assertEquals(TunnelTrafficVerifier.FailureLayer.Tcp, result.failureLayer)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
     fun `passive-mode dns evidence succeeds without an http probe`() {
         var observedServer: String? = null
         val verifier = TunnelTrafficVerifier(
@@ -203,6 +248,7 @@ class TunnelTrafficVerifierTest {
                 InTunnelDnsCanary.Result(true, InTunnelDnsCanary.Outcome.Success, 44)
             },
             probeUrls = listOf(server.url("/unused").toString()),
+            requiredPayloadBytes = 0,
         )
 
         val result = verifier.verifyDnsOnly("10.0.0.2", 5_000)
