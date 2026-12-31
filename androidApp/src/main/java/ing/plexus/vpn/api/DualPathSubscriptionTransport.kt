@@ -28,7 +28,14 @@ class DualPathSubscriptionTransport(
         val viaPhysical = physicalNetwork()?.let { network ->
             AndroidSubscriptionTransport { target -> network.openConnection(target) }
         }
-        return fetchOrdered(viaPhysical, AndroidSubscriptionTransport(), tunnelConnected(), url, accept)
+        // DPI evasion rides the physical network by design: when the tunnel
+        // is healthy the fetch already succeeded inside it, so reaching this
+        // transport means the direct ISP path is the only candidate left —
+        // and the direct path is exactly where the client-hello filter lives.
+        val dpiEvading = physicalNetwork()?.let { network ->
+            DpiEvadingSubscriptionTransport { socket -> network.bindSocket(socket) }
+        } ?: DpiEvadingSubscriptionTransport()
+        return fetchOrdered(viaPhysical, AndroidSubscriptionTransport(), tunnelConnected(), url, accept, dpiEvading)
     }
 
     companion object {
@@ -40,12 +47,13 @@ class DualPathSubscriptionTransport(
             tunnelConnected: Boolean,
             url: String,
             accept: String,
+            dpiEvading: SubscriptionTransport? = null,
         ): SubscriptionTransportResult {
             val order = if (tunnelConnected) {
                 listOfNotNull(viaDefault, viaPhysical)
             } else {
                 listOfNotNull(viaPhysical, viaDefault)
-            }
+            } + listOfNotNull(dpiEvading)
             var lastFailure: SubscriptionTransportResult.Failure? = null
             for (transport in order.distinct()) {
                 when (val result = transport.GET(url, accept)) {
